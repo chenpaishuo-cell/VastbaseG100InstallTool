@@ -304,8 +304,11 @@ REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed "s/\\.tar\\.bz2$//")
             self.logger.error("许可证上传失败")
             return False
         
+        # 设置目录权限为 755（必须有执行权限才能进入目录）
         self.ssh.execute_sudo(f"chmod 755 {license_dir}")
-        self.ssh.execute_sudo(f"chmod 644 {license_dir}/*")
+        # 设置文件权限为 644
+        self.ssh.execute_sudo(f"chmod 644 {license_dir}/{lic_filename}")
+        # 修改所有者
         self.cmd.chown(license_dir, self.username, self.groupname, recursive=True, sudo=True)
         self.ssh.execute_sudo(f"rm -rf /home/{self.username}/.license")
         
