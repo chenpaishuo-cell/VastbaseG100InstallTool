@@ -297,20 +297,23 @@ echo "重命名完成"
         if code != 0:
             self.logger.warning(f"重命名脚本执行有警告: {stderr}")
         
-        # 3. 解压 OM 包（使用双引号括起文件名）
-        om_tar = f"{self.soft_site}/vastbase-installer/{ref_prefix}-om.tar.gz"
-        self.logger.info(f"解压 OM 包: {om_tar}")
+        # 3. 解压 OM 包（使用 bash -c 包装，避免引号问题）
+        om_tar_name = f"{ref_prefix}-om.tar.gz"
+        self.logger.info(f"解压 OM 包: {om_tar_name}")
         
         # 检查文件是否存在
-        stdout, stderr, code = self.ssh.execute(f"test -f \"{om_tar}\"")
+        stdout, stderr, code = self.ssh.execute(f"test -f {self.soft_site}/vastbase-installer/{om_tar_name}")
         if code != 0:
-            self.logger.error(f"OM 包不存在: {om_tar}")
+            self.logger.error(f"OM 包不存在: {om_tar_name}")
             # 列出目录内容便于调试
             stdout, stderr, _ = self.ssh.execute(f"ls -la {self.soft_site}/vastbase-installer/ | grep om")
             self.logger.error(f"目录中 OM 相关文件: {stdout}")
             return False
         
-        stdout, stderr, code = self.ssh.execute_sudo(f"cd \"{self.soft_site}/vastbase-installer\" && tar -zxf \"{ref_prefix}-om.tar.gz\"", timeout=120)
+        # 使用 bash -c 包装解压命令，用 $'...' 语法处理特殊字符
+        extract_cmd = f'bash -c \'cd "{self.soft_site}/vastbase-installer" && tar -zxf "{om_tar_name}"\''
+        self.logger.debug(f"执行命令: {extract_cmd}")
+        stdout, stderr, code = self.ssh.execute_sudo(extract_cmd, timeout=120)
         
         if code != 0:
             self.logger.error(f"解压 OM 包失败: {stderr}")
