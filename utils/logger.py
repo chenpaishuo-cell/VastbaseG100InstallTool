@@ -97,6 +97,10 @@ class Logger:
         """记录 WARN 级别日志"""
         self.logger.warning(msg)
     
+    def warning(self, msg: str) -> None:
+        """记录 WARN 级别日志（warn 的别名）"""
+        self.warn(msg)
+    
     def error(self, msg: str) -> None:
         """记录 ERROR 级别日志"""
         self.logger.error(msg)
