@@ -56,8 +56,24 @@ class Logger:
         
         # 文件处理器
         if log_file is None:
-            Path(log_dir).mkdir(parents=True, exist_ok=True)
-            log_file = f"{log_dir}/{name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
+            # 使用本地目录
+            import os
+            log_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
+            try:
+                os.makedirs(log_dir, exist_ok=True)
+            except Exception:
+                pass
+            log_file = None  # 不使用文件日志
+        else:
+            try:
+                file_handler = logging.FileHandler(log_file, encoding='utf-8')
+                file_handler.setLevel(self.LEVELS.get(level, logging.INFO))
+                file_handler.setFormatter(formatter)
+                self.logger.addHandler(file_handler)
+                self.log_file = log_file
+            except Exception as e:
+                self.logger.warning(f"无法创建日志文件: {e}")
+                self.log_file = None  # 禁用文件日志
         
         try:
             file_handler = logging.FileHandler(log_file, encoding='utf-8')
