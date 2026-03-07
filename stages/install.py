@@ -244,18 +244,22 @@ class Installer:
         
         # 重命名文件并解压 OM 包（包含 script 目录）
         self.logger.info("重命名安装文件并解压 OM 包...")
-        extract_cmd = f'''cd {self.soft_site}/vastbase-installer/
-REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed 's/\\.tar\\.bz2$//')
-mv Symbols-Vastbase-HAS-*-cm.tar.gz "${{REF_PREFIX}}-cm-symbol.tar.gz"
-mv Vastbase-HAS-*-cm.tar.gz "${{REF_PREFIX}}-cm.tar.gz"
-mv Vastbase-HAS-*-om.sha256 "${{REF_PREFIX}}-om.sha256"
-mv Vastbase-HAS-*-om.tar.gz "${{REF_PREFIX}}-om.tar.gz"
-tar -zxf "${{REF_PREFIX}}-om.tar.gz"
-'''
+        
+        # 使用 bash -c 执行多行命令，避免换行符问题
+        extract_cmd = (
+            f"bash -c 'cd {self.soft_site}/vastbase-installer && "
+            f"REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed \"s/\\.tar\\.bz2$//\") && "
+            f"mv Symbols-Vastbase-HAS-*-cm.tar.gz \"${{REF_PREFIX}}-cm-symbol.tar.gz\" && "
+            f"mv Vastbase-HAS-*-cm.tar.gz \"${{REF_PREFIX}}-cm.tar.gz\" && "
+            f"mv Vastbase-HAS-*-om.sha256 \"${{REF_PREFIX}}-om.sha256\" && "
+            f"mv Vastbase-HAS-*-om.tar.gz \"${{REF_PREFIX}}-om.tar.gz\" && "
+            f"tar -zxf \"${{REF_PREFIX}}-om.tar.gz\"'"
+        )
         stdout, stderr, code = self.ssh.execute_sudo(extract_cmd, timeout=300)
         
         if code != 0:
             self.logger.error(f"解压 OM 包失败: {stderr}")
+            self.logger.error(f"命令输出: {stdout}")
             return False
         
         # 验证 script 目录是否存在
