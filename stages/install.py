@@ -10,24 +10,27 @@ from typing import Dict, Optional
 from core.command_runner import CommandRunner
 from core.expect_handler import ExpectHandler
 from utils.logger import get_logger
+from utils.file_transfer import FileTransfer
 
 
 class Installer:
     """核心安装流程"""
     
-    def __init__(self, ssh_executor, config: dict):
+    def __init__(self, ssh_executor, config: dict, project_root: str = None):
         """
         初始化安装器
         
         Args:
             ssh_executor: SSH 执行器实例
             config: 配置字典
+            project_root: 项目根目录（用于定位本地 packages）
         """
         self.ssh = ssh_executor
         self.config = config
         self.cmd = CommandRunner(ssh_executor)
         self.expect = ExpectHandler(ssh_executor)
         self.logger = get_logger()
+        self.file_transfer = FileTransfer(ssh_executor, project_root)
         
         # 从配置中提取常用变量
         self.username = config.get('USERNAME', 'vastbase')
@@ -189,33 +192,39 @@ class Installer:
         """
         解压安装包（HAS+普通包模式）
         
+        改造：本地 packages → SFTP 上传 → 远程解压
+        
         Returns:
             bool: 成功返回 True
         """
         self.logger.info("开始解压安装包...")
         
-        # 检查安装包是否存在
+        # 检查本地安装包
         if not self.package_normal or not self.package_has:
             self.logger.error("未配置安装包路径")
             return False
         
-        stdout, stderr, code = self.ssh.execute(f"test -f {self.package_normal}")
-        if code != 0:
-            self.logger.error(f"安装包不存在: {self.package_normal}")
+        # 检查本地文件是否存在
+        if not self.file_transfer.check_local_file(self.package_normal):
+            self.logger.error(f"本地安装包不存在: {self.package_normal}")
             return False
         
-        stdout, stderr, code = self.ssh.execute(f"test -f {self.package_has}")
-        if code != 0:
-            self.logger.error(f"安装包不存在: {self.package_has}")
+        if not self.file_transfer.check_local_file(self.package_has):
+            self.logger.error(f"本地安装包不存在: {self.package_has}")
             return False
         
-        # 创建目标目录
+        # 创建远程目标目录
         self.cmd.mkdir(self.soft_site, sudo=True)
         
-        # 复制安装包
-        self.logger.info("复制安装包...")
-        self.ssh.execute_sudo(f"cp -f {self.package_has} {self.soft_site}/")
-        self.ssh.execute_sudo(f"cp -f {self.package_normal} {self.soft_site}/")
+        # 上传安装包到目标机器
+        self.logger.info("上传安装包到目标机器...")
+        if not self.file_transfer.upload_package(self.package_has, self.soft_site):
+            self.logger.error("HAS 包上传失败")
+            return False
+        
+        if not self.file_transfer.upload_package(self.package_normal, self.soft_site):
+            self.logger.error("Vastbase 包上传失败")
+            return False
         
         # 解压外层 Vastbase-G100 包
         self.logger.info("解压外层安装包...")
@@ -387,7 +396,7 @@ echo "重命名完成"
     
     def upload_license(self) -> bool:
         """
-        上传许可证
+        上传许可证（从本地 packages 上传）
         
         Returns:
             bool: 成功返回 True
@@ -398,17 +407,19 @@ echo "重命名完成"
             self.logger.warning("未配置许可证文件，将使用临时许可证")
             return True
         
-        stdout, stderr, code = self.ssh.execute(f"test -f {self.license_file}")
-        if code != 0:
-            self.logger.warning(f"许可证文件不存在: {self.license_file}")
+        # 检查本地许可证文件
+        if not self.file_transfer.check_local_file(self.license_file):
+            self.logger.warning(f"本地许可证文件不存在: {self.license_file}")
             return True
         
         # 创建许可证目录
         license_dir = f"{self.soft_site}/vastbase-installer/license"
         self.cmd.mkdir(license_dir, sudo=True)
         
-        # 复制许可证
-        self.ssh.execute_sudo(f"cp {self.license_file} {license_dir}/")
+        # 上传许可证
+        if not self.file_transfer.upload_package(self.license_file, license_dir):
+            self.logger.error("许可证上传失败")
+            return False
         
         # 关键：修复许可证目录权限，确保 gs_install 可以复制
         self.ssh.execute_sudo(f"chmod 755 {license_dir}")

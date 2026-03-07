@@ -104,6 +104,9 @@ def main():
     # 初始化日志
     logger = get_logger(level=args.log_level)
     
+    # 确定项目根目录（用于定位本地 packages）
+    project_root = str(Path(__file__).parent.resolve())
+    
     # 加载配置
     logger.info(f"加载配置文件: {args.config}")
     config = load_config(args.config)
@@ -115,6 +118,7 @@ def main():
     logger.info("=" * 60)
     logger.info("配置加载成功")
     logger.info("=" * 60)
+    logger.info(f"项目根目录: {project_root}")
     logger.info(f"SSH 主机: {ssh_host}:{args.port}")
     logger.info(f"SSH 用户: {args.user}")
     logger.info(f"安装模式: {args.mode}")
@@ -169,7 +173,7 @@ def main():
             # 核心安装
             if not args.skip_install:
                 logger.info("\n阶段 2: 核心安装流程")
-                installer = Installer(ssh, config)
+                installer = Installer(ssh, config, project_root=project_root)
                 if not installer.run():
                     logger.error("核心安装失败")
                     sys.exit(1)
@@ -195,7 +199,7 @@ def main():
             logger.info("开始卸载")
             logger.info("=" * 60)
             
-            installer = Installer(ssh, config)
+            installer = Installer(ssh, config, project_root=project_root)
             if not installer.cleanup_old_installation():
                 logger.error("卸载失败")
                 sys.exit(1)

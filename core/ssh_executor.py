@@ -5,6 +5,7 @@ SSH 通用执行框架
 使用 paramiko 库实现 SSH 连接和命令执行
 """
 
+import os
 import time
 import paramiko
 from typing import Tuple, Optional
@@ -31,6 +32,7 @@ class SSHExecutor:
         self.password = password
         self.timeout = timeout
         self.client: Optional[paramiko.SSHClient] = None
+        self.sftp: Optional[paramiko.SFTPClient] = None
         
     def connect(self) -> bool:
         """
@@ -58,9 +60,70 @@ class SSHExecutor:
     
     def disconnect(self) -> None:
         """关闭 SSH 连接"""
+        if self.sftp:
+            self.sftp.close()
+            self.sftp = None
         if self.client:
             self.client.close()
             self.client = None
+    
+    def _get_sftp(self) -> paramiko.SFTPClient:
+        """
+        获取 SFTP 客户端
+        
+        Returns:
+            paramiko.SFTPClient: SFTP 客户端
+        """
+        if not self.sftp:
+            if not self.client:
+                self.connect()
+            self.sftp = self.client.open_sftp()
+        return self.sftp
+    
+    def upload_file(self, local_path: str, remote_path: str, 
+                    timeout: int = 300) -> Tuple[str, str, int]:
+        """
+        上传文件到远程主机
+        
+        Args:
+            local_path: 本地文件路径
+            remote_path: 远程目标路径
+            timeout: 超时时间（秒），默认 300
+            
+        Returns:
+            Tuple[str, str, int]: (stdout, stderr, exit_code)
+        """
+        try:
+            if not self.client:
+                if not self.connect():
+                    return "", "SSH 连接未建立", -1
+            
+            # 确保远程目录存在
+            remote_dir = os.path.dirname(remote_path)
+            if remote_dir:
+                self.execute_sudo(f"mkdir -p {remote_dir}")
+            
+            # 获取文件大小用于进度显示
+            file_size = os.path.getsize(local_path)
+            transferred = [0]  # 使用列表便于回调修改
+            
+            def callback(transferred_bytes, total_bytes):
+                transferred[0] = transferred_bytes
+                if transferred_bytes % (100 * 1024 * 1024) == 0:  # 每 100MB 输出一次
+                    percent = (transferred_bytes / total_bytes * 100) if total_bytes > 0 else 0
+                    print(f"上传进度: {percent:.1f}% ({transferred_bytes / 1024 / 1024:.2f} MB / {total_bytes / 1024 / 1024:.2f} MB)")
+            
+            # 使用 SFTP 上传
+            sftp = self._get_sftp()
+            sftp.put(local_path, remote_path, callback=callback)
+            
+            # 设置文件权限
+            self.execute_sudo(f"chmod 644 {remote_path}")
+            
+            return f"文件已上传: {remote_path}", "", 0
+            
+        except Exception as e:
+            return "", f"上传失败: {str(e)}", -1
     
     def execute(self, cmd: str, timeout: Optional[int] = None) -> Tuple[str, str, int]:
         """
