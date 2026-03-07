@@ -13,14 +13,16 @@ from pathlib import Path
 class FileTransfer:
     """文件传输器，使用 SFTP 上传文件"""
     
-    def __init__(self, ssh_executor):
+    def __init__(self, ssh_executor, project_root: str = None):
         """
         初始化文件传输器
         
         Args:
             ssh_executor: SSH 执行器实例（需要支持获取 transport）
+            project_root: 项目根目录（用于定位本地 packages）
         """
         self.ssh = ssh_executor
+        self.project_root = project_root or os.getcwd()
         self._sftp = None
     
     @property

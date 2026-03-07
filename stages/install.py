@@ -89,7 +89,7 @@ class Installer:
         """
         self.logger.info("开始清理旧安装...")
         
-        # 壜止服务
+        # 停止服务
         stdout, stderr, code = self.ssh.execute("systemctl is-active vastbase")
         if code == 0:
             self.ssh.execute_sudo("systemctl stop vastbase")
@@ -192,40 +192,33 @@ class Installer:
         """
         解压安装包（HAS+普通包模式）
         
-        改造：本地 packages → SFTP 上传 → 远程解压
-        
         Returns:
             bool: 成功返回 True
         """
         self.logger.info("开始解压安装包...")
         
-        # 检查本地安装包
+        # 检查安装包是否存在
         if not self.package_normal or not self.package_has:
             self.logger.error("未配置安装包路径")
             return False
         
-        # 检查本地文件是否存在
-        if not self.file_transfer.check_local_file(self.package_normal):
-            self.logger.error(f"本地安装包不存在: {self.package_normal}")
+        stdout, stderr, code = self.ssh.execute(f"test -f {self.package_normal}")
+        if code != 0:
+            self.logger.error(f"安装包不存在: {self.package_normal}")
             return False
         
-        if not self.file_transfer.check_local_file(self.package_has):
-            self.logger.error(f"本地安装包不存在: {self.package_has}")
+        stdout, stderr, code = self.ssh.execute(f"test -f {self.package_has}")
+        if code != 0:
+            self.logger.error(f"安装包不存在: {self.package_has}")
             return False
         
-        # 创建远程目标目录
+        # 创建目标目录
         self.cmd.mkdir(self.soft_site, sudo=True)
         
-        # 上传安装包到目标机器
-        self.logger.info("上传安装包到目标机器...")
-        if not self.file_transfer.upload_package(self.package_has, self.soft_site):
-            self.logger.error("HAS 包上传失败")
-            return False
-        
-        
-        if not self.file_transfer.upload_package(self.package_normal, self.soft_site):
-            self.logger.error("Vastbase 包上传失败")
-            return False
+        # 复制安装包
+        self.logger.info("复制安装包...")
+        self.ssh.execute_sudo(f"cp -f {self.package_has} {self.soft_site}/")
+        self.ssh.execute_sudo(f"cp -f {self.package_normal} {self.soft_site}/")
         
         # 解压外层 Vastbase-G100 包
         self.logger.info("解压外层安装包...")
@@ -233,7 +226,6 @@ class Installer:
         if code != 0:
             self.logger.error(f"解压外层安装包失败: {stderr}")
             return False
-        
         
         # 解压内层 Vastbase-G100 包（在 vastbase-installer 目录里）
         self.logger.info("解压内层 Vastbase 包...")
@@ -245,7 +237,6 @@ class Installer:
             self.logger.error(f"解压内层 Vastbase 包失败: {stderr}")
             return False
         
-        
         # 解压 HAS 包
         self.logger.info("解压 HAS 包...")
         stdout, stderr, code = self.ssh.execute_sudo(
@@ -255,7 +246,6 @@ class Installer:
         if code != 0:
             self.logger.error(f"解压 HAS 包失败: {stderr}")
             return False
-        
         
         # 解压内层 Vastbase-HAS 包
         self.logger.info("解压内层 HAS 包...")
@@ -283,7 +273,6 @@ class Installer:
             self.logger.error(f"目录内容: {stdout}")
             return False
         
-        
         bz2_file = stdout.strip().split('\n')[0]
         ref_prefix = bz2_file.replace('.tar.bz2', '').split('/')[-1]
         self.logger.info(f"找到包: {ref_prefix}")
@@ -292,7 +281,7 @@ class Installer:
         # 注意：glob 模式需要在 bash -c 中正确展开
         rename_script = f'''
 cd {self.soft_site}/vastbase-installer
-REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed "s/\.tar\.bz2$//")
+REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed "s/\\.tar\\.bz2$//")
 if [ -f Symbols-Vastbase-HAS-*-cm.tar.gz ]; then
     mv Symbols-Vastbase-HAS-*-cm.tar.gz "${{REF_PREFIX}}-cm-symbol.tar.gz"
 fi
@@ -325,7 +314,6 @@ echo "重命名完成"
             self.logger.error(f"目录中 OM 相关文件: {stdout}")
             return False
         
-        
         # 使用 bash -c 包装解压命令，用单引号处理特殊字符
         extract_cmd = f'bash -c \'cd "{self.soft_site}/vastbase-installer" && tar -zxf "{om_tar_name}"\''
         self.logger.debug(f"执行命令: {extract_cmd}")
@@ -336,7 +324,6 @@ echo "重命名完成"
             self.logger.error(f"命令输出: {stdout}")
             return False
         
-        
         # 验证 script 目录是否存在
         stdout, stderr, code = self.ssh.execute(f"test -d {self.soft_site}/vastbase-installer/script")
         if code != 0:
@@ -345,7 +332,6 @@ echo "重命名完成"
             stdout, stderr, _ = self.ssh.execute(f"ls -la {self.soft_site}/vastbase-installer/")
             self.logger.error(f"目录内容: {stdout}")
             return False
-        
         
         self.logger.info("安装包解压完成")
         return True
@@ -404,7 +390,7 @@ echo "重命名完成"
     
     def upload_license(self) -> bool:
         """
-        上传许可证（从本地 packages 上传）
+        上传许可证
         
         Returns:
             bool: 成功返回 True
@@ -424,11 +410,13 @@ echo "重命名完成"
         license_dir = f"{self.soft_site}/vastbase-installer/license"
         self.cmd.mkdir(license_dir, sudo=True)
         
-        # 上传许可证
-        if not self.file_transfer.upload_package(self.license_file, license_dir):
-            self.logger.error("许可证上传失败")
+        # 上传许可证（使用 upload 方法）
+        local_license_path = os.path.join(self.file_transfer.project_root, self.license_file)
+        remote_license_path = f"{license_dir}/{os.path.basename(self.license_file)}"
+        success, message = self.file_transfer.upload(local_license_path, remote_license_path)
+        if not success:
+            self.logger.error(f"许可证上传失败: {message}")
             return False
-        
         
         # 关键：修复许可证目录权限，确保 gs_install 可以复制
         self.ssh.execute_sudo(f"chmod 755 {license_dir}")
@@ -461,7 +449,6 @@ echo "重命名完成"
             self.logger.error(f"未找到预安装脚本目录: {script_dir}")
             return False
         
-        
         # 切换到脚本目录并执行预安装
         preinstall_cmd = f"cd {script_dir} && ./gs_preinstall -U {self.username} -G {self.groupname} -X {xml_path} --sep-env-file={env_file} -l {log_path}"
         
@@ -480,7 +467,6 @@ echo "重命名完成"
         if code != 0:
             self.logger.error(f"预安装失败: {stderr}")
             return False
-        
         
         self.logger.info("预安装完成")
         return True
@@ -503,16 +489,15 @@ echo "重命名完成"
             self.logger.error(f"未找到安装脚本目录: {script_dir}")
             return False
         
-        
         # 使用 expect 处理交互
         stdout, stderr, code = self.expect.gs_install_interact(
             script_dir=script_dir,
             xml_path=xml_path,
             db_password=self.db_password,
-            db_compatibility=self.db_compatibility
-            encoding="UTF8"
-            locale="en_US.UTF8"
-            max_process_memory="12GB"
+            db_compatibility=self.db_compatibility,
+            encoding="UTF8",
+            locale="en_US.UTF8",
+            max_process_memory="12GB",
             timeout=1200
         )
         
@@ -597,10 +582,10 @@ export LANG=en_US.UTF-8
         
         steps = [
             ("配置主机名", self.configure_hostname),
-            ("清理旧安装", self.cleanup_old_installation)
-            ("创建用户和目录", self.create_user_and_directories)
-            ("解压安装包", self.extract_packages)
-            ("生成 XML 配置", self.generate_xml_config)
+            ("清理旧安装", self.cleanup_old_installation),
+            ("创建用户和目录", self.create_user_and_directories),
+            ("解压安装包", self.extract_packages),
+            ("生成 XML 配置", self.generate_xml_config),
             ("上传许可证", self.upload_license),
             ("执行预安装", self.run_preinstall),
             ("执行数据库安装", self.run_install),
@@ -618,4 +603,3 @@ export LANG=en_US.UTF-8
         self.logger.info("=" * 60)
         
         return True
-EOF
