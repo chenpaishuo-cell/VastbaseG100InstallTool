@@ -182,8 +182,8 @@ expect {{
         exp_continue
     }}
     "Cluster installation is completed" {{
-        puts "\\n数据库安装完成"
-        exit 0
+        puts "\\n数据库安装初步完成，等待初始化完成..."
+        exp_continue
     }}
     "continue" {{
         send "yes\\r"
