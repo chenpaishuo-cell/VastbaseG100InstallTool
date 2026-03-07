@@ -353,6 +353,7 @@ tar -zxf "${{REF_PREFIX}}-om.tar.gz"
         
         # 使用 expect 处理交互
         stdout, stderr, code = self.expect.gs_preinstall_interact(
+            script_dir=script_dir,
             username=self.username,
             groupname=self.groupname,
             xml_path=xml_path,
@@ -388,6 +389,7 @@ tar -zxf "${{REF_PREFIX}}-om.tar.gz"
         
         # 使用 expect 处理交互
         stdout, stderr, code = self.expect.gs_install_interact(
+            script_dir=script_dir,
             xml_path=xml_path,
             db_password=self.db_password,
             db_compatibility=self.db_compatibility,

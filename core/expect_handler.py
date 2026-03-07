@@ -63,6 +63,7 @@ class ExpectHandler:
     
     def gs_preinstall_interact(
         self,
+        script_dir: str,
         username: str,
         groupname: str,
         xml_path: str,
@@ -74,6 +75,7 @@ class ExpectHandler:
         gs_preinstall 交互
         
         Args:
+            script_dir: 脚本所在目录
             username: 数据库用户名
             groupname: 数据库组名
             xml_path: XML 配置文件路径
@@ -87,7 +89,7 @@ class ExpectHandler:
         script = f'''#!/usr/bin/expect -f
 set timeout {timeout}
 
-spawn ./gs_preinstall -U {username} -G {groupname} -X {xml_path} --sep-env-file={env_file} -l {log_path}
+spawn bash -c "cd {script_dir} && ./gs_preinstall -U {username} -G {groupname} -X {xml_path} --sep-env-file={env_file} -l {log_path}"
 
 expect {{
     "Are you sure you want to create the user" {{
@@ -122,6 +124,7 @@ exit 0
     
     def gs_install_interact(
         self,
+        script_dir: str,
         xml_path: str,
         db_password: str,
         db_compatibility: str = "A",
@@ -134,6 +137,7 @@ exit 0
         gs_install 交互
         
         Args:
+            script_dir: 脚本所在目录
             xml_path: XML 配置文件路径
             db_password: 数据库密码
             db_compatibility: 数据库兼容模式（A/B/C/PG）
@@ -148,14 +152,14 @@ exit 0
         script = f'''#!/usr/bin/expect -f
 set timeout {timeout}
 
-spawn ./gs_install -X {xml_path} \
-    --gsinit-parameter=--encoding={encoding} \
-    --gsinit-parameter=--locale={locale} \
-    --gsinit-parameter=--lc-collate={locale} \
-    --gsinit-parameter=--lc-ctype={locale} \
-    --gsinit-parameter=--lc-messages={locale} \
-    --gsinit-parameter=--dbcompatibility={db_compatibility} \
-    --dn-guc=max_process_memory={max_process_memory}
+spawn bash -c "cd {script_dir} && ./gs_install -X {xml_path} \\
+    --gsinit-parameter=--encoding={encoding} \\
+    --gsinit-parameter=--locale={locale} \\
+    --gsinit-parameter=--lc-collate={locale} \\
+    --gsinit-parameter=--lc-ctype={locale} \\
+    --gsinit-parameter=--lc-messages={locale} \\
+    --gsinit-parameter=--dbcompatibility={db_compatibility} \\
+    --dn-guc=max_process_memory={max_process_memory}"
 
 expect {{
     "Please enter password for database:" {{
