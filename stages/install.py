@@ -274,12 +274,12 @@ class Installer:
         ref_prefix = bz2_file.replace('.tar.bz2', '').split('/')[-1]
         self.logger.info(f"找到包: {ref_prefix}")
         
-        # 2. 重命名文件
+        # 2. 重命名文件（使用双引号括起文件名，避免括号问题）
         rename_cmds = [
-            f"mv {self.soft_site}/vastbase-installer/Symbols-Vastbase-HAS-*-cm.tar.gz {self.soft_site}/vastbase-installer/{ref_prefix}-cm-symbol.tar.gz",
-            f"mv {self.soft_site}/vastbase-installer/Vastbase-HAS-*-cm.tar.gz {self.soft_site}/vastbase-installer/{ref_prefix}-cm.tar.gz",
-            f"mv {self.soft_site}/vastbase-installer/Vastbase-HAS-*-om.sha256 {self.soft_site}/vastbase-installer/{ref_prefix}-om.sha256",
-            f"mv {self.soft_site}/vastbase-installer/Vastbase-HAS-*-om.tar.gz {self.soft_site}/vastbase-installer/{ref_prefix}-om.tar.gz"
+            f"mv \"{self.soft_site}/vastbase-installer/Symbols-Vastbase-HAS-*-cm.tar.gz\" \"{self.soft_site}/vastbase-installer/{ref_prefix}-cm-symbol.tar.gz\" 2>/dev/null || true",
+            f"mv \"{self.soft_site}/vastbase-installer/Vastbase-HAS-*-cm.tar.gz\" \"{self.soft_site}/vastbase-installer/{ref_prefix}-cm.tar.gz\"",
+            f"mv \"{self.soft_site}/vastbase-installer/Vastbase-HAS-*-om.sha256\" \"{self.soft_site}/vastbase-installer/{ref_prefix}-om.sha256\"",
+            f"mv \"{self.soft_site}/vastbase-installer/Vastbase-HAS-*-om.tar.gz\" \"{self.soft_site}/vastbase-installer/{ref_prefix}-om.tar.gz\""
         ]
         
         for cmd in rename_cmds:
@@ -287,10 +287,10 @@ class Installer:
             if code != 0 and "cannot stat" not in stderr:
                 self.logger.warning(f"重命名命令失败: {stderr}")
         
-        # 3. 解压 OM 包
+        # 3. 解压 OM 包（使用双引号括起文件名）
         om_tar = f"{self.soft_site}/vastbase-installer/{ref_prefix}-om.tar.gz"
         self.logger.info(f"解压 OM 包: {om_tar}")
-        stdout, stderr, code = self.ssh.execute_sudo(f"cd {self.soft_site}/vastbase-installer && tar -zxf {ref_prefix}-om.tar.gz", timeout=120)
+        stdout, stderr, code = self.ssh.execute_sudo(f"cd \"{self.soft_site}/vastbase-installer\" && tar -zxf \"{ref_prefix}-om.tar.gz\"", timeout=120)
         
         if code != 0:
             self.logger.error(f"解压 OM 包失败: {stderr}")
