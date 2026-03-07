@@ -60,7 +60,7 @@ class Installer:
             return True
         self.ssh.execute_sudo(f"hostnamectl set-hostname {hostname}")
         stdout, stderr, code = self.ssh.execute(f"grep '{hostname}' /etc/hosts")
-        if not success:
+        if code != 0:
             self.ssh.execute_sudo(f"echo '127.0.0.1 {hostname}' >> /etc/hosts")
         self.logger.info(f"主机名已设置为: {hostname}")
         return True
@@ -96,10 +96,10 @@ class Installer:
         """创建用户和目录"""
         self.logger.info("开始创建用户和目录...")
         stdout, stderr, code = self.ssh.execute(f"getent group {self.groupname}")
-        if not success:
+        if code != 0:
             self.ssh.execute_sudo(f"groupadd {self.groupname}")
         stdout, stderr, code = self.ssh.execute(f"id {self.username}")
-        if not success:
+        if code != 0:
             self.ssh.execute_sudo(f"useradd -m -g {self.groupname} -s /bin/bash {self.username}")
             self.ssh.execute_sudo(f"echo '{self.username}:{self.db_password}' | chpasswd")
         dirs_to_create = [
@@ -321,7 +321,7 @@ REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed "s/\\.tar\\.bz2$//")
         env_file = f"/home/{self.username}/.Vastbase"
         
         stdout, stderr, code = self.ssh.execute(f"test -d {script_dir}")
-        if not success:
+        if code != 0:
             self.logger.error(f"未找到预安装脚本目录: {script_dir}")
             return False
         
@@ -336,8 +336,8 @@ REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed "s/\\.tar\\.bz2$//")
             timeout=600
         )
         
-        if not success:
-            self.logger.error(f"预安装失败: {message}")
+        if code != 0:
+            self.logger.error(f"预安装失败: {stderr}")
             return False
         
         self.logger.info("预安装完成")
@@ -350,7 +350,7 @@ REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed "s/\\.tar\\.bz2$//")
         xml_path = f"{self.soft_site}/vastbase-installer/single_node.xml"
         
         stdout, stderr, code = self.ssh.execute(f"test -d {script_dir}")
-        if not success:
+        if code != 0:
             self.logger.error(f"未找到安装脚本目录: {script_dir}")
             return False
         
@@ -365,15 +365,15 @@ REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed "s/\\.tar\\.bz2$//")
             timeout=1200
         )
         
-        if not success:
-            self.logger.error(f"数据库安装失败: {message}")
+        if code != 0:
+            self.logger.error(f"数据库安装失败: {stderr}")
             return False
         
         import time
         time.sleep(10)
         
         stdout, stderr, code = self.ssh.execute(f"test -d {self.data_dir}/vastdata/base")
-        if not success:
+        if code != 0:
             self.logger.error("数据库数据目录未正确生成")
             return False
         
