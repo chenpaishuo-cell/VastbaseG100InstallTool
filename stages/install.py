@@ -445,6 +445,7 @@ echo "重命名完成"
             xml_path=xml_path,
             log_path=log_path,
             env_file=env_file,
+            user_password=self.db_password,
             timeout=600
         )
         

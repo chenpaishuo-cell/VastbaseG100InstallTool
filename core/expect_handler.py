@@ -69,6 +69,7 @@ class ExpectHandler:
         xml_path: str,
         log_path: str,
         env_file: str,
+        user_password: str = "Vastbase@123",
         timeout: int = 600
     ) -> Tuple[str, str, int]:
         """
@@ -81,6 +82,7 @@ class ExpectHandler:
             xml_path: XML 配置文件路径
             log_path: 日志文件路径
             env_file: 环境变量文件路径
+            user_password: 用户密码
             timeout: 超时时间（秒）
             
         Returns:
@@ -89,11 +91,21 @@ class ExpectHandler:
         script = f'''#!/usr/bin/expect -f
 set timeout {timeout}
 
+log_user 1
+
 spawn bash -c "cd {script_dir} && ./gs_preinstall -U {username} -G {groupname} -X {xml_path} --sep-env-file={env_file} -l {log_path}"
 
 expect {{
     "Are you sure you want to create the user" {{
-        send "no\\r"
+        send "yes\\r"
+        exp_continue
+    }}
+    "Password:" {{
+        send "{user_password}\\r"
+        exp_continue
+    }}
+    "Please enter password" {{
+        send "{user_password}\\r"
         exp_continue
     }}
     "Preinstallation succeeded" {{
@@ -113,9 +125,10 @@ expect {{
     }}
 }}
 
-set wait_result [wait]
-if {{[lindex $wait_result 3] != 0}} {{
-    puts "\\n预安装进程异常退出"
+catch wait result
+set exit_code [lindex $result 3]
+if {{$exit_code != 0}} {{
+    puts "\\n预安装进程异常退出: $exit_code"
     exit 1
 }}
 exit 0
