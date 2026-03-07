@@ -409,7 +409,14 @@ echo "重命名完成"
         
         # 复制许可证
         self.ssh.execute_sudo(f"cp {self.license_file} {license_dir}/")
+        
+        # 关键：修复许可证目录权限，确保 gs_install 可以复制
+        self.ssh.execute_sudo(f"chmod 755 {license_dir}")
+        self.ssh.execute_sudo(f"chmod 644 {license_dir}/*")
         self.cmd.chown(license_dir, self.username, self.groupname, recursive=True, sudo=True)
+        
+        # 删除目标 .license（如果存在），避免复制冲突
+        self.ssh.execute_sudo(f"rm -rf /home/{self.username}/.license")
         
         self.logger.info("许可证文件已部署")
         return True

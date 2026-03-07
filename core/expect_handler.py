@@ -164,15 +164,9 @@ exit 0
         """
         script = f'''#!/usr/bin/expect -f
 set timeout {timeout}
+log_user 1
 
-spawn bash -c "cd {script_dir} && ./gs_install -X {xml_path} \\
-    --gsinit-parameter=--encoding={encoding} \\
-    --gsinit-parameter=--locale={locale} \\
-    --gsinit-parameter=--lc-collate={locale} \\
-    --gsinit-parameter=--lc-ctype={locale} \\
-    --gsinit-parameter=--lc-messages={locale} \\
-    --gsinit-parameter=--dbcompatibility={db_compatibility} \\
-    --dn-guc=max_process_memory={max_process_memory}"
+spawn bash -c "su - vastbase -c \\"source ~/.Vastbase && cd {script_dir} && ./gs_install -X {xml_path} --gsinit-parameter=--encoding={encoding} --gsinit-parameter=--locale={locale} --gsinit-parameter=--dbcompatibility={db_compatibility} --dn-guc=max_process_memory={max_process_memory}\\"" 
 
 expect {{
     "Please enter password for database:" {{
@@ -183,21 +177,31 @@ expect {{
         send "{db_password}\\r"
         exp_continue
     }}
+    "Password:" {{
+        send "{db_password}\\r"
+        exp_continue
+    }}
     "Cluster installation is completed" {{
         puts "\\n数据库安装完成"
+        exit 0
+    }}
+    "continue" {{
+        send "yes\\r"
+        exp_continue
     }}
     timeout {{
         puts "\\n错误: 安装过程超时"
         exit 1
     }}
     eof {{
-        puts "\\n安装完成"
+        puts "\\n安装进程结束"
     }}
 }}
 
-set wait_result [wait]
-if {{[lindex $wait_result 3] != 0}} {{
-    puts "\\n安装进程异常退出"
+catch wait result
+set exit_code [lindex $result 3]
+if {{$exit_code != 0}} {{
+    puts "\\n安装进程异常退出: $exit_code"
     exit 1
 }}
 exit 0
