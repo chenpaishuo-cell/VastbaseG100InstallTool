@@ -113,7 +113,7 @@ class Installer:
         # 清理目录
         dirs_to_clean = [
             self.data_dir,
-            self.home_site,
+            self.home_site,  # 符号链接，gs_preinstall 要求删除
             self.soft_site,
             self.has_site,
             self.tool_site
@@ -159,11 +159,11 @@ class Installer:
             self.ssh.execute_sudo(f"echo '{self.username}:{self.db_password}' | chpasswd")
             self.logger.info(f"用户 {self.username} 密码已设置")
         
-        # 创建目录
+        # 创建目录（注意：home_site 由 gs_preinstall 创建为符号链接，不要预先创建）
         dirs_to_create = [
             (self.data_dir, "700"),
             (self.backup_dir, "700"),
-            (self.home_site, "700"),
+            # (self.home_site, "700"),  # 由 gs_preinstall 创建，跳过
             (self.soft_site, "700"),
             (self.tool_site, "700"),
             (self.has_site, "700"),
