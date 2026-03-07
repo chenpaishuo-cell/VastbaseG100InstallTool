@@ -77,7 +77,7 @@ class FileTransfer:
                 self.ssh.execute_sudo(f"mkdir -p {remote_dir}")
             
             # 上传文件
-            self.sftp.put(local_path, remote_path, callback=progress_callback)
+            self.sftp.put(local_path, remote_path)
             
             # 验证上传
             remote_stat = self.sftp.stat(remote_path)
