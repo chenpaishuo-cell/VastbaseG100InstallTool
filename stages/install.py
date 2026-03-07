@@ -60,7 +60,7 @@ class Installer:
             return True
         self.ssh.execute_sudo(f"hostnamectl set-hostname {hostname}")
         stdout, stderr, code = self.ssh.execute(f"grep '{hostname}' /etc/hosts")
-        if code != 0:
+        if not success:
             self.ssh.execute_sudo(f"echo '127.0.0.1 {hostname}' >> /etc/hosts")
         self.logger.info(f"主机名已设置为: {hostname}")
         return True
@@ -96,10 +96,10 @@ class Installer:
         """创建用户和目录"""
         self.logger.info("开始创建用户和目录...")
         stdout, stderr, code = self.ssh.execute(f"getent group {self.groupname}")
-        if code != 0:
+        if not success:
             self.ssh.execute_sudo(f"groupadd {self.groupname}")
         stdout, stderr, code = self.ssh.execute(f"id {self.username}")
-        if code != 0:
+        if not success:
             self.ssh.execute_sudo(f"useradd -m -g {self.groupname} -s /bin/bash {self.username}")
             self.ssh.execute_sudo(f"echo '{self.username}:{self.db_password}' | chpasswd")
         dirs_to_create = [
@@ -156,23 +156,23 @@ class Installer:
         
         # 上传 HAS 包
         self.logger.info(f"上传 HAS 包: {self.package_has}")
-        stdout, stderr, code = self.file_transfer.upload(self.package_has, f"{self.soft_site}/{has_filename}")
-        if code != 0:
-            self.logger.error(f"HAS 包上传失败: {stderr}")
+        success, message = self.file_transfer.upload(self.package_has, f"{self.soft_site}/{has_filename}")
+        if not success:
+            self.logger.error(f"HAS 包上传失败: {message}")
             return False
         
         # 上传普通包
         self.logger.info(f"上传普通包: {self.package_normal}")
-        stdout, stderr, code = self.file_transfer.upload(self.package_normal, f"{self.soft_site}/{normal_filename}")
-        if code != 0:
-            self.logger.error(f"普通包上传失败: {stderr}")
+        success, message = self.file_transfer.upload(self.package_normal, f"{self.soft_site}/{normal_filename}")
+        if not success:
+            self.logger.error(f"普通包上传失败: {message}")
             return False
         
         # 5. 远程解压
         self.logger.info("解压外层安装包...")
         stdout, stderr, code = self.ssh.execute_sudo(f"bash -c 'cd {self.soft_site} && tar -zxf Vastbase-G100*.tar.gz'", timeout=120)
-        if code != 0:
-            self.logger.error(f"解压外层安装包失败: {stderr}")
+        if not success:
+            self.logger.error(f"解压外层安装包失败: {message}")
             return False
         
         self.logger.info("解压内层 Vastbase 包...")
@@ -180,8 +180,8 @@ class Installer:
             f"bash -c 'cd {self.soft_site} && tar -zxf ./vastbase-installer/Vastbase-G100*.tar.gz -C vastbase-installer/'",
             timeout=120
         )
-        if code != 0:
-            self.logger.error(f"解压内层 Vastbase 包失败: {stderr}")
+        if not success:
+            self.logger.error(f"解压内层 Vastbase 包失败: {message}")
             return False
         
         self.logger.info("解压 HAS 包...")
@@ -189,8 +189,8 @@ class Installer:
             f"bash -c 'cd {self.soft_site} && tar -zxf ./HAS-G100*.tar.gz -C vastbase-installer/'",
             timeout=60
         )
-        if code != 0:
-            self.logger.error(f"解压 HAS 包失败: {stderr}")
+        if not success:
+            self.logger.error(f"解压 HAS 包失败: {message}")
             return False
         
         self.logger.info("解压内层 HAS 包...")
@@ -198,8 +198,8 @@ class Installer:
             f"bash -c 'cd {self.soft_site} && tar -zxf ./vastbase-installer/Vastbase-HAS*.tar.gz -C vastbase-installer/'",
             timeout=60
         )
-        if code != 0:
-            self.logger.error(f"解压内层 HAS 包失败: {stderr}")
+        if not success:
+            self.logger.error(f"解压内层 HAS 包失败: {message}")
             return False
         
         # 清理重复文件
@@ -233,13 +233,13 @@ REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed "s/\\.tar\\.bz2$//")
         
         extract_cmd = f'bash -c \'cd "{self.soft_site}/vastbase-installer" && tar -zxf "{om_tar_name}"\''
         stdout, stderr, code = self.ssh.execute_sudo(extract_cmd, timeout=120)
-        if code != 0:
-            self.logger.error(f"解压 OM 包失败: {stderr}")
+        if not success:
+            self.logger.error(f"解压 OM 包失败: {message}")
             return False
         
         # 验证 script 目录
         stdout, stderr, code = self.ssh.execute(f"test -d {self.soft_site}/vastbase-installer/script")
-        if code != 0:
+        if not success:
             self.logger.error(f"解压后未找到 script 目录")
             return False
         
@@ -299,7 +299,8 @@ REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed "s/\\.tar\\.bz2$//")
         self.cmd.mkdir(license_dir, sudo=True)
         
         lic_filename = os.path.basename(self.license_file)
-        if not self.file_transfer.upload(self.license_file, f"{license_dir}/{lic_filename}"):
+        success, msg = self.file_transfer.upload(self.license_file, f"{license_dir}/{lic_filename}")
+        if not success:
             self.logger.error("许可证上传失败")
             return False
         
@@ -320,7 +321,7 @@ REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed "s/\\.tar\\.bz2$//")
         env_file = f"/home/{self.username}/.Vastbase"
         
         stdout, stderr, code = self.ssh.execute(f"test -d {script_dir}")
-        if code != 0:
+        if not success:
             self.logger.error(f"未找到预安装脚本目录: {script_dir}")
             return False
         
@@ -335,8 +336,8 @@ REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed "s/\\.tar\\.bz2$//")
             timeout=600
         )
         
-        if code != 0:
-            self.logger.error(f"预安装失败: {stderr}")
+        if not success:
+            self.logger.error(f"预安装失败: {message}")
             return False
         
         self.logger.info("预安装完成")
@@ -349,7 +350,7 @@ REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed "s/\\.tar\\.bz2$//")
         xml_path = f"{self.soft_site}/vastbase-installer/single_node.xml"
         
         stdout, stderr, code = self.ssh.execute(f"test -d {script_dir}")
-        if code != 0:
+        if not success:
             self.logger.error(f"未找到安装脚本目录: {script_dir}")
             return False
         
@@ -364,15 +365,15 @@ REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed "s/\\.tar\\.bz2$//")
             timeout=1200
         )
         
-        if code != 0:
-            self.logger.error(f"数据库安装失败: {stderr}")
+        if not success:
+            self.logger.error(f"数据库安装失败: {message}")
             return False
         
         import time
         time.sleep(10)
         
         stdout, stderr, code = self.ssh.execute(f"test -d {self.data_dir}/vastdata/base")
-        if code != 0:
+        if not success:
             self.logger.error("数据库数据目录未正确生成")
             return False
         
