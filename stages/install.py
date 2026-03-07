@@ -187,7 +187,7 @@ class Installer:
     
     def extract_packages(self) -> bool:
         """
-        解压安装包
+        解压安装包（HAS+普通包模式）
         
         Returns:
             bool: 成功返回 True
@@ -213,17 +213,28 @@ class Installer:
         self.cmd.mkdir(self.soft_site, sudo=True)
         
         # 复制安装包
+        self.logger.info("复制安装包...")
         self.ssh.execute_sudo(f"cp -f {self.package_has} {self.soft_site}/")
         self.ssh.execute_sudo(f"cp -f {self.package_normal} {self.soft_site}/")
         
-        # 解压
+        # 解压外层 Vastbase-G100 包
+        self.logger.info("解压外层安装包...")
         self.ssh.execute_sudo(f"cd {self.soft_site} && tar -zxf Vastbase-G100*.tar.gz")
+        
+        # 解压内层 Vastbase-G100 包（在 vastbase-installer 目录里）
+        self.logger.info("解压内层 Vastbase 包...")
         self.ssh.execute_sudo(
             f"cd {self.soft_site} && tar -zxf ./vastbase-installer/Vastbase-G100*.tar.gz -C vastbase-installer/"
         )
+        
+        # 解压 HAS 包
+        self.logger.info("解压 HAS 包...")
         self.ssh.execute_sudo(
             f"cd {self.soft_site} && tar -zxf ./HAS-G100*.tar.gz -C vastbase-installer/"
         )
+        
+        # 解压内层 Vastbase-HAS 包
+        self.logger.info("解压内层 HAS 包...")
         self.ssh.execute_sudo(
             f"cd {self.soft_site} && tar -zxf ./vastbase-installer/Vastbase-HAS*.tar.gz -C vastbase-installer/"
         )
@@ -231,18 +242,30 @@ class Installer:
         # 清理重复文件
         self.ssh.execute_sudo(f"rm -f {self.soft_site}/vastbase-installer/Vastbase-HAS*64bit.*")
         
-        # 重命名文件
-        self.logger.info("重命名安装文件...")
-        rename_cmd = f'''
-cd {self.soft_site}/vastbase-installer/
-REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed 's/\.tar\.bz2$//')
+        # 重命名文件并解压 OM 包（包含 script 目录）
+        self.logger.info("重命名安装文件并解压 OM 包...")
+        extract_cmd = f'''cd {self.soft_site}/vastbase-installer/
+REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed 's/\\.tar\\.bz2$//')
 mv Symbols-Vastbase-HAS-*-cm.tar.gz "${{REF_PREFIX}}-cm-symbol.tar.gz"
 mv Vastbase-HAS-*-cm.tar.gz "${{REF_PREFIX}}-cm.tar.gz"
 mv Vastbase-HAS-*-om.sha256 "${{REF_PREFIX}}-om.sha256"
 mv Vastbase-HAS-*-om.tar.gz "${{REF_PREFIX}}-om.tar.gz"
 tar -zxf "${{REF_PREFIX}}-om.tar.gz"
 '''
-        self.ssh.execute_sudo(rename_cmd, timeout=300)
+        stdout, stderr, code = self.ssh.execute_sudo(extract_cmd, timeout=300)
+        
+        if code != 0:
+            self.logger.error(f"解压 OM 包失败: {stderr}")
+            return False
+        
+        # 验证 script 目录是否存在
+        stdout, stderr, code = self.ssh.execute(f"test -d {self.soft_site}/vastbase-installer/script")
+        if code != 0:
+            self.logger.error(f"解压后未找到 script 目录")
+            # 列出解压后的文件结构以便调试
+            stdout, stderr, _ = self.ssh.execute(f"ls -la {self.soft_site}/vastbase-installer/")
+            self.logger.error(f"目录内容: {stdout}")
+            return False
         
         self.logger.info("安装包解压完成")
         return True
