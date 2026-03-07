@@ -33,6 +33,7 @@ class SSHExecutor:
         self.timeout = timeout
         self.client: Optional[paramiko.SSHClient] = None
         self.sftp: Optional[paramiko.SFTPClient] = None
+        self.sftp: Optional[paramiko.SFTPClient] = None
         
     def connect(self) -> bool:
         """

@@ -2,113 +2,129 @@
 # -*- coding: utf-8 -*-
 """
 文件传输模块
-实现本地文件上传到远程主机
+使用 SFTP 实现本地文件上传到远程主机
 """
 
 import os
-from typing import Tuple
-from utils.logger import get_logger
+from typing import Optional, Tuple
+from pathlib import Path
 
 
 class FileTransfer:
-    """文件传输类"""
+    """文件传输器，使用 SFTP 上传文件"""
     
-    def __init__(self, ssh_executor, project_root: str = None):
+    def __init__(self, ssh_executor):
         """
         初始化文件传输器
         
         Args:
-            ssh_executor: SSH 执行器实例
-            project_root: 项目根目录路径
+            ssh_executor: SSH 执行器实例（需要支持获取 transport）
         """
         self.ssh = ssh_executor
-        self.logger = get_logger()
-        self.project_root = project_root or os.getcwd()
+        self._sftp = None
     
-    def _resolve_local_path(self, path: str) -> str:
-        """
-        解析本地路径（支持相对路径）
-        
-        Args:
-            path: 文件路径（相对或绝对）
-            
-        Returns:
-            str: 绝对路径
-        """
-        if os.path.isabs(path):
-            return path
-        return os.path.join(self.project_root, path)
+    @property
+    def sftp(self):
+        """获取 SFTP 客户端（延迟初始化）"""
+        if self._sftp is None:
+            # 从 SSH client 获取 transport 并创建 SFTP
+            transport = self.ssh.client.get_transport()
+            self._sftp = transport.open_sftp_client()
+        return self._sftp
     
-    def upload(self, local_path: str, remote_path: str, timeout: int = 300) -> Tuple[str, str, int]:
+    def upload(self, local_path: str, remote_path: str, 
+               progress_callback=None) -> Tuple[bool, str]:
         """
         上传文件到远程主机
         
         Args:
             local_path: 本地文件路径
             remote_path: 远程目标路径
-            timeout: 超时时间（秒）
+            progress_callback: 进度回调函数 (transferred, total)
             
         Returns:
-            Tuple[str, str, int]: (stdout, stderr, return_code)
+            Tuple[bool, str]: (成功与否, 错误信息或成功消息)
         """
-        local_abs = self._resolve_local_path(local_path)
+        # 检查本地文件是否存在
+        if not os.path.exists(local_path):
+            return False, f"本地文件不存在: {local_path}"
         
-        if not os.path.exists(local_abs):
-            self.logger.error(f"本地文件不存在: {local_abs}")
-            return "", f"本地文件不存在: {local_abs}", 1
+        # 获取本地文件大小
+        local_size = os.path.getsize(local_path)
         
-        file_size = os.path.getsize(local_abs)
-        self.logger.info(f"上传文件: {local_path} -> {remote_path} ({file_size / 1024 / 1024:.2f} MB)")
-        
-        # 使用 SSH 执行器的 SCP 上传功能
-        return self.ssh.upload_file(local_abs, remote_path, timeout=timeout)
+        try:
+            # 确保远程目录存在
+            remote_dir = os.path.dirname(remote_path)
+            try:
+                self.sftp.stat(remote_dir)
+            except FileNotFoundError:
+                # 目录不存在，需要创建（通过 SSH 命令）
+                self.ssh.execute_sudo(f"mkdir -p {remote_dir}")
+            
+            # 上传文件
+            self.sftp.put(local_path, remote_path, callback=progress_callback)
+            
+            # 验证上传
+            remote_stat = self.sftp.stat(remote_path)
+            if remote_stat.st_size != local_size:
+                return False, f"文件大小不匹配: 本地 {local_size}, 远程 {remote_stat.st_size}"
+            
+            return True, f"上传成功: {local_path} -> {remote_path}"
+            
+        except Exception as e:
+            return False, f"上传失败: {e}"
     
-    def upload_package(self, local_path: str, remote_dir: str) -> bool:
+    def upload_directory(self, local_dir: str, remote_dir: str,
+                         progress_callback=None) -> Tuple[bool, list]:
         """
-        上传安装包到远程目录
+        上传整个目录到远程主机
         
         Args:
-            local_path: 本地安装包路径（相对或绝对）
+            local_dir: 本地目录路径
             remote_dir: 远程目标目录
+            progress_callback: 进度回调
             
         Returns:
-            bool: 成功返回 True
+            Tuple[bool, list]: (整体成功与否, 各文件结果列表)
         """
-        local_abs = self._resolve_local_path(local_path)
+        if not os.path.isdir(local_dir):
+            return False, [{"error": f"本地目录不存在: {local_dir}"}]
         
-        if not os.path.exists(local_abs):
-            self.logger.error(f"安装包不存在: {local_abs}")
-            return False
+        results = []
+        all_success = True
         
-        filename = os.path.basename(local_abs)
-        remote_path = f"{remote_dir}/{filename}"
+        # 遍历本地目录
+        for root, dirs, files in os.walk(local_dir):
+            for filename in files:
+                local_path = os.path.join(root, filename)
+                
+                # 计算相对路径
+                rel_path = os.path.relpath(local_path, local_dir)
+                remote_path = os.path.join(remote_dir, rel_path)
+                
+                # 上传文件
+                success, message = self.upload(local_path, remote_path)
+                results.append({
+                    "local": local_path,
+                    "remote": remote_path,
+                    "success": success,
+                    "message": message
+                })
+                
+                if not success:
+                    all_success = False
         
-        stdout, stderr, code = self.upload(local_abs, remote_path)
-        
-        if code != 0:
-            self.logger.error(f"上传失败: {stderr}")
-            return False
-        
-        self.logger.info(f"安装包已上传: {remote_path}")
-        return True
+        return all_success, results
     
-    def check_local_file(self, path: str) -> bool:
-        """
-        检查本地文件是否存在
-        
-        Args:
-            path: 文件路径
-            
-        Returns:
-            bool: 存在返回 True
-        """
-        local_abs = self._resolve_local_path(path)
-        exists = os.path.exists(local_abs)
-        
-        if exists:
-            size = os.path.getsize(local_abs)
-            self.logger.debug(f"本地文件存在: {local_abs} ({size / 1024 / 1024:.2f} MB)")
-        else:
-            self.logger.warning(f"本地文件不存在: {local_abs}")
-        
-        return exists
+    def close(self):
+        """关闭 SFTP 连接"""
+        if self._sftp:
+            self._sftp.close()
+            self._sftp = None
+    
+    def __enter__(self):
+        return self
+    
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.close()
+        return False
