@@ -227,7 +227,7 @@ class Installer:
         # 解压内层 Vastbase-G100 包（在 vastbase-installer 目录里）
         self.logger.info("解压内层 Vastbase 包...")
         stdout, stderr, code = self.ssh.execute_sudo(
-            f"cd {self.soft_site} && tar -zxf ./vastbase-installer/Vastbase-G100*.tar.gz -C vastbase-installer/",
+            f"bash -c 'cd {self.soft_site} && tar -zxf ./vastbase-installer/Vastbase-G100*.tar.gz -C vastbase-installer/'",
             timeout=120
         )
         if code != 0:
@@ -237,7 +237,7 @@ class Installer:
         # 解压 HAS 包
         self.logger.info("解压 HAS 包...")
         stdout, stderr, code = self.ssh.execute_sudo(
-            f"cd {self.soft_site} && tar -zxf ./HAS-G100*.tar.gz -C vastbase-installer/",
+            f"bash -c 'cd {self.soft_site} && tar -zxf ./HAS-G100*.tar.gz -C vastbase-installer/'",
             timeout=60
         )
         if code != 0:
@@ -247,7 +247,7 @@ class Installer:
         # 解压内层 Vastbase-HAS 包
         self.logger.info("解压内层 HAS 包...")
         stdout, stderr, code = self.ssh.execute_sudo(
-            f"cd {self.soft_site} && tar -zxf ./vastbase-installer/Vastbase-HAS*.tar.gz -C vastbase-installer/",
+            f"bash -c 'cd {self.soft_site} && tar -zxf ./vastbase-installer/Vastbase-HAS*.tar.gz -C vastbase-installer/'",
             timeout=60
         )
         if code != 0:
