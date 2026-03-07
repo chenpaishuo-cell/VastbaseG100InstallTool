@@ -1,0 +1,360 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+装前系统配置模块
+参考 auto_install.sh 中的 pre_install() 函数
+"""
+
+from typing import Dict
+from core.command_runner import CommandRunner
+from utils.logger import get_logger
+
+
+class PreInstall:
+    """装前系统配置"""
+    
+    def __init__(self, ssh_executor, config: dict):
+        """
+        初始化装前配置
+        
+        Args:
+            ssh_executor: SSH 执行器实例
+            config: 配置字典
+        """
+        self.ssh = ssh_executor
+        self.config = config
+        self.cmd = CommandRunner(ssh_executor)
+        self.logger = get_logger()
+        
+        # 结果字典
+        self.results: Dict[str, bool] = {
+            'firewalld': False,
+            'selinux': False,
+            'transparent_hugepage': False,
+            'ipc': False,
+            'limits': False,
+            'sysctl': False,
+            'dependencies': False,
+            'python3': False
+        }
+    
+    def disable_firewalld(self) -> bool:
+        """关闭防火墙"""
+        self.logger.info("开始配置防火墙...")
+        
+        # 检查防火墙状态
+        stdout, stderr, code = self.ssh.execute("systemctl is-active firewalld")
+        
+        if code == 0 and "active" in stdout:
+            # 停止并禁用防火墙
+            self.ssh.execute_sudo("systemctl stop firewalld.service")
+            self.ssh.execute_sudo("systemctl disable firewalld.service")
+            self.logger.info("防火墙已停止并禁用")
+        else:
+            self.logger.info("防火墙未运行，无需操作")
+        
+        self.results['firewalld'] = True
+        return True
+    
+    def disable_selinux(self) -> bool:
+        """关闭 SELinux"""
+        self.logger.info("开始配置 SELinux...")
+        
+        # 临时禁用
+        stdout, stderr, code = self.ssh.execute("getenforce")
+        if code == 0 and "Disabled" not in stdout:
+            self.ssh.execute_sudo("setenforce 0")
+            self.logger.info("SELinux 已临时禁用")
+        
+        # 永久禁用
+        stdout, stderr, code = self.ssh.execute("grep 'SELINUX=enforcing' /etc/selinux/config")
+        if code == 0:
+            self.ssh.execute_sudo(
+                "sed -ri 's/^SELINUX=.*/SELINUX=disabled/g' /etc/selinux/config"
+            )
+            self.logger.info("SELinux 已永久禁用")
+        else:
+            self.logger.info("SELinux 已禁用，无需操作")
+        
+        self.results['selinux'] = True
+        return True
+    
+    def disable_transparent_hugepage(self) -> bool:
+        """关闭透明大页"""
+        self.logger.info("开始配置透明大页...")
+        
+        # 创建 systemd 服务文件
+        service_content = '''[Unit]
+Description=Disable Transparent Huge Pages (THP)
+
+[Service]
+Type=simple
+ExecStart=/bin/sh -c "echo 'never' > /sys/kernel/mm/transparent_hugepage/enabled && echo 'never' > /sys/kernel/mm/transparent_hugepage/defrag"
+
+[Install]
+WantedBy=multi-user.target
+'''
+        
+        # 上传服务文件
+        cmd = f"cat > /etc/systemd/system/disable-thp.service << 'EOF'\n{service_content}\nEOF"
+        self.ssh.execute_sudo(cmd)
+        
+        # 重载并启动服务
+        self.ssh.execute_sudo("systemctl daemon-reload")
+        self.ssh.execute_sudo("systemctl start disable-thp.service")
+        self.ssh.execute_sudo("systemctl enable disable-thp.service")
+        
+        # 验证
+        stdout, stderr, code = self.ssh.execute(
+            "grep '\\[never\\]' /sys/kernel/mm/transparent_hugepage/enabled"
+        )
+        
+        if code == 0:
+            self.logger.info("透明大页已禁用")
+            self.results['transparent_hugepage'] = True
+        else:
+            self.logger.warning("透明大页禁用失败")
+        
+        return self.results['transparent_hugepage']
+    
+    def configure_ipc(self) -> bool:
+        """配置 IPC (RemoveIPC=no)"""
+        self.logger.info("开始配置 IPC...")
+        
+        service_file = "/usr/lib/systemd/system/systemd-logind.service"
+        
+        # 检查文件是否存在
+        stdout, stderr, code = self.ssh.execute(f"test -f {service_file}")
+        
+        if code != 0:
+            self.logger.warning(f"未找到 {service_file} 文件")
+            return False
+        
+        # 检查是否已配置
+        stdout, stderr, code = self.ssh.execute(f"grep '^RemoveIPC=no' {service_file}")
+        
+        if code != 0:
+            # 添加配置
+            self.ssh.execute_sudo(f"echo 'RemoveIPC=no' >> {service_file}")
+            self.logger.info("已添加 RemoveIPC=no 配置")
+        
+        # 重启服务
+        self.ssh.execute_sudo("systemctl daemon-reload")
+        self.ssh.execute_sudo("systemctl restart systemd-logind")
+        self.logger.info("systemd-logind 服务已重启")
+        
+        self.results['ipc'] = True
+        return True
+    
+    def configure_limits(self) -> bool:
+        """配置资源限制 /etc/security/limits.conf"""
+        self.logger.info("开始配置资源限制...")
+        
+        username = self.config.get('USERNAME', 'vastbase')
+        
+        # 删除旧配置
+        self.ssh.execute_sudo("sed -i '/##vastbase##/,/##vastbase##/d' /etc/security/limits.conf")
+        
+        # 添加新配置
+        limits_content = f'''##vastbase##
+{username} soft nproc unlimited
+{username} hard nproc unlimited
+{username} soft nofile 1024000
+{username} hard nofile 1024000
+{username} soft stack unlimited
+{username} hard stack unlimited
+{username} soft core unlimited
+{username} hard core unlimited
+{username} soft memlock unlimited
+{username} hard memlock unlimited
+##vastbase##
+'''
+        
+        cmd = f"cat >> /etc/security/limits.conf << 'EOF'\n{limits_content}\nEOF"
+        self.ssh.execute_sudo(cmd)
+        
+        self.logger.info("资源限制配置完成")
+        self.results['limits'] = True
+        return True
+    
+    def configure_sysctl(self) -> bool:
+        """配置内核参数 /etc/sysctl.conf"""
+        self.logger.info("开始配置内核参数...")
+        
+        # 获取内存信息并计算参数
+        stdout, stderr, code = self.ssh.execute("cat /proc/sys/kernel/sem")
+        sem = stdout.strip() if code == 0 else "250 32000 100 900"
+        
+        # 删除旧配置
+        self.ssh.execute_sudo("sed -i '/##vastbase##/,/##vastbase##/d' /etc/sysctl.conf")
+        
+        backup_dir = self.config.get('BACKUP_DIR', '/backup/vastbase')
+        
+        # 添加新配置
+        sysctl_content = f'''##vastbase##
+fs.aio-max-nr=1048576
+fs.file-max=76724600
+kernel.sem = {sem}
+kernel.shmall = 196296329
+kernel.shmmax = 803907608576
+kernel.shmmni = 4096
+net.core.netdev_max_backlog = 10000
+net.core.rmem_default = 262144
+net.core.rmem_max = 4194304
+net.core.wmem_default = 262144
+net.core.wmem_max = 4194304
+net.core.somaxconn = 4096
+net.ipv4.tcp_fin_timeout = 5
+vm.overcommit_memory = 0
+vm.swappiness = 10
+net.ipv4.ip_local_port_range = 40000 65535
+fs.nr_open = 20480000
+kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
+##vastbase##
+'''
+        
+        cmd = f"cat >> /etc/sysctl.conf << 'EOF'\n{sysctl_content}\nEOF"
+        self.ssh.execute_sudo(cmd)
+        
+        # 应用配置
+        self.ssh.execute_sudo("sysctl -p")
+        
+        self.logger.info("内核参数配置完成")
+        self.results['sysctl'] = True
+        return True
+    
+    def install_dependencies(self) -> bool:
+        """安装依赖包 (yum install)"""
+        self.logger.info("开始安装依赖包...")
+        
+        # 基础依赖包列表
+        packages = [
+            "zlib-devel", "libaio", "libuuid", "krb5-libs", "libicu",
+            "libxslt", "tcl", "perl", "openldap", "pam", "openssl-devel",
+            "libxml2", "libaio-devel", "flex", "bison", "ncurses-devel",
+            "glibc-devel", "patch", "readline-devel", "expect", "bzip2",
+            "gcc", "libtool-ltdl", "net-tools", "tar"
+        ]
+        
+        failed_packages = []
+        
+        for package in packages:
+            # 检查是否已安装
+            stdout, stderr, code = self.ssh.execute(f"yum list installed {package}")
+            
+            if code != 0:
+                # 安装包
+                self.logger.info(f"正在安装依赖包: {package}")
+                stdout, stderr, code = self.ssh.execute_sudo(f"yum install -y {package}", timeout=300)
+                
+                if code != 0:
+                    self.logger.error(f"依赖包 {package} 安装失败")
+                    failed_packages.append(package)
+                else:
+                    self.logger.info(f"依赖包 {package} 安装成功")
+            else:
+                self.logger.debug(f"依赖包 {package} 已安装")
+        
+        if failed_packages:
+            self.logger.warning(f"有 {len(failed_packages)} 个依赖包安装失败")
+            return False
+        
+        self.logger.info("依赖包安装完成")
+        self.results['dependencies'] = True
+        return True
+    
+    def check_python3(self) -> bool:
+        """检查 Python3 环境"""
+        self.logger.info("开始检查 Python3 环境...")
+        
+        # 检查 python3 命令
+        stdout, stderr, code = self.ssh.execute("python3 --version")
+        
+        if code != 0:
+            self.logger.error("Python 3 未安装")
+            return False
+        
+        # 检查版本
+        stdout, stderr, code = self.ssh.execute(
+            "python3 -c 'import sys; print(sys.version_info.major, sys.version_info.minor)'"
+        )
+        
+        if code == 0:
+            version_parts = stdout.strip().split()
+            if len(version_parts) >= 2:
+                major = int(version_parts[0])
+                minor = int(version_parts[1])
+                
+                if major < 3 or (major == 3 and minor < 6):
+                    self.logger.warning(f"Python 3 版本过低 ({major}.{minor})，建议升级到 3.6+")
+                    return False
+        
+        # 检查共享库支持
+        stdout, stderr, code = self.ssh.execute(
+            "python3 -c 'import sysconfig; print(sysconfig.get_config_var(\"Py_ENABLE_SHARED\"))'"
+        )
+        
+        if code != 0 or stdout.strip() != "1":
+            self.logger.warning("Python 3 未启用共享库支持")
+            return False
+        
+        self.logger.info("Python 3 环境检查通过")
+        self.results['python3'] = True
+        return True
+    
+    def print_results(self):
+        """打印配置结果"""
+        self.logger.info("=" * 50)
+        self.logger.info("装前配置结果:")
+        self.logger.info("=" * 50)
+        
+        result_names = {
+            'firewalld': '防火墙',
+            'selinux': 'SELinux',
+            'transparent_hugepage': '透明大页',
+            'ipc': 'IPC 配置',
+            'limits': '资源限制',
+            'sysctl': '内核参数',
+            'dependencies': '依赖包',
+            'python3': 'Python3 环境'
+        }
+        
+        for key, name in result_names.items():
+            status = "成功" if self.results.get(key, False) else "失败"
+            self.logger.info(f"{name}: {status}")
+        
+        self.logger.info("=" * 50)
+    
+    def run(self) -> bool:
+        """
+        执行所有装前配置
+        
+        Returns:
+            bool: 所有配置都成功返回 True
+        """
+        self.logger.info("=" * 60)
+        self.logger.info("开始执行装前系统配置")
+        self.logger.info("=" * 60)
+        
+        # 执行各个配置步骤
+        self.disable_firewalld()
+        self.disable_selinux()
+        self.disable_transparent_hugepage()
+        self.configure_ipc()
+        self.configure_limits()
+        self.configure_sysctl()
+        self.install_dependencies()
+        self.check_python3()
+        
+        # 打印结果
+        self.print_results()
+        
+        # 检查是否全部成功
+        all_success = all(self.results.values())
+        
+        if all_success:
+            self.logger.info("装前配置全部完成")
+        else:
+            self.logger.warning("部分装前配置失败，请检查日志")
+        
+        return all_success

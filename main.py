@@ -10,6 +10,10 @@ import sys
 from pathlib import Path
 
 from core.ssh_executor import SSHExecutor
+from core.expect_handler import ExpectHandler
+from stages.pre_install import PreInstall
+from stages.install import Installer
+from stages.post_install import PostInstall
 from utils.logger import get_logger
 
 
@@ -67,6 +71,28 @@ def main():
         help='SSH 密码'
     )
     parser.add_argument(
+        '--mode', '-m',
+        type=int,
+        choices=[1, 2, 3, 4, 5],
+        default=3,
+        help='安装模式: 1=极控模式, 2=普通模式, 3=HAS单机模式, 4=HAS集群模式, 5=卸载 (默认: 3)'
+    )
+    parser.add_argument(
+        '--skip-preinstall',
+        action='store_true',
+        help='跳过装前配置'
+    )
+    parser.add_argument(
+        '--skip-install',
+        action='store_true',
+        help='跳过核心安装'
+    )
+    parser.add_argument(
+        '--skip-postinstall',
+        action='store_true',
+        help='跳过装后配置'
+    )
+    parser.add_argument(
         '--log-level',
         choices=['DEBUG', 'INFO', 'WARN', 'ERROR'],
         default='INFO',
@@ -91,6 +117,7 @@ def main():
     logger.info("=" * 60)
     logger.info(f"SSH 主机: {ssh_host}:{args.port}")
     logger.info(f"SSH 用户: {args.user}")
+    logger.info(f"安装模式: {args.mode}")
     logger.info(f"数据目录: {config.get('DATA_DIR', 'N/A')}")
     logger.info(f"数据库端口: {config.get('PGPORT', 'N/A')}")
     logger.info(f"数据库用户: {config.get('USERNAME', 'N/A')}")
@@ -99,26 +126,92 @@ def main():
     logger.info(f"工具目录: {config.get('TOOL_SITE', 'N/A')}")
     logger.info("=" * 60)
     
-    # 初始化 SSH 连接（仅测试连接，不执行操作）
+    # 初始化 SSH 连接
     logger.info("初始化 SSH 连接...")
+    
     try:
-        with SSHExecutor(
+        ssh = SSHExecutor(
             host=ssh_host,
             port=args.port,
             username=args.user,
             password=ssh_password
-        ) as ssh:
-            stdout, stderr, exit_code = ssh.execute("echo 'SSH 连接测试成功'")
-            if exit_code == 0:
-                logger.info(stdout.strip())
+        )
+        
+        # 测试连接
+        if not ssh.connect():
+            logger.error("SSH 连接失败")
+            sys.exit(1)
+        
+        stdout, stderr, exit_code = ssh.execute("echo 'SSH 连接测试成功'")
+        if exit_code == 0:
+            logger.info(stdout.strip())
+        else:
+            logger.error(f"SSH 连接测试失败: {stderr}")
+            sys.exit(1)
+        
+        # 根据模式执行
+        if args.mode == 3:
+            # HAS 单机模式
+            logger.info("=" * 60)
+            logger.info("开始 HAS 单机模式安装")
+            logger.info("=" * 60)
+            
+            # 装前配置
+            if not args.skip_preinstall:
+                logger.info("\n阶段 1: 装前系统配置")
+                pre = PreInstall(ssh, config)
+                if not pre.run():
+                    logger.error("装前配置失败")
+                    sys.exit(1)
             else:
-                logger.error(f"SSH 连接测试失败: {stderr}")
+                logger.info("跳过装前配置")
+            
+            # 核心安装
+            if not args.skip_install:
+                logger.info("\n阶段 2: 核心安装流程")
+                installer = Installer(ssh, config)
+                if not installer.run():
+                    logger.error("核心安装失败")
+                    sys.exit(1)
+            else:
+                logger.info("跳过核心安装")
+            
+            # 装后配置
+            if not args.skip_postinstall:
+                logger.info("\n阶段 3: 装后配置")
+                post = PostInstall(ssh, config)
+                if not post.run():
+                    logger.warning("装后配置部分失败，但安装已完成")
+            else:
+                logger.info("跳过装后配置")
+            
+            logger.info("=" * 60)
+            logger.info("HAS 单机模式安装完成")
+            logger.info("=" * 60)
+        
+        elif args.mode == 5:
+            # 卸载模式
+            logger.info("=" * 60)
+            logger.info("开始卸载")
+            logger.info("=" * 60)
+            
+            installer = Installer(ssh, config)
+            if not installer.cleanup_old_installation():
+                logger.error("卸载失败")
                 sys.exit(1)
+            
+            logger.info("卸载完成")
+        
+        else:
+            logger.error(f"模式 {args.mode} 尚未实现")
+            sys.exit(1)
+        
+        # 关闭连接
+        ssh.disconnect()
+        
     except Exception as e:
-        logger.error(f"SSH 连接失败: {e}")
+        logger.error(f"执行失败: {e}")
         sys.exit(1)
-    
-    logger.info("初始化完成，等待后续操作...")
 
 
 if __name__ == '__main__':
