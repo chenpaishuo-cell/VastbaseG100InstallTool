@@ -275,21 +275,41 @@ class Installer:
         self.logger.info(f"找到包: {ref_prefix}")
         
         # 2. 重命名文件（使用双引号括起文件名，避免括号问题）
-        rename_cmds = [
-            f"mv \"{self.soft_site}/vastbase-installer/Symbols-Vastbase-HAS-*-cm.tar.gz\" \"{self.soft_site}/vastbase-installer/{ref_prefix}-cm-symbol.tar.gz\" 2>/dev/null || true",
-            f"mv \"{self.soft_site}/vastbase-installer/Vastbase-HAS-*-cm.tar.gz\" \"{self.soft_site}/vastbase-installer/{ref_prefix}-cm.tar.gz\"",
-            f"mv \"{self.soft_site}/vastbase-installer/Vastbase-HAS-*-om.sha256\" \"{self.soft_site}/vastbase-installer/{ref_prefix}-om.sha256\"",
-            f"mv \"{self.soft_site}/vastbase-installer/Vastbase-HAS-*-om.tar.gz\" \"{self.soft_site}/vastbase-installer/{ref_prefix}-om.tar.gz\""
-        ]
-        
-        for cmd in rename_cmds:
-            stdout, stderr, code = self.ssh.execute_sudo(f"bash -c 'shopt -s nullglob && {cmd}'", timeout=30)
-            if code != 0 and "cannot stat" not in stderr:
-                self.logger.warning(f"重命名命令失败: {stderr}")
+        # 注意：glob 模式需要在 bash -c 中正确展开
+        rename_script = f'''
+cd {self.soft_site}/vastbase-installer
+REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed "s/\\.tar\\.bz2$//")
+if [ -f Symbols-Vastbase-HAS-*-cm.tar.gz ]; then
+    mv Symbols-Vastbase-HAS-*-cm.tar.gz "${{REF_PREFIX}}-cm-symbol.tar.gz"
+fi
+if [ -f Vastbase-HAS-*-cm.tar.gz ]; then
+    mv Vastbase-HAS-*-cm.tar.gz "${{REF_PREFIX}}-cm.tar.gz"
+fi
+if [ -f Vastbase-HAS-*-om.sha256 ]; then
+    mv Vastbase-HAS-*-om.sha256 "${{REF_PREFIX}}-om.sha256"
+fi
+if [ -f Vastbase-HAS-*-om.tar.gz ]; then
+    mv Vastbase-HAS-*-om.tar.gz "${{REF_PREFIX}}-om.tar.gz"
+fi
+echo "重命名完成"
+'''
+        stdout, stderr, code = self.ssh.execute_sudo(f"bash -c '{rename_script}'", timeout=60)
+        if code != 0:
+            self.logger.warning(f"重命名脚本执行有警告: {stderr}")
         
         # 3. 解压 OM 包（使用双引号括起文件名）
         om_tar = f"{self.soft_site}/vastbase-installer/{ref_prefix}-om.tar.gz"
         self.logger.info(f"解压 OM 包: {om_tar}")
+        
+        # 检查文件是否存在
+        stdout, stderr, code = self.ssh.execute(f"test -f \"{om_tar}\"")
+        if code != 0:
+            self.logger.error(f"OM 包不存在: {om_tar}")
+            # 列出目录内容便于调试
+            stdout, stderr, _ = self.ssh.execute(f"ls -la {self.soft_site}/vastbase-installer/ | grep om")
+            self.logger.error(f"目录中 OM 相关文件: {stdout}")
+            return False
+        
         stdout, stderr, code = self.ssh.execute_sudo(f"cd \"{self.soft_site}/vastbase-installer\" && tar -zxf \"{ref_prefix}-om.tar.gz\"", timeout=120)
         
         if code != 0:
