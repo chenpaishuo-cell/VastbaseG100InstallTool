@@ -10,27 +10,24 @@ from typing import Dict, Optional
 from core.command_runner import CommandRunner
 from core.expect_handler import ExpectHandler
 from utils.logger import get_logger
-from utils.file_transfer import FileTransfer
 
 
 class Installer:
     """核心安装流程"""
     
-    def __init__(self, ssh_executor, config: dict, project_root: str = None):
+    def __init__(self, ssh_executor, config: dict):
         """
         初始化安装器
         
         Args:
             ssh_executor: SSH 执行器实例
             config: 配置字典
-            project_root: 项目根目录（用于定位本地 packages）
         """
         self.ssh = ssh_executor
         self.config = config
         self.cmd = CommandRunner(ssh_executor)
         self.expect = ExpectHandler(ssh_executor)
         self.logger = get_logger()
-        self.file_transfer = FileTransfer(ssh_executor, project_root)
         
         # 从配置中提取常用变量
         self.username = config.get('USERNAME', 'vastbase')
@@ -401,22 +398,17 @@ echo "重命名完成"
             self.logger.warning("未配置许可证文件，将使用临时许可证")
             return True
         
-        # 检查本地许可证文件
-        if not self.file_transfer.check_local_file(self.license_file):
-            self.logger.warning(f"本地许可证文件不存在: {self.license_file}")
+        stdout, stderr, code = self.ssh.execute(f"test -f {self.license_file}")
+        if code != 0:
+            self.logger.warning(f"许可证文件不存在: {self.license_file}")
             return True
         
         # 创建许可证目录
         license_dir = f"{self.soft_site}/vastbase-installer/license"
         self.cmd.mkdir(license_dir, sudo=True)
         
-        # 上传许可证（使用 upload 方法）
-        local_license_path = os.path.join(self.file_transfer.project_root, self.license_file)
-        remote_license_path = f"{license_dir}/{os.path.basename(self.license_file)}"
-        success, message = self.file_transfer.upload(local_license_path, remote_license_path)
-        if not success:
-            self.logger.error(f"许可证上传失败: {message}")
-            return False
+        # 复制许可证
+        self.ssh.execute_sudo(f"cp {self.license_file} {license_dir}/")
         
         # 关键：修复许可证目录权限，确保 gs_install 可以复制
         self.ssh.execute_sudo(f"chmod 755 {license_dir}")

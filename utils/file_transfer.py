@@ -25,6 +25,19 @@ class FileTransfer:
         self.project_root = project_root or os.getcwd()
         self._sftp = None
     
+    def check_local_file(self, relative_path: str) -> bool:
+        """
+        检查本地文件是否存在
+        
+        Args:
+            relative_path: 相对于项目根目录的路径
+            
+        Returns:
+            bool: 文件存在返回 True
+        """
+        full_path = os.path.join(self.project_root, relative_path)
+        return os.path.exists(full_path)
+    
     @property
     def sftp(self):
         """获取 SFTP 客户端（延迟初始化）"""
