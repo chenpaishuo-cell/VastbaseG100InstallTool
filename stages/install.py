@@ -285,7 +285,10 @@ REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed "s/\\.tar\\.bz2$//")
         return True
     
     def upload_license(self) -> bool:
-        """上传许可证（本地 -> SFTP -> 远程）"""
+        """上传许可证（本地 -> SFTP -> 远程）
+        
+        注意：license是文件名，不是目录。gs_preinstall和gs_install会自动识别并安装。
+        """
         self.logger.info("开始上传许可证...")
         if not self.license_file:
             self.logger.warning("未配置许可证文件，将使用临时许可证")
@@ -295,21 +298,21 @@ REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed "s/\\.tar\\.bz2$//")
             self.logger.warning(f"本地许可证文件不存在: {self.license_file}")
             return True
         
-        license_dir = f"{self.soft_site}/vastbase-installer/license"
-        self.cmd.mkdir(license_dir, sudo=True)
+        # 目标路径：$SOFT_SITE/vastbase-installer/license (文件名，不是目录)
+        license_path = f"{self.soft_site}/vastbase-installer/license"
         
-        lic_filename = os.path.basename(self.license_file)
-        success, msg = self.file_transfer.upload(self.license_file, f"{license_dir}/{lic_filename}")
+        # 直接上传license文件（不创建目录）
+        success, msg = self.file_transfer.upload(self.license_file, license_path)
         if not success:
             self.logger.error("许可证上传失败")
             return False
         
-        # 设置目录权限为 755（必须有执行权限才能进入目录）
-        self.ssh.execute_sudo(f"chmod 755 {license_dir}")
+        # 设置文件所有者
+        self.cmd.chown(license_path, self.username, self.groupname, sudo=True)
         # 设置文件权限为 644
-        self.ssh.execute_sudo(f"chmod 644 {license_dir}/{lic_filename}")
-        # 修改所有者
-        self.cmd.chown(license_dir, self.username, self.groupname, recursive=True, sudo=True)
+        self.ssh.execute_sudo(f"chmod 644 {license_path}")
+        
+        # 清理旧的.license目录（如果存在）
         self.ssh.execute_sudo(f"rm -rf /home/{self.username}/.license")
         
         self.logger.info("许可证文件已部署")
