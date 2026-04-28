@@ -72,10 +72,10 @@ def main():
     )
     parser.add_argument(
         '--mode', '-m',
-        type=int,
-        choices=[1, 2, 3, 4, 5],
-        default=3,
-        help='安装模式: 1=极控模式, 2=普通模式, 3=HAS单机模式, 4=HAS集群模式, 5=卸载 (默认: 3)'
+        type=str,
+        choices=['1dn', '1cm1dn', '2cm2dn', '3cm2dn', '3cm3dn', 'uninstall'],
+        default='1dn',
+        help='安装模式: 1dn=单机, 1cm1dn, 2cm2dn, 3cm2dn, 3cm3dn, uninstall=卸载 (默认: 1dn)'
     )
     parser.add_argument(
         '--skip-preinstall',
@@ -112,7 +112,10 @@ def main():
     config = load_config(args.config)
     
     # 命令行参数覆盖配置文件
-    ssh_host = args.host or config.get('CLUSTER_IP', '127.0.0.1')
+    config['MODE'] = args.mode
+    config['_PROJECT_ROOT'] = project_root
+    cluster_ip = config.get('CLUSTER_IP', ['127.0.0.1'])
+    ssh_host = args.host or (cluster_ip[0] if isinstance(cluster_ip, list) else cluster_ip)
     ssh_password = args.password or config.get('ROOT_PASSWORD', '')
     
     logger.info("=" * 60)
@@ -154,61 +157,117 @@ def main():
             sys.exit(1)
         
         # 根据模式执行
-        if args.mode == 3:
-            # HAS 单机模式
+        cluster_ips = config.get('CLUSTER_IP', ['127.0.0.1'])
+        if isinstance(cluster_ips, str):
+            cluster_ips = [cluster_ips]
+
+        def connect_node(ip):
+            """创建到指定节点的 SSH 连接，复用主连接"""
+            if ip == ssh.host:
+                return ssh
+            node_ssh = SSHExecutor(
+                host=ip, port=args.port,
+                username=args.user, password=ssh_password
+            )
+            if not node_ssh.connect():
+                logger.error(f"SSH 连接失败: {ip}")
+                return None
+            return node_ssh
+
+        def release_node(node_ssh):
+            """释放非主节点的 SSH 连接"""
+            if node_ssh is not ssh:
+                node_ssh.disconnect()
+
+        if args.mode == 'uninstall':
+            # 卸载模式：所有节点
             logger.info("=" * 60)
-            logger.info("开始 HAS 单机模式安装")
+            logger.info("开始卸载")
             logger.info("=" * 60)
-            
-            # 装前配置
-            if not args.skip_preinstall:
-                logger.info("\n阶段 1: 装前系统配置")
-                pre = PreInstall(ssh, config)
-                if not pre.run():
-                    logger.error("装前配置失败")
+
+            for ip in cluster_ips:
+                logger.info(f"卸载节点: {ip}")
+                node_ssh = connect_node(ip)
+                if not node_ssh:
                     sys.exit(1)
+                try:
+                    inst = Installer(node_ssh, config, project_root=project_root)
+                    if not inst.cleanup_old_installation():
+                        logger.error(f"卸载失败: {ip}")
+                        sys.exit(1)
+                finally:
+                    release_node(node_ssh)
+
+            logger.info("卸载完成")
+        else:
+            # 安装模式: 1dn / 1cm1dn / 2cm2dn / 3cm2dn / 3cm3dn
+            logger.info("=" * 60)
+            logger.info(f"开始安装 (模式: {args.mode}, 节点数: {len(cluster_ips)})")
+            logger.info("=" * 60)
+
+            installer = Installer(ssh, config, project_root=project_root)
+
+            # --- Phase 0: 配置 hostname (all nodes) ---
+            logger.info("\n阶段 0: 配置主机名")
+            if not installer.configure_hostname():
+                logger.error("主机名配置失败")
+                sys.exit(1)
+
+            # --- Phase 1: 装前系统配置 (all nodes) ---
+            if not args.skip_preinstall:
+                for i, ip in enumerate(cluster_ips):
+                    logger.info(f"\n阶段 1: 装前系统配置 [{ip}] ({i+1}/{len(cluster_ips)})")
+                    node_ssh = connect_node(ip)
+                    if not node_ssh:
+                        sys.exit(1)
+                    try:
+                        node_inst = Installer(node_ssh, config)
+                        node_inst.cleanup_old_installation()
+                        node_inst.create_user_and_directories()
+                        pre = PreInstall(node_ssh, config)
+                        if not pre.run():
+                            logger.error(f"装前配置失败: {ip}")
+                            sys.exit(1)
+                    finally:
+                        release_node(node_ssh)
             else:
                 logger.info("跳过装前配置")
-            
-            # 核心安装
+
+            # --- Phase 2: 核心安装 (primary only) ---
             if not args.skip_install:
-                logger.info("\n阶段 2: 核心安装流程")
-                installer = Installer(ssh, config, project_root=project_root)
+                logger.info(f"\n阶段 2: 核心安装流程 [主节点 {cluster_ips[0]}]")
                 if not installer.run():
                     logger.error("核心安装失败")
                     sys.exit(1)
             else:
                 logger.info("跳过核心安装")
-            
-            # 装后配置
+
+            # --- Phase 3: 装后配置 (all nodes + primary DB params) ---
             if not args.skip_postinstall:
-                logger.info("\n阶段 3: 装后配置")
+                for i, ip in enumerate(cluster_ips):
+                    logger.info(f"\n阶段 3: 装后配置 [{ip}] ({i+1}/{len(cluster_ips)})")
+                    node_ssh = connect_node(ip)
+                    if not node_ssh:
+                        sys.exit(1)
+                    try:
+                        node_inst = Installer(node_ssh, config)
+                        node_inst.add_bashrc()
+                        post = PostInstall(node_ssh, config)
+                        post.run_all_nodes()
+                    finally:
+                        release_node(node_ssh)
+
+                # 数据库参数仅在主节点配置
+                logger.info(f"\n阶段 3: 配置数据库参数 [主节点 {cluster_ips[0]}]")
                 post = PostInstall(ssh, config)
-                if not post.run():
-                    logger.warning("装后配置部分失败，但安装已完成")
+                if not post.configure_database_params():
+                    logger.warning("数据库参数配置失败")
             else:
                 logger.info("跳过装后配置")
-            
+
             logger.info("=" * 60)
-            logger.info("HAS 单机模式安装完成")
+            logger.info(f"安装完成 (模式: {args.mode})")
             logger.info("=" * 60)
-        
-        elif args.mode == 5:
-            # 卸载模式
-            logger.info("=" * 60)
-            logger.info("开始卸载")
-            logger.info("=" * 60)
-            
-            installer = Installer(ssh, config, project_root=project_root)
-            if not installer.cleanup_old_installation():
-                logger.error("卸载失败")
-                sys.exit(1)
-            
-            logger.info("卸载完成")
-        
-        else:
-            logger.error(f"模式 {args.mode} 尚未实现")
-            sys.exit(1)
         
         # 关闭连接
         ssh.disconnect()

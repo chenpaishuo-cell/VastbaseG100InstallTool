@@ -1,22 +1,32 @@
 {
-  "PGPORT": "5432",
-  "DATA_DIR": "/data",
-  "USERNAME": "vastbase",
-  "BACKUP_DIR": "/data/backup",
-  "PACKAGE_NORMAL": "packages/Vastbase-G100-3.0_Build8_29407-Linux-x86_64-no_mot-202512072036.tar.gz",
-  "PACKAGE_HAS": "packages/HAS-G100-3.5.1_6112-Linux-x86_64-202508271132_release.tar.gz",
-  "CLUSTER_IP": "192.168.1.113",
+  "CLUSTER_IP": ["192.168.1.113"],
+  "NODE_NAMES": [],
   "VIP": "",
-  "IF_CHROND": "0",
+  "SSH_PORT": "",
+  "SSH_IP_LIST": [],
+  "DATA_LISTEN_IPS": [],
+
   "ROOT_PASSWORD": "Vast@2026",
+  "USERNAME": "vastbase",
+  "GROUPNAME": "vastbase",
   "OS_PASSWORD": "Vast@2026",
   "DB_PASSWORD": "Vast@2026",
-  "LICENSE_FILE": "packages/Vastbase_G100_license_20260531",
-  "GROUPNAME": "vastbase",
   "DB_COMPATIBILITY": "PG",
+  "PGPORT": "5432",
+
   "HOME_SITE": "/home/vastbase/vasthome",
   "TOOL_SITE": "/home/vastbase/tool",
   "SOFT_SITE": "/data/soft",
   "HAS_SITE": "/home/vastbase/has",
-  "SERVICE_FILE": "/usr/lib/systemd/system/vastbase.service"
+  "DATA_DIR": "/data",
+  "BACKUP_DIR": "/data/backup",
+  "SERVICE_FILE": "/usr/lib/systemd/system/vastbase.service",
+
+  "PACKAGE_NORMAL": "packages/Vastbase-G100-3.0_Build8_29407-Linux-x86_64-no_mot-202512072036.tar.gz",
+  "PACKAGE_HAS": "packages/HAS-G100-3.5.1_6112-Linux-x86_64-202508271132_release.tar.gz",
+  "PACKAGE_OSWBB": "packages/oswbb840_v4.3.tar",
+  "LICENSE_FILE": "packages/Vastbase_G100_license_20260531",
+  "YUM_REPO": "",
+
+  "IF_CHROND": "0"
 }

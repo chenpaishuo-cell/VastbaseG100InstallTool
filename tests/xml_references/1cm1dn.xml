@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ROOT>
+  <CLUSTER>
+    <PARAM name="clusterName" value="vastbase" />
+    <PARAM name="nodeNames" value="vdb1"/>
+    <PARAM name="gaussdbAppPath" value="/home/vastbase/vasthome" />
+    <PARAM name="gaussdbLogPath" value="/data/vblogs" />
+    <PARAM name="tmpMppdbPath" value="/data/tmp"/>
+    <PARAM name="gaussdbToolPath" value="/home/vastbase/tool" />
+    <PARAM name="corePath" value="/backup/core_pattern"/>
+    <PARAM name="backIp1s" value="192.168.100.1"/>
+  </CLUSTER>
+  
+  <DEVICELIST>
+    <DEVICE sn="vdb1">
+      <PARAM name="name" value="vdb1"/>
+      <PARAM name="azName" value="AZ1"/>
+      <PARAM name="azPriority" value="1"/>
+      <PARAM name="backIp1" value="192.168.100.1"/>
+      <PARAM name="sshPort" value="22"/>
+   <!--CM Info-->
+      <PARAM name="cmsNum" value="1"/>
+      <PARAM name="cmDir" value="/home/vastbase/has"/>
+      <PARAM name="cmServerPortBase" value="15000"/>
+      <PARAM name="cmServerListenIp1" value="192.168.100.1"/>
+      <PARAM name="cmServerHaIp1" value="192.168.100.1"/>
+      <PARAM name="cmServerlevel" value="1"/>
+      <PARAM name="cmServerRelation" value="vdb1"/>
+    <!--DN Info-->
+      <PARAM name="dataNum" value="1"/>
+      <PARAM name="dataPortBase" value="5432"/>
+      <PARAM name="dataNode1" value="/data/vastdata"/>
+    </DEVICE>
+  </DEVICELIST>
+</ROOT>  

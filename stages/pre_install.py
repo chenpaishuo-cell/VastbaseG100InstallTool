@@ -7,6 +7,7 @@
 
 from typing import Dict
 from core.command_runner import CommandRunner
+from utils.file_transfer import FileTransfer
 from utils.logger import get_logger
 
 
@@ -24,6 +25,7 @@ class PreInstall:
         self.ssh = ssh_executor
         self.config = config
         self.cmd = CommandRunner(ssh_executor)
+        self.file_transfer = FileTransfer(ssh_executor, config.get('_PROJECT_ROOT', ''))
         self.logger = get_logger()
         
         # 结果字典
@@ -226,9 +228,48 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
     def install_dependencies(self) -> bool:
         """安装依赖包 (yum install)"""
         self.logger.info("开始安装依赖包...")
-        
+
+        # 配置本地 yum 源
+        yum_repo = self.config.get('YUM_REPO', '')
+        if yum_repo:
+            self.logger.info("配置本地 yum 源...")
+            local_path = yum_repo
+            remote_pkg = '/tmp/yum_repo.tar.gz'
+
+            if self.file_transfer.check_local_file(local_path):
+                success, msg = self.file_transfer.upload(local_path, remote_pkg)
+                if not success:
+                    self.logger.warning(f"yum 源包上传失败: {msg}")
+                else:
+                    self.ssh.execute_sudo('rm -rf /opt/vastbase.repo')
+                    self.ssh.execute_sudo(f'mkdir -p /opt/vastbase.repo')
+                    if local_path.endswith('.tar.gz') or local_path.endswith('.tgz'):
+                        self.ssh.execute_sudo(f'tar -zxf {remote_pkg} -C /opt/vastbase.repo')
+                    else:
+                        self.ssh.execute_sudo(f'tar -xf {remote_pkg} -C /opt/vastbase.repo')
+                    self.ssh.execute_sudo(f'rm -f {remote_pkg}')
+
+                    # 检测 OS 和架构
+                    stdout, _, _ = self.ssh.execute("cat /etc/os-release | grep '^ID=' | cut -d= -f2")
+                    os_id = stdout.strip().strip('"') or 'centos'
+                    stdout, _, _ = self.ssh.execute("uname -m")
+                    arch = stdout.strip() or 'x86_64'
+
+                    repo_content = (
+                        "[vastbase]\n"
+                        f"name=Vastbase G100 for {os_id} {arch}\n"
+                        "baseurl=file:///opt/vastbase.repo\n"
+                        "enabled=1\n"
+                        "gpgcheck=0\n"
+                    )
+                    cmd = f"cat > /etc/yum.repos.d/vastbase.repo << 'EOF'\n{repo_content}EOF"
+                    self.ssh.execute_sudo(cmd)
+                    self.ssh.execute_sudo("yum clean all")
+                    self.logger.info(f"本地 yum 源已配置 ({os_id} {arch})")
+
         # 基础依赖包列表
         packages = [
+            "policycoreutils", "python3", "bc",
             "zlib-devel", "libaio", "libuuid", "krb5-libs", "libicu",
             "libxslt", "tcl", "perl", "openldap", "pam", "openssl-devel",
             "libxml2", "libaio-devel", "flex", "bison", "ncurses-devel",
@@ -337,16 +378,15 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
         self.logger.info("=" * 60)
         
         # 执行各个配置步骤
+        self.install_dependencies()
+        self.check_python3()
         self.disable_firewalld()
         self.disable_selinux()
         self.disable_transparent_hugepage()
         self.configure_ipc()
         self.configure_limits()
         self.configure_sysctl()
-        self.install_dependencies()
-        self.check_python3()
-        
-        # 打印结果
+
         self.print_results()
         
         # 检查是否全部成功

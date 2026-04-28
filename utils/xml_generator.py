@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+XML 配置文件生成器
+根据 CM/DN 拓扑自动生成 Vastbase 集群 XML 配置
+"""
+
+import xml.etree.ElementTree as ET
+from xml.dom.minidom import parseString
+from typing import Tuple
+
+
+def parse_topology(mode: str) -> Tuple[int, int]:
+    """
+    解析拓扑模式字符串
+
+    Args:
+        mode: 拓扑模式，如 '1dn', '1cm1dn', '3cm2dn'
+
+    Returns:
+        (cm_count, dn_count)
+    """
+    if 'cm' not in mode:
+        return 0, int(mode.replace('dn', ''))
+    cm_str, dn_str = mode.split('cm')
+    return int(cm_str), int(dn_str.replace('dn', ''))
+
+
+def _param(parent: ET.Element, name: str, value: str):
+    """添加 PARAM 子元素"""
+    ET.SubElement(parent, 'PARAM', {'name': name, 'value': value})
+
+
+def generate_xml(config: dict, mode: str) -> str:
+    """
+    根据拓扑模式生成集群 XML 配置
+
+    Args:
+        config: 配置字典，支持 DATA_LISTEN_IPS（可选）指定数据监听 IP
+        mode: 拓扑模式，如 '1dn', '1cm1dn', '3cm2dn'
+
+    Returns:
+        XML 字符串
+    """
+    cm_count, dn_count = parse_topology(mode)
+    node_count = max(cm_count, dn_count)
+
+    if node_count == 0:
+        raise ValueError(f"无效的拓扑模式: {mode}")
+
+    ips = config.get('CLUSTER_IP', ['127.0.0.1'])
+    if isinstance(ips, str):
+        ips = [ips]
+    if len(ips) < node_count:
+        raise ValueError(
+            f"模式 {mode} 需要 {node_count} 个 IP，配置中只有 {len(ips)} 个"
+        )
+
+    node_names = config.get('NODE_NAMES')
+    if not node_names:
+        raise ValueError(
+            "缺少 NODE_NAMES 配置。请在配置文件中设置各节点的真实 hostname，"
+            "或由安装程序自动获取"
+        )
+    hostnames = node_names if isinstance(node_names, list) else [n.strip() for n in node_names.split(',')]
+    if len(hostnames) < node_count:
+        raise ValueError(
+            f"模式 {mode} 需要 {node_count} 个 hostname，配置中只有 {len(hostnames)} 个"
+        )
+
+    # 路径配置
+    home = config.get('HOME_SITE', '/home/vastbase')
+    data = config.get('DATA_DIR', '/data')
+    backup = config.get('BACKUP_DIR', '/backup/vastbase')
+    tool = config.get('TOOL_SITE', '/home/vastbase/tool')
+    has_dir = config.get('HAS_SITE', '/home/vastbase/has')
+    port = config.get('PGPORT', '5432')
+    vip = config.get('VIP', '')
+    ssh_port = config.get('SSH_PORT', '')
+    ssh_ip_list = config.get('SSH_IP_LIST', [])
+    data_listen_ips = config.get('DATA_LISTEN_IPS', [])
+
+    # ===== 构建树 =====
+    root = ET.Element('ROOT')
+
+    # CLUSTER
+    cluster = ET.SubElement(root, 'CLUSTER')
+    _param(cluster, 'clusterName', 'vastbase')
+    _param(cluster, 'nodeNames', ','.join(hostnames))
+    _param(cluster, 'gaussdbAppPath', home)
+    _param(cluster, 'gaussdbLogPath', f'{data}/vblogs')
+    _param(cluster, 'tmpMppdbPath', f'{data}/tmp')
+    _param(cluster, 'gaussdbToolPath', tool)
+    _param(cluster, 'corePath', f'{backup}/core_pattern')
+    _param(cluster, 'backIp1s', ','.join(ips[:node_count]))
+    if vip:
+        _param(cluster, 'floatIp1', vip)
+
+    # DEVICELIST
+    device_list = ET.SubElement(root, 'DEVICELIST')
+
+    # ===== Primary DEVICE (node 1) =====
+    primary = ET.SubElement(device_list, 'DEVICE', {'sn': hostnames[0]})
+    _param(primary, 'name', hostnames[0])
+    _param(primary, 'azName', 'AZ1')
+    _param(primary, 'azPriority', '1')
+    _param(primary, 'backIp1', ips[0])
+    if ssh_ip_list:
+        _param(primary, 'sshIp1', ssh_ip_list[0])
+
+    # CM 主
+    if cm_count > 0:
+        if ssh_port:
+            _param(primary, 'sshPort', ssh_port)
+        cm_ips = ','.join(ips[:cm_count])
+        cm_hosts = ','.join(hostnames[:cm_count])
+        _param(primary, 'cmsNum', '1')
+        _param(primary, 'cmServerPortBase', '15000')
+        _param(primary, 'cmServerListenIp1', cm_ips)
+        _param(primary, 'cmServerHaIp1', cm_ips)
+        _param(primary, 'cmServerlevel', '1')
+        _param(primary, 'cmServerRelation', cm_hosts)
+        _param(primary, 'cmDir', has_dir)
+
+    # DN 主
+    data_node = f'{data}/vastdata'
+    for i in range(1, dn_count):
+        data_node += f',{hostnames[i]},{data}/vastdata'
+
+    _param(primary, 'dataNum', '1')
+    _param(primary, 'dataPortBase', port)
+    _param(primary, 'dataNode1', data_node)
+
+    if dn_count >= 2:
+        _param(primary, 'dataNode1_syncNum', '1')
+        if vip:
+            listen_ips = data_listen_ips[:dn_count] if data_listen_ips else ips[:dn_count]
+            _param(primary, 'dataListenIp1', ','.join(listen_ips))
+            _param(primary, 'floatIpMap1', ','.join(['floatIp1'] * dn_count))
+
+    # ===== Standby DEVICEs =====
+    for i in range(1, node_count):
+        standby = ET.SubElement(device_list, 'DEVICE', {'sn': hostnames[i]})
+        _param(standby, 'name', hostnames[i])
+        _param(standby, 'azName', 'AZ1')
+        _param(standby, 'azPriority', '1')
+        _param(standby, 'backIp1', ips[i])
+        if ssh_ip_list:
+            _param(standby, 'sshIp1', ssh_ip_list[i])
+        if i < cm_count:
+            if ssh_port:
+                _param(standby, 'sshPort', ssh_port)
+            _param(standby, 'cmServerPortStandby', '15000')
+            _param(standby, 'cmDir', has_dir)
+
+    raw = ET.tostring(root, encoding='unicode')
+    pretty = parseString(raw).toprettyxml(indent='  ', encoding=None)
+    # minidom 输出自带 <?xml ...?> 声明，替换为 utf-8 版本
+    return pretty.replace('version="1.0"', 'version="1.0" encoding="utf-8"', 1)

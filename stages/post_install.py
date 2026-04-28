@@ -8,6 +8,7 @@
 from typing import Dict
 from core.command_runner import CommandRunner
 from core.expect_handler import ExpectHandler
+from utils.file_transfer import FileTransfer
 from utils.logger import get_logger
 
 
@@ -27,7 +28,8 @@ class PostInstall:
         self.cmd = CommandRunner(ssh_executor)
         self.expect = ExpectHandler(ssh_executor)
         self.logger = get_logger()
-        
+        self.file_transfer = FileTransfer(ssh_executor, config.get('_PROJECT_ROOT', ''))
+
         # 从配置中提取常用变量
         self.username = config.get('USERNAME', 'vastbase')
         self.data_dir = config.get('DATA_DIR', '/data/vastbase')
@@ -180,106 +182,152 @@ echo "数据库参数配置完成"
     
     def configure_stats_directory(self) -> bool:
         """
-        配置统计数据目录 (tmpfs)
-        
-        Returns:
-            bool: 成功返回 True
+        配置统计数据目录 (tmpfs) 并 reload 数据库参数
+
+        每个节点独立执行：先建 tmpfs 目录，再 gs_guc reload -D $PGDATA
         """
         self.logger.info("开始配置统计数据目录...")
-        
+
         # 创建 tmpfs 挂载点
         stats_dir = f"{self.data_dir}/stats_temp"
         self.cmd.mkdir(stats_dir, sudo=True)
         self.cmd.chown(stats_dir, self.username, self.username, sudo=True)
-        
+
         # 添加到 fstab
         fstab_entry = f"tmpfs {stats_dir} tmpfs size=512M,mode=1777 0 0"
-        
+
         stdout, stderr, code = self.ssh.execute(f"grep '{stats_dir}' /etc/fstab")
         if code != 0:
             self.ssh.execute_sudo(f"echo '{fstab_entry}' >> /etc/fstab")
             self.logger.info(f"已添加 fstab 条目: {fstab_entry}")
-        
+
         # 挂载 tmpfs
         self.ssh.execute_sudo(f"mount {stats_dir}")
-        
+
+        # gs_guc reload（依赖本地 tmpfs 已就绪，用 -D 而非 -N all -I all）
+        pgdata = f"{self.data_dir}/vastdata"
+        stdout, stderr, code = self.expect.run_command_as_user(
+            self.username,
+            f"source ~/.Vastbase && gs_guc reload -D {pgdata} "
+            f"-c \"stats_temp_directory='{stats_dir}/pg_stat_tmp'\"",
+            timeout=60
+        )
+        if code != 0:
+            self.logger.warning(f"gs_guc reload 失败: {stderr}")
+        else:
+            self.logger.info("stats_temp_directory 已生效")
+
         self.logger.info("统计数据目录配置完成")
         return True
     
     def configure_oswatch(self) -> bool:
-        """
-        配置 OSWatch 监控
-        
-        Returns:
-            bool: 成功返回 True
-        """
-        self.logger.info("开始配置 OSWatch 监控...")
-        
-        # OSWatch 通常已随数据库安装，这里只是配置启动
-        oswatch_dir = f"{self.data_dir}/oswatch"
-        
-        # 创建目录
-        self.cmd.mkdir(oswatch_dir, sudo=True)
-        self.cmd.chown(oswatch_dir, self.username, self.username, sudo=True)
-        
-        # 添加定时任务
-        crontab_entry = f"*/10 * * * * source ~/.Vastbase && {self.data_dir}/oswatch/oswatch.sh > /dev/null 2>&1"
-        
-        # 检查是否已添加
-        stdout, stderr, code = self.expect.run_command_as_user(
-            self.username,
-            "crontab -l"
+        """部署 OSWatch 并配置 crontab 自拉起"""
+        self.logger.info("开始配置 OSWatch...")
+        oswbb_pkg = self.config.get('PACKAGE_OSWBB', '')
+        oswbb_home = f"{self.backup_dir}/oswbb"
+
+        # 上传并解压 oswbb 包
+        if oswbb_pkg:
+            if self.file_transfer.check_local_file(oswbb_pkg):
+                self.logger.info(f"上传 OSWatch 包: {oswbb_pkg}")
+                success, msg = self.file_transfer.upload(oswbb_pkg, f'{oswbb_home}.tar')
+                if not success:
+                    self.logger.warning(f"OSWatch 包上传失败: {msg}")
+                else:
+                    parent = self.backup_dir
+                    self.ssh.execute_sudo(f"rm -rf {oswbb_home}")
+                    self.ssh.execute_sudo(f"mkdir -p {parent} && tar xf {oswbb_home}.tar -C {parent}")
+                    self.ssh.execute_sudo(f"rm -f {oswbb_home}.tar")
+                    self.ssh.execute_sudo(f"chmod +x {oswbb_home}/scripts/checkOSWatch.sh {oswbb_home}/startOSWbb.sh")
+                    # 修改 checkOSWatch.sh 中的 checkPath 为实际部署路径
+                    self.ssh.execute_sudo(
+                        f"sed -i 's|^checkPath=.*|checkPath={oswbb_home}|' "
+                        f"{oswbb_home}/scripts/checkOSWatch.sh"
+                    )
+                    self.ssh.execute_sudo(f"chown -R {self.username}:{self.username} {oswbb_home}")
+
+                    # 集群模式：生成 private.net（节点网络监控）
+                    from utils.xml_generator import parse_topology
+                    _, dn_count = parse_topology(self.config.get('MODE', '1dn'))
+                    if dn_count > 1:
+                        node_names = self.config.get('NODE_NAMES', [])
+                        if node_names:
+                            lines = ["#!/bin/sh"]
+                            for name in node_names:
+                                lines.append(
+                                    f"echo \"$(date +'%Y-%m-%d %H:%M:%S') "
+                                    f"$(traceroute -r -F {name} | grep -v '^traceroute' "
+                                    f"| tr '\\n' ' ')\""
+                                )
+                            lines.append("rm locks/lock.file")
+                            private_net = '\n'.join(lines) + '\n'
+                            cmd = f"cat > {oswbb_home}/private.net << 'EOF'\n{private_net}EOF"
+                            self.ssh.execute_sudo(cmd)
+                            self.ssh.execute_sudo(
+                                f"chmod +x {oswbb_home}/private.net && "
+                                f"chown {self.username}:{self.username} {oswbb_home}/private.net"
+                            )
+                            self.logger.info(f"private.net 已生成 ({dn_count} 节点)")
+
+                    self.logger.info("OSWatch 包部署完成")
+            else:
+                self.logger.warning(f"OSWatch 包不存在: {oswbb_pkg}")
+
+        # crontab 自拉起
+        crontab_entry = (
+            "## Monitor OSWatch every 5 minutes\n"
+            f"*/5 * * * * sh {oswbb_home}/scripts/checkOSWatch.sh "
+            f"1> {oswbb_home}/scripts/checkOSWatch.sh.out 2>&1"
         )
-        
-        if "oswatch.sh" not in stdout:
-            # 添加定时任务
+
+        stdout, _, _ = self.expect.run_command_as_user(self.username, "crontab -l")
+
+        if "checkOSWatch.sh" not in stdout:
             self.expect.run_command_as_user(
                 self.username,
                 f"(crontab -l 2>/dev/null; echo '{crontab_entry}') | crontab -"
             )
-            self.logger.info("OSWatch 定时任务已添加")
+            self.logger.info("OSWatch crontab 已添加")
         else:
-            self.logger.info("OSWatch 定时任务已存在")
-        
-        self.logger.info("OSWatch 监控配置完成")
+            self.logger.info("OSWatch crontab 已存在")
+
+        self.logger.info("OSWatch 配置完成")
         return True
     
-    def run(self) -> bool:
-        """
-        执行装后配置
-        
-        Returns:
-            bool: 成功返回 True
-        """
-        self.logger.info("=" * 60)
-        self.logger.info("开始执行装后配置")
-        self.logger.info("=" * 60)
-        
-        # 交互式选择
-        self.logger.info("装后配置选项:")
-        self.logger.info("1. 配置数据库参数（需要重启数据库）")
-        self.logger.info("2. 配置统计数据目录（tmpfs）")
-        self.logger.info("3. 配置 OSWatch 监控")
-        self.logger.info("4. 执行所有装后步骤")
-        self.logger.info("0. 跳过装后配置")
-        
-        # 默认执行所有步骤
+    def run_all_nodes(self) -> bool:
+        """执行各节点的装后配置（stats + oswatch）"""
+        self.logger.info("开始执行节点装后配置...")
+
         steps = [
-            ("配置数据库参数", self.configure_database_params),
             ("配置统计数据目录", self.configure_stats_directory),
-            ("配置 OSWatch 监控", self.configure_oswatch)
+            ("配置 OSWatch 监控", self.configure_oswatch),
         ]
-        
+
         for step_name, step_func in steps:
             self.logger.info(f"========== {step_name} ==========")
             try:
                 if not step_func():
-                    self.logger.warning(f"{step_name} 失败，继续执行后续步骤")
+                    self.logger.warning(f"{step_name} 失败")
             except Exception as e:
                 self.logger.error(f"{step_name} 异常: {e}")
-        
+
+        return True
+
+    def run(self) -> bool:
+        """
+        执行完整装后配置（单机模式入口）
+
+        集群模式下，main.py 分别调用 run_all_nodes() 和
+        configure_database_params() 以区分执行范围。
+        """
+        self.logger.info("=" * 60)
+        self.logger.info("开始执行装后配置")
+        self.logger.info("=" * 60)
+
+        self.run_all_nodes()
+        self.configure_database_params()
+
         self.logger.info("=" * 60)
         self.logger.info("装后配置完成")
         self.logger.info("=" * 60)
-        
         return True

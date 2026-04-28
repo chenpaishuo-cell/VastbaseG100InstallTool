@@ -11,6 +11,7 @@ from core.command_runner import CommandRunner
 from core.expect_handler import ExpectHandler
 from utils.logger import get_logger
 from utils.file_transfer import FileTransfer
+from utils.xml_generator import generate_xml
 
 
 class Installer:
@@ -45,24 +46,82 @@ class Installer:
         self.soft_site = config.get('SOFT_SITE', '/soft/vastbase')
         self.tool_site = config.get('TOOL_SITE', '/tool/vastbase')
         self.has_site = config.get('HAS_SITE', '/data/has')
-        self.cluster_ip = config.get('CLUSTER_IP', '127.0.0.1')
+        self.cluster_ip = config.get('CLUSTER_IP', ['127.0.0.1'])
         self.package_normal = config.get('PACKAGE_NORMAL', '')
         self.package_has = config.get('PACKAGE_HAS', '')
         self.license_file = config.get('LICENSE_FILE', '')
+        self.mode = config.get('MODE', '1dn')
     
-    def configure_hostname(self, hostname: str = "vdb1") -> bool:
-        """配置主机名"""
-        self.logger.info("开始配置主机名...")
-        stdout, stderr, code = self.ssh.execute("hostname")
-        current_hostname = stdout.strip()
-        if current_hostname == hostname:
-            self.logger.info(f"主机名已正确设置: {hostname}")
-            return True
-        self.ssh.execute_sudo(f"hostnamectl set-hostname {hostname}")
-        stdout, stderr, code = self.ssh.execute(f"grep '{hostname}' /etc/hosts")
-        if code != 0:
-            self.ssh.execute_sudo(f"echo '127.0.0.1 {hostname}' >> /etc/hosts")
-        self.logger.info(f"主机名已设置为: {hostname}")
+    def _connect_node(self, ip: str):
+        """获取到指定节点的 SSH 连接（复用主连接或创建临时连接）"""
+        if ip == self.ssh.host:
+            return self.ssh
+        ssh = SSHExecutor(
+            host=ip,
+            port=self.ssh.port,
+            username=self.ssh.username,
+            password=self.ssh.password
+        )
+        if not ssh.connect():
+            self.logger.error(f"SSH 连接失败: {ip}")
+            return None
+        return ssh
+
+    def configure_hostname(self) -> bool:
+        """获取或设置各节点 hostname
+
+        NODE_NAMES 为空: SSH 到各节点执行 hostname 获取真实值
+        NODE_NAMES 已填: 校验数量与 CLUSTER_IP 一致，然后 SSH 到各节点执行 hostnamectl set-hostname
+        """
+        self.logger.info("检查各节点 hostname...")
+
+        cluster_ips = self.config.get('CLUSTER_IP', [])
+        if isinstance(cluster_ips, str):
+            cluster_ips = [cluster_ips]
+
+        node_names = self.config.get('NODE_NAMES', [])
+        if not node_names or node_names == ['']:
+            node_names = []
+
+        # 严格校验数量
+        if node_names and len(node_names) != len(cluster_ips):
+            self.logger.error(
+                f"NODE_NAMES 数量({len(node_names)}) 与 "
+                f"CLUSTER_IP 数量({len(cluster_ips)}) 不一致"
+            )
+            return False
+
+        hostnames = []
+        for i, ip in enumerate(cluster_ips):
+            ssh = self._connect_node(ip)
+            if not ssh:
+                return False
+            try:
+                if node_names:
+                    # 用户指定了 hostname → 设置
+                    target = node_names[i]
+                    stdout, _, _ = ssh.execute("hostname")
+                    current = stdout.strip()
+                    if current != target:
+                        ssh.execute_sudo(f"hostnamectl set-hostname {target}")
+                        self.logger.info(f"[{ip}] hostname: {current} -> {target}")
+                    else:
+                        self.logger.info(f"[{ip}] hostname: {target}")
+                    hostnames.append(target)
+                else:
+                    # 未指定 → 自动获取
+                    stdout, _, code = ssh.execute("hostname")
+                    if code != 0 or not stdout.strip():
+                        self.logger.error(f"[{ip}] 无法获取 hostname")
+                        return False
+                    hostname = stdout.strip()
+                    self.logger.info(f"[{ip}] hostname: {hostname}")
+                    hostnames.append(hostname)
+            finally:
+                if ssh is not self.ssh:
+                    ssh.disconnect()
+
+        self.config['NODE_NAMES'] = hostnames
         return True
     
     def cleanup_old_installation(self) -> bool:
@@ -247,35 +306,16 @@ REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed "s/\\.tar\\.bz2$//")
         return True
     
     def generate_xml_config(self) -> bool:
-        """生成 XML 配置文件"""
-        self.logger.info("开始生成 XML 配置文件...")
-        xml_path = f"{self.soft_site}/vastbase-installer/single_node.xml"
-        
-        xml_content = f'''<?xml version="1.0" encoding="utf-8"?>
-<ROOT>
-  <CLUSTER>
-    <PARAM name="clusterName" value="vastbase"/>
-    <PARAM name="nodeNames" value="vdb1"/>
-    <PARAM name="gaussdbAppPath" value="{self.home_site}"/>
-    <PARAM name="gaussdbLogPath" value="{self.data_dir}/vblogs"/>
-    <PARAM name="tmpMppdbPath" value="{self.data_dir}/tmp"/>
-    <PARAM name="gaussdbToolPath" value="{self.tool_site}"/>
-    <PARAM name="corePath" value="{self.backup_dir}/core_pattern"/>
-    <PARAM name="backIp1s" value="{self.cluster_ip}"/>
-  </CLUSTER>
-  <DEVICELIST>
-    <DEVICE sn="vdb1">
-      <PARAM name="name" value="vdb1"/>
-      <PARAM name="azName" value="AZ1"/>
-      <PARAM name="azPriority" value="1"/>
-      <PARAM name="backIp1" value="{self.cluster_ip}"/>
-      <PARAM name="dataNum" value="1"/>
-      <PARAM name="dataPortBase" value="{self.pgport}"/>
-      <PARAM name="dataNode1" value="{self.data_dir}/vastdata"/>
-    </DEVICE>
-  </DEVICELIST>
-</ROOT>
-'''
+        """根据拓扑模式生成 XML 配置文件"""
+        self.logger.info(f"生成 XML 配置文件 (模式: {self.mode})...")
+        xml_path = f"{self.soft_site}/vastbase-installer/cluster_config.xml"
+
+        try:
+            xml_content = generate_xml(self.config, self.mode)
+        except ValueError as e:
+            self.logger.error(f"XML 生成失败: {e}")
+            return False
+
         self.cmd.mkdir(os.path.dirname(xml_path), sudo=True)
         self.cmd.chown(os.path.dirname(xml_path), self.username, self.groupname, sudo=True)
         cmd = f"cat > {xml_path} << 'EOF'\n{xml_content}\nEOF"
@@ -322,7 +362,7 @@ REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed "s/\\.tar\\.bz2$//")
         """执行 gs_preinstall"""
         self.logger.info("开始执行预安装...")
         script_dir = f"{self.soft_site}/vastbase-installer/script"
-        xml_path = f"{self.soft_site}/vastbase-installer/single_node.xml"
+        xml_path = f"{self.soft_site}/vastbase-installer/cluster_config.xml"
         log_path = f"{self.soft_site}/install.log"
         env_file = f"/home/{self.username}/.Vastbase"
         
@@ -353,7 +393,7 @@ REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed "s/\\.tar\\.bz2$//")
         """执行 gs_install"""
         self.logger.info("开始执行数据库安装...")
         script_dir = f"{self.soft_site}/vastbase-installer/script"
-        xml_path = f"{self.soft_site}/vastbase-installer/single_node.xml"
+        xml_path = f"{self.soft_site}/vastbase-installer/cluster_config.xml"
         
         stdout, stderr, code = self.ssh.execute(f"test -d {script_dir}")
         if code != 0:
@@ -418,30 +458,30 @@ export LANG=en_US.UTF-8
         return True
     
     def run(self) -> bool:
-        """执行完整安装流程"""
+        """执行核心安装流程（仅主节点）
+
+        节点准备（hostname/cleanup/create_user/bashrc）和装前系统配置由 main.py
+        在所有节点上循环执行。本方法只包含必须在主节点执行的步骤。
+        """
         self.logger.info("=" * 60)
-        self.logger.info("开始执行核心安装流程")
+        self.logger.info("开始执行核心安装流程（主节点）")
         self.logger.info("=" * 60)
-        
+
         steps = [
-            ("配置主机名", self.configure_hostname),
-            ("清理旧安装", self.cleanup_old_installation),
-            ("创建用户和目录", self.create_user_and_directories),
             ("解压安装包", self.extract_packages),
             ("生成 XML 配置", self.generate_xml_config),
             ("上传许可证", self.upload_license),
             ("执行预安装", self.run_preinstall),
             ("执行数据库安装", self.run_install),
-            ("配置环境变量", self.add_bashrc)
         ]
-        
+
         for step_name, step_func in steps:
             self.logger.info(f"========== {step_name} ==========")
             if not step_func():
                 self.logger.error(f"{step_name} 失败")
                 return False
-        
+
         self.logger.info("=" * 60)
-        self.logger.info("核心安装流程完成")
+        self.logger.info("核心安装流程完成（主节点）")
         self.logger.info("=" * 60)
         return True

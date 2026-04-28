@@ -59,6 +59,10 @@ class ExpectHandler:
         # 清理临时文件
         self.ssh.execute(f"rm -f {script_path}", timeout=10)
         
+        # 修复:检查stdout中是否包含成功标志
+        if "Preinstallation succeeded" in stdout or "Installation succeeded" in stdout or "安装成功" in stdout:
+            return stdout, stderr, 0
+        
         return stdout, stderr, exit_code
     
     def gs_preinstall_interact(
