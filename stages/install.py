@@ -390,6 +390,9 @@ REF_PREFIX="{ref_prefix}"
             self.logger.error(f"未找到预安装脚本目录: {script_dir}")
             return False
         
+        from utils.xml_generator import parse_topology
+        _, dn_count = parse_topology(self.mode)
+
         _, stderr, code = self.expect.gs_preinstall_interact(
             script_dir=script_dir,
             username=self.username,
@@ -397,7 +400,9 @@ REF_PREFIX="{ref_prefix}"
             xml_path=xml_path,
             log_path=log_path,
             env_file=env_file,
-            user_password=self.db_password,
+            root_password=self.config.get('ROOT_PASSWORD', ''),
+            os_password=self.config.get('OS_PASSWORD', ''),
+            is_cluster=(dn_count > 1),
             timeout=600
         )
 

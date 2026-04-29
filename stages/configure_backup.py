@@ -256,10 +256,13 @@ class ConfigureBackup:
 
         if self._check_command("vb_guc"):
             self.logger.info("使用 vb_guc 修改数据库参数")
+            from utils.xml_generator import parse_topology
+            _, dn_count = parse_topology(self.config.get('MODE', '1dn'))
+            node_flag = "-N all" if dn_count > 1 else ""
             for guc_cmd in [
-                'vb_guc set -N all -c "archive_mode = on"',
-                f'vb_guc reload -N all -c "archive_dest = \'{archive_dest}\'"',
-                'vb_guc reload -N all -c "enable_cbm_tracking = on"',
+                f'vb_guc set {node_flag} -c "archive_mode = on"',
+                f'vb_guc reload {node_flag} -c "archive_dest = \'{archive_dest}\'"',
+                f'vb_guc reload {node_flag} -c "enable_cbm_tracking = on"',
             ]:
                 _, stderr, code = self._run_as_user(f"source ~/.Vastbase && {guc_cmd}", timeout=120)
                 if code != 0:

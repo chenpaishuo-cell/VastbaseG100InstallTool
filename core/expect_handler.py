@@ -22,29 +22,43 @@ class ExpectHandler:
         xml_path,
         log_path,
         env_file,
-        user_password="Vastbase@123",
+        root_password="",
+        os_password="",
+        is_cluster=False,
         timeout=600,
     ):
-        # type: (str,str,str,str,str,str,str,int) -> Tuple[str, str, int]
-        """gs_preinstall 交互（纯 Python，实时输出）"""
-        cmd = (
-            "cd {script_dir} && ./gs_preinstall"
-            " -U {username} -G {groupname} -X {xml_path}"
-            " --sep-env-file={env_file} -l {log_path}"
-        ).format(
-            script_dir=script_dir,
-            username=username,
-            groupname=groupname,
-            xml_path=xml_path,
-            env_file=env_file,
-            log_path=log_path,
-        )
+        # type: (str,str,str,str,str,str,str,str,bool,int) -> Tuple[str, str, int]
+        """gs_preinstall 交互（纯 Python，实时输出）
 
-        prompts = [
-            ("Are you sure you want to create the user", "yes"),
-            ("Password:", user_password),
-            ("Please enter password", user_password),
-        ]
+        单机模式: 只需回答 create user + Password
+        集群模式: 额外需要 root trust + vastbase trust 两轮密码
+        """
+        cmd = (
+            "cd {d} && ./gs_preinstall"
+            " -U {u} -G {g} -X {x}"
+            " --sep-env-file={e} -l {l}"
+        ).format(d=script_dir, u=username, g=groupname, x=xml_path, e=env_file, l=log_path)
+
+        if is_cluster:
+            def _password_selector(buf):
+                # "Please enter password for current user[root]" → root
+                # "Please enter password for current user[vastbase]" → os
+                # fallback → root
+                if "current user[" + username + "]" in buf:
+                    return os_password or root_password
+                return root_password
+
+            prompts = [
+                ("Are you sure you want to create trust for root", "yes"),
+                ("Are you sure you want to create the user", "yes"),
+                ("Password:", _password_selector),
+            ]
+        else:
+            prompts = [
+                ("Are you sure you want to create the user", "yes"),
+                ("Password:", root_password),
+                ("Please enter password", root_password),
+            ]
 
         stdout, stderr, exit_code = self.ssh.execute_interactive(
             cmd, prompts, timeout=timeout, log_prefix="gs_preinstall"
@@ -68,24 +82,15 @@ class ExpectHandler:
         # type: (str,str,str,str,str,str,str,int) -> Tuple[str, str, int]
         """gs_install 交互（纯 Python，实时输出）"""
         inner_cmd = (
-            'source ~/.Vastbase && cd {script_dir} && ./gs_install'
-            ' -X {xml_path}'
-            ' --gsinit-parameter=--encoding={encoding}'
-            ' --gsinit-parameter=--locale={locale}'
-            ' --gsinit-parameter=--dbcompatibility={compat}'
-            ' --dn-guc=max_process_memory={mem}'
-        ).format(
-            script_dir=script_dir,
-            xml_path=xml_path,
-            encoding=encoding,
-            locale=locale,
-            compat=db_compatibility,
-            mem=max_process_memory,
-        )
+            'source ~/.Vastbase && cd {d} && ./gs_install'
+            ' -X {x}'
+            ' --gsinit-parameter=--encoding={e}'
+            ' --gsinit-parameter=--locale={l}'
+            ' --gsinit-parameter=--dbcompatibility={c}'
+            ' --dn-guc=max_process_memory={m}'
+        ).format(d=script_dir, x=xml_path, e=encoding, l=locale, c=db_compatibility, m=max_process_memory)
 
-        cmd = 'su - {username} -c "{inner}"'.format(
-            username="vastbase", inner=inner_cmd
-        )
+        cmd = 'su - vastbase -c "{inner}"'.format(inner=inner_cmd)
 
         prompts = [
             ("Please enter password for database:", db_password),
@@ -105,7 +110,5 @@ class ExpectHandler:
     def run_command_as_user(self, username, command, timeout=300):
         # type: (str, str, int) -> Tuple[str, str, int]
         """以指定用户身份执行命令"""
-        cmd = 'su - {username} -c "{command}"'.format(
-            username=username, command=command
-        )
+        cmd = 'su - {u} -c "{c}"'.format(u=username, c=command)
         return self.ssh.execute(cmd, timeout=timeout)

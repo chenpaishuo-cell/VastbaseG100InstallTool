@@ -248,7 +248,8 @@ class SSHExecutor:
 
                     for pattern, response in prompts:
                         if pattern in buf:
-                            stdin.write(response + "\n")
+                            actual = response(buf) if callable(response) else response
+                            stdin.write(actual + "\n")
                             stdin.flush()
                             idx = buf.index(pattern) + len(pattern)
                             buf = buf[idx:]
