@@ -304,7 +304,7 @@ def run_install_job(job_id, config, skip_flags):
             cwd=str(BASE_DIR),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
+            universal_newlines=True,
             encoding="utf-8",
             errors="replace",
             bufsize=1,

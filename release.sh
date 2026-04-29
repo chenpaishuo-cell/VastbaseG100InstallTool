@@ -3,8 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_NAME="auto-install-python"
-VERSION="${1:-$(date +%Y%m%d%H%M%S)}"
-RELEASE_NAME="${PROJECT_NAME}-${VERSION}"
+RELEASE_NAME="${1:-${PROJECT_NAME}-release}"
 DIST_DIR="${SCRIPT_DIR}/dist"
 STAGING_DIR="${DIST_DIR}/${RELEASE_NAME}"
 ARCHIVE_PATH="${DIST_DIR}/${RELEASE_NAME}.tar.gz"
@@ -21,7 +20,6 @@ INCLUDE_PATHS=(
   "core"
   "utils"
   "stages"
-  "modules"
   "config"
   "db_scripts"
   "packages"
