@@ -145,7 +145,7 @@ class SSHExecutor:
             for line in stderr_str.splitlines():
                 logger.debug(f"[cmd-err] {line}")
         if exit_code != 0:
-            logger.debug(f"[cmd-exit] rc={exit_code}")
+            logger.debug(f"[cmd-exit] rc={exit_code} | {cmd.strip()[:120]}")
 
     def execute(self, cmd: str, timeout: Optional[int] = None) -> Tuple[str, str, int]:
         """
