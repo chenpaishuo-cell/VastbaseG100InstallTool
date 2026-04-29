@@ -36,7 +36,7 @@ class Logger:
         """
         self.name = name
         self.logger = logging.getLogger(name)
-        self.logger.setLevel(self.LEVELS.get(level, logging.INFO))
+        self.logger.setLevel(logging.DEBUG)
         
         # 清除已有的处理器
         self.logger.handlers.clear()

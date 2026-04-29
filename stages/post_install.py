@@ -92,23 +92,32 @@ class PostInstall:
             f"source ~/.Vastbase && {script_path}",
             timeout=600
         )
-        
+
+        for line in stdout.strip().splitlines():
+            self.logger.debug("[vb_guc_conf] {}".format(line))
+        for line in stderr.strip().splitlines():
+            self.logger.info("[vb_guc_conf] {}".format(line))
+
         if code != 0:
-            self.logger.error(f"数据库参数配置失败: {stderr}")
+            self.logger.error("数据库参数配置失败(rc={}): {}".format(code, stderr.strip()))
             return False
         
         self.logger.info("数据库参数配置完成")
         
         # 重启数据库以应用参数
         self.logger.info("重启数据库以应用参数...")
-        stdout, stderr, code = self.expect.run_command_as_user(
-            self.username,
-            "source ~/.Vastbase && gs_om -t restart",
-            timeout=300
+        from utils.xml_generator import parse_topology
+        _, dn_count = parse_topology(self.config.get('MODE', '1dn'))
+        if dn_count <= 1:
+            restart_cmd = "source ~/.Vastbase && vb_ctl -D {}/vastdata restart".format(self.data_dir)
+        else:
+            restart_cmd = "source ~/.Vastbase && gs_om -t restart"
+        _, stderr, code = self.expect.run_command_as_user(
+            self.username, restart_cmd, timeout=300
         )
-        
+
         if code != 0:
-            self.logger.warning(f"数据库重启失败: {stderr}")
+            self.logger.warning("数据库重启失败(rc={}): {}".format(code, stderr.strip()))
         
         return True
     
@@ -145,7 +154,7 @@ class PostInstall:
             timeout=60
         )
         if code != 0:
-            self.logger.warning(f"gs_guc reload 失败: {stderr}")
+            self.logger.warning("gs_guc reload rc={}: {}".format(code, stderr.strip()))
         else:
             self.logger.info("stats_temp_directory 已生效")
 
