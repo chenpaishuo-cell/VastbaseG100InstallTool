@@ -11,6 +11,7 @@
   "GROUPNAME": "vastbase",
   "OS_PASSWORD": "Vast@2026",
   "DB_PASSWORD": "Vast@2026",
+  "VBADMIN_PASSWORD": "Vast@2026",
   "DB_COMPATIBILITY": "PG",
   "PGPORT": "5432",
 

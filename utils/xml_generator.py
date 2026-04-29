@@ -75,6 +75,7 @@ def generate_xml(config: dict, mode: str) -> str:
     tool = config.get('TOOL_SITE', '/home/vastbase/tool')
     has_dir = config.get('HAS_SITE', '/home/vastbase/has')
     port = config.get('PGPORT', '5432')
+    cm_server_port = config.get('CM_SERVER_PORT', '15000')
     vip = config.get('VIP', '')
     ssh_port = config.get('SSH_PORT', '')
     ssh_ip_list = config.get('SSH_IP_LIST', [])
@@ -115,7 +116,7 @@ def generate_xml(config: dict, mode: str) -> str:
         cm_ips = ','.join(ips[:cm_count])
         cm_hosts = ','.join(hostnames[:cm_count])
         _param(primary, 'cmsNum', '1')
-        _param(primary, 'cmServerPortBase', '15000')
+        _param(primary, 'cmServerPortBase', cm_server_port)
         _param(primary, 'cmServerListenIp1', cm_ips)
         _param(primary, 'cmServerHaIp1', cm_ips)
         _param(primary, 'cmServerlevel', '1')
@@ -150,7 +151,7 @@ def generate_xml(config: dict, mode: str) -> str:
         if i < cm_count:
             if ssh_port:
                 _param(standby, 'sshPort', ssh_port)
-            _param(standby, 'cmServerPortStandby', '15000')
+            _param(standby, 'cmServerPortStandby', cm_server_port)
             _param(standby, 'cmDir', has_dir)
 
     raw = ET.tostring(root, encoding='unicode')

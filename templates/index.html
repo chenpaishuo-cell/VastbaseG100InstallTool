@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vastbase 自动安装</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='tailwind.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='webui.css') }}">
+</head>
+<body class="bg-page text-ink antialiased">
+  <main class="shell mx-auto w-[min(1480px,calc(100vw-40px))] py-6 pb-12 max-[900px]:w-[calc(100vw-24px)]">
+    <header class="topbar mb-[18px] flex items-center justify-between gap-5 max-[900px]:items-start max-[900px]:flex-col">
+      <div>
+        <p class="eyebrow mb-1 font-bold text-brand">Vastbase Installer</p>
+        <h1 class="m-0 text-3xl font-bold tracking-normal">数据库自动化安装</h1>
+      </div>
+      <div class="flex items-center gap-2.5">
+        <button class="ghost inline-flex min-h-[38px] items-center justify-center rounded-md border border-line bg-white px-4 py-2 font-bold text-ink disabled:cursor-not-allowed disabled:opacity-60" id="configBtn" type="button">生成配置</button>
+        <button class="primary inline-flex min-h-[38px] items-center justify-center rounded-md bg-brand px-4 py-2 font-bold text-white hover:bg-brandStrong disabled:cursor-not-allowed disabled:opacity-60" id="submitBtn" type="button">执行安装</button>
+      </div>
+    </header>
+
+    <form id="installForm">
+      <section class="section mb-[18px] rounded-lg border border-line bg-white p-5 shadow-panel">
+        <div class="section-head mb-[18px] flex justify-between gap-4">
+          <div>
+            <h2 class="mb-1 text-[22px] font-bold">机器配置</h2>
+            <p class="mb-0 text-muted">选择拓扑后填写每台物理机的连接信息，连通性检查会回填系统和 hostname。</p>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>安装架构</label>
+          <div class="segmented" id="modeGroup">
+            <label><input type="radio" name="mode" value="1dn" checked><span>1dn</span></label>
+            <label><input type="radio" name="mode" value="1cm1dn"><span>1cm1dn</span></label>
+            <label><input type="radio" name="mode" value="2cm2dn"><span>2cm2dn</span></label>
+            <label><input type="radio" name="mode" value="3cm2dn"><span>3cm2dn</span></label>
+            <label><input type="radio" name="mode" value="3cm3dn"><span>3cm3dn</span></label>
+          </div>
+        </div>
+
+        <div class="machine-toolbar mt-4 flex items-center justify-between gap-4">
+          <h3 class="mb-3.5 text-base font-bold">机器信息</h3>
+          <label class="checkline">
+            <input id="asyncPassword" type="checkbox">
+            <span>root 密码异步</span>
+          </label>
+        </div>
+        <div class="machine-grid" id="machineGrid"></div>
+
+        <label class="switch-row hidden" id="clockRow">
+          <span>
+            <strong>配置本地时钟源</strong>
+            <small>仅 CM 节点数大于 1 时显示</small>
+          </span>
+          <input type="checkbox" name="localClock" value="1">
+        </label>
+      </section>
+
+      <section class="section mb-[18px] rounded-lg border border-line bg-white p-5 shadow-panel">
+        <div class="section-head mb-[18px] flex justify-between gap-4">
+          <div>
+            <h2 class="mb-1 text-[22px] font-bold">安装信息</h2>
+            <p class="mb-0 text-muted">常用项默认填好，目录会随安装用户和数据目录自动推导，也可以手动覆盖。</p>
+          </div>
+        </div>
+
+        <div class="two-col grid grid-cols-2 gap-4 max-[900px]:grid-cols-1">
+          <div class="panel rounded-lg border border-line bg-white p-4">
+            <h3 class="mb-3.5 text-base font-bold">用户配置</h3>
+            <div class="form-grid">
+              <label>安装用户名<input name="username" id="username" value="vastbase"></label>
+              <label>安装组名<input name="groupname" value="vastbase"></label>
+              <label>数据库初始用户密码<input name="dbPassword" value="Vast@2026"></label>
+              <label>数据库 vbadmin 密码<input name="vbadminPassword" value=""></label>
+            </div>
+          </div>
+
+          <div class="panel rounded-lg border border-line bg-white p-4">
+            <h3 class="mb-3.5 text-base font-bold">数据库配置</h3>
+            <div class="form-grid">
+              <label>数据库业务端口<input name="dbPort" value="5432"></label>
+              <label>集群虚拟 IP<input name="vip" id="vipInput" placeholder="仅多 DN 架构启用"></label>
+              <label>数据库高可用组件端口<input name="cmPort" id="cmPort" value="15000"></label>
+              <div class="field wide">
+                <label>数据库兼容模式</label>
+                <div class="segmented compact">
+                  <label><input type="radio" name="compatibility" value="Oracle"><span>Oracle</span></label>
+                  <label><input type="radio" name="compatibility" value="MySQL"><span>MySQL</span></label>
+                  <label><input type="radio" name="compatibility" value="PostgreSQL" checked><span>PostgreSQL</span></label>
+                  <label><input type="radio" name="compatibility" value="SQL Server"><span>SQL Server</span></label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel rounded-lg border border-line bg-white p-4">
+            <h3 class="mb-3.5 text-base font-bold">目录配置</h3>
+            <div class="form-grid">
+              <label>数据目录<input name="dataDir" id="dataDir" value="/data"></label>
+              <label>软件分发目录<input name="softSite" id="softSite" value="/data/soft"></label>
+              <label>数据库软件目录<input name="homeSite" id="homeSite" value="/home/vastbase/vasthome"></label>
+              <label>高可用组件安装目录<input name="hasSite" id="hasSite" value="/home/vastbase/has"></label>
+              <label>OM 工具目录<input name="toolSite" id="toolSite" value="/home/vastbase/tool"></label>
+            </div>
+          </div>
+
+          <div class="panel rounded-lg border border-line bg-white p-4">
+            <h3 class="mb-3.5 text-base font-bold">安装包配置</h3>
+            <div class="form-grid">
+              <label>数据库安装包<input type="file" name="dbPackage"></label>
+              <label>HAS 安装包<input type="file" name="hasPackage"></label>
+              <label>授权文件<input type="file" name="licenseFile"></label>
+              <label class="yum-field">YUM 离线镜像源<input type="file" name="yumRepo"></label>
+              <label>OSWatcher<input type="file" name="oswatchPackage"></label>
+            </div>
+          </div>
+
+          <div class="panel rounded-lg border border-line bg-white p-4">
+            <h3 class="mb-3.5 text-base font-bold">备份配置</h3>
+            <div class="form-grid">
+              <label>备份目录<input name="backupDir" value="/backup"></label>
+              <label>备份实例名<input name="backupInstance" value="BACKUP"></label>
+              <label>备份日志目录<input name="backupLogDir" id="backupLogDir" value="/home/vastbase/vbbackup"></label>
+              <label>备份并发数<input name="backupParallel" value="4"></label>
+              <label>备份保留天数<input name="backupRetentionDays" value="7"></label>
+              <label>全量备份保留份数<input name="backupFullCopies" value="2"></label>
+              <label>归档日志保留天数<input name="archiveRetentionDays" value="3"></label>
+              <label>备份压缩等级<input name="backupCompressLevel" value="5"></label>
+              <div class="field wide">
+                <label>备份压缩算法</label>
+                <div class="check-grid">
+                  <label><input type="radio" name="backupCompress" value="zlib" checked>zlib</label>
+                  <label><input type="radio" name="backupCompress" value="pglz">pglz</label>
+                  <label><input type="radio" name="backupCompress" value="lz4">lz4</label>
+                  <label><input type="radio" name="backupCompress" value="zstd">zstd</label>
+                  <label><input type="radio" name="backupCompress" value="none">none</label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel rounded-lg border border-line bg-white p-4">
+            <h3 class="mb-3.5 text-base font-bold">安装流程</h3>
+            <div class="flow-list">
+              <label><input type="checkbox" name="flowPreinstall" value="1" checked>安装前操作系统配置</label>
+              <label><input type="checkbox" name="flowInstall" value="1" checked>安装数据库</label>
+              <label><input type="checkbox" name="flowPostinstall" id="flowPostinstall" value="1" checked>安装后处理</label>
+              <div class="sub-flow" id="postFlow">
+                <label><input type="checkbox" name="postStandardParams" value="1" checked>刷入标准化参数</label>
+                <label><input type="checkbox" name="postStatsDir" value="1" checked>配置统计数据目录</label>
+                <label><input type="checkbox" name="postOswatch" value="1" checked>部署 OSWatcher</label>
+                <label id="systemdOption"><input type="checkbox" name="postSystemd" value="1">配置 systemd 服务</label>
+              </div>
+              <label><input type="checkbox" name="flowBackup" value="1">配置自动备份</label>
+            </div>
+          </div>
+        </div>
+      </section>
+    </form>
+  </main>
+
+  <template id="machineTemplate">
+    <article class="machine-card rounded-lg border border-line bg-white p-4">
+      <div class="machine-title flex items-center gap-2.5">
+        <div class="os-badge grid h-[42px] w-[42px] place-items-center">
+          <img class="os-logo max-h-[32px] max-w-[32px]" src="{{ url_for('static', filename='linux.svg') }}" alt="Linux">
+        </div>
+        <div>
+          <h4 class="mb-0.5 text-[15px] font-bold"></h4>
+          <p class="os-line mb-0 text-muted">Linux / 待连接</p>
+        </div>
+      </div>
+      <label>机器 IP 地址<input class="machine-ip" placeholder="192.168.1.10"></label>
+      <label>机器 SSH 端口<input class="machine-port" value="22"></label>
+      <label>root 密码<input class="machine-password" type="password" value="Vast@2026"></label>
+      <label class="switch-inline">多网卡架构<input class="machine-multi" type="checkbox"></label>
+      <div class="nic-fields hidden">
+        <label>机器业务 IP 地址<input class="machine-service-ip"></label>
+        <label>机器内部 IP 地址<input class="machine-internal-ip"></label>
+      </div>
+      <label>机器主机名</label>
+      <div class="hostname-row">
+        <input class="machine-hostname" disabled placeholder="连接后自动获取">
+        <label class="checkline hostname-change"><input class="machine-change-hostname" type="checkbox"><span>更改</span></label>
+      </div>
+      <button class="ghost connect-btn inline-flex min-h-[38px] items-center justify-center rounded-md border border-line bg-white px-3.5 py-2 font-bold text-ink" type="button">连接</button>
+      <p class="connect-result"></p>
+    </article>
+  </template>
+
+  <script>
+    window.BASE_CONFIG = {{ base_config | tojson }};
+  </script>
+  <script src="{{ url_for('static', filename='webui.js') }}"></script>
+</body>
+</html>

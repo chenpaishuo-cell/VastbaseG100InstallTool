@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>安装日志</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='tailwind.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='webui.css') }}">
+</head>
+<body class="bg-page text-ink antialiased">
+  <main class="log-shell mx-auto w-[min(1480px,calc(100vw-40px))] py-6 pb-12 max-[900px]:w-[calc(100vw-24px)]">
+    <header class="topbar mb-[18px] flex items-center justify-between gap-5 max-[900px]:items-start max-[900px]:flex-col">
+      <div>
+        <p class="eyebrow mb-1 font-bold text-brand">Job {{ job_id }}</p>
+        <h1 class="m-0 text-3xl font-bold tracking-normal">实时安装日志</h1>
+      </div>
+      <a class="ghost link-button inline-flex min-h-[38px] items-center justify-center rounded-md border border-line bg-white px-3.5 py-2 font-bold text-ink" href="/">返回配置</a>
+    </header>
+    <section class="terminal-wrap overflow-hidden rounded-lg border border-slate-800 bg-[#0e1520] shadow-panel">
+      <div class="terminal-head flex h-[42px] items-center gap-2.5 border-b border-slate-700 bg-[#151f2e] px-3.5 text-slate-200">
+        <span id="statusDot" class="dot running"></span>
+        <span id="statusText">运行中</span>
+      </div>
+      <pre id="terminal"></pre>
+    </section>
+  </main>
+  <script>
+    const terminal = document.querySelector("#terminal");
+    const statusText = document.querySelector("#statusText");
+    const statusDot = document.querySelector("#statusDot");
+    const source = new EventSource("/api/jobs/{{ job_id }}/events");
+
+    source.onmessage = event => {
+      terminal.textContent += JSON.parse(event.data);
+      terminal.scrollTop = terminal.scrollHeight;
+    };
+
+    source.addEventListener("done", event => {
+      const data = JSON.parse(event.data);
+      statusText.textContent = data.status === "success" ? "执行完成" : "执行失败";
+      statusDot.className = `dot ${data.status}`;
+      source.close();
+    });
+
+    source.addEventListener("error", () => {
+      if (source.readyState === EventSource.CLOSED) return;
+      statusText.textContent = "连接日志流中断";
+      statusDot.className = "dot failed";
+    });
+  </script>
+</body>
+</html>

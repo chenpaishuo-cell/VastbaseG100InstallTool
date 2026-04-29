@@ -1,2 +1,12 @@
 __pycache__/
 *.pyc
+node_modules/
+npm-debug.log*
+dist/
+._*
+.DS_Store
+.claude/
+.webui_logs/
+.pytest_cache/
+venv/
+packages/*.tar.gz

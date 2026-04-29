@@ -5,6 +5,7 @@
 参考 auto_install.sh 中的 post_install_config() 函数
 """
 
+import os
 from typing import Dict
 from core.command_runner import CommandRunner
 from core.expect_handler import ExpectHandler
@@ -35,6 +36,27 @@ class PostInstall:
         self.data_dir = config.get('DATA_DIR', '/data/vastbase')
         self.backup_dir = config.get('BACKUP_DIR', '/backup/vastbase')
     
+    def configure_vbadmin_password(self) -> bool:
+        """配置 vbadmin 用户密码"""
+        password = self.config.get('VBADMIN_PASSWORD', '')
+        if not password:
+            self.logger.info("未设置 vbadmin 密码，跳过")
+            return True
+
+        self.logger.info("配置 vbadmin 密码...")
+        stdout, stderr, code = self.expect.run_command_as_user(
+            self.username,
+            f'source ~/.Vastbase && vsql -d vastbase -p {self.config.get("PGPORT", "5432")} '
+            f"-c \"alter user vbadmin password '{password}';\"",
+            timeout=60,
+        )
+        if code != 0:
+            self.logger.error(f"vbadmin 密码配置失败: {stderr}")
+            return False
+
+        self.logger.info("vbadmin 密码配置完成")
+        return True
+
     def configure_database_params(self) -> bool:
         """
         配置数据库参数
@@ -44,105 +66,15 @@ class PostInstall:
         """
         self.logger.info("开始配置数据库参数...")
         
-        # 创建 vb_guc_conf.sh 脚本
-        script_content = f'''#!/bin/bash
-# 数据库参数配置脚本
-
-# 备份 postgresql.conf
-cp {self.data_dir}/vastdata/postgresql.conf {self.data_dir}/vastdata/postgresql.conf.$(date +"%Y%m%d")
-
-function SecureAccess(){{
-    vb_guc set -I all -N all -c "listen_addresses = '*'"
-    vb_guc set -I all -N all -c "password_force_alter=off"
-    vb_guc set -I all -N all -c "vastbase_login_info=false"
-    vb_guc set -I all -N all -c "session_timeout='30min'"
-}}
-
-function WAL(){{
-    vb_guc set -I all -N all -c "wal_level=hot_standby"
-    vb_guc set -I all -N all -c "full_page_writes=off"
-    vb_guc set -I all -N all -c "wal_log_hints=on"
-    vb_guc set -I all -N all -c "xloginsert_locks=8"
-    vb_guc set -I all -N all -c "advance_xlog_file_num=10"
-    vb_guc set -N all -I all -c "archive_mode=on"
-    vb_guc set -N all -I all -c "archive_dest='{self.backup_dir}/archive_wals/'"
-}}
-
-function replicationAndSlots(){{
-    vb_guc set -I all -N all -c "wal_keep_segments=128"
-    vb_guc set -I all -N all -c "max_wal_senders=8"
-    vb_guc set -I all -N all -c "most_available_sync=on"
-    vb_guc set -I all -N all -c "catchup2normal_wait_time=0"
-    vb_guc set -I all -N all -c "wal_receiver_timeout=60s"
-    vb_guc set -I all -N all -c "sync_config_strategy=none_node"
-    vb_guc set -I all -N all -c "wal_sender_timeout=10s"
-    vb_guc set -I all -N all -c "synchronous_commit=on"
-    vb_guc set -I all -N all -c "synchronous_standby_names = '*'"
-    vb_guc set -N all -I all -c "enable_slot_log=on"
-}}
-
-function dbLog(){{
-    vb_guc set -I all -N all -c "log_duration=on"
-    vb_guc set -I all -N all -c "log_line_prefix='%m %r %d %u [%x] [%p]'"
-    vb_guc set -I all -N all -c "log_checkpoints=on"
-    vb_guc set -I all -N all -c "log_statement='ddl'"
-    vb_guc set -I all -N all -c "log_lock_waits=on"
-    vb_guc set -I all -N all -c "log_timezone= 'PRC'"
-}}
-
-function VACUUM(){{
-    vb_guc set -I all -N all -c "autovacuum_mode=mix"
-    vb_guc set -I all -N all -c "autovacuum_max_workers=5"
-    vb_guc set -I all -N all -c "autovacuum_naptime=20s"
-    vb_guc set -I all -N all -c "autovacuum_vacuum_cost_delay=10"
-    vb_guc set -I all -N all -c "autovacuum_vacuum_scale_factor=0.05"
-    vb_guc set -I all -N all -c "autovacuum_analyze_scale_factor=0.02"
-    vb_guc set -I all -N all -c "autovacuum_vacuum_threshold=200"
-    vb_guc set -I all -N all -c "autovacuum_analyze_threshold=200"
-    vb_guc set -I all -N all -c "vacuum_cost_limit=10000"
-}}
-
-function perfStats(){{
-    vb_guc set -I all -N all -c "enable_stmt_track=on"
-    vb_guc set -I all -N all -c "enable_resource_track=on"
-    vb_guc set -I all -N all -c "enable_wdr_snapshot=on"
-    vb_guc set -I all -N all -c "enable_auto_clean_unique_sql=on"
-    vb_guc set -I all -N all -c "instr_unique_sql_count=200000"
-    vb_guc set -I all -N all -c "track_stmt_stat_level='off,L1'"
-    vb_guc set -I all -N all -c "log_min_duration_statement=3s"
-    vb_guc set -I all -N all -c "track_activities=on"
-    vb_guc set -I all -N all -c "track_activity_query_size=4096"
-    vb_guc set -N all -I all -c "track_sql_count=on"
-    vb_guc set -I all -N all -c "enable_instr_rt_percentile=off"
-    vb_guc set -I all -N all -c "enable_opfusion=off"
-}}
-
-function audit(){{
-    vb_guc set -N all -I all -c "audit_enabled=off"
-    vb_guc set -N all -I all -c "audit_login_logout=7"
-    vb_guc set -N all -I all -c "audit_grant_revoke=1"
-    vb_guc set -N all -I all -c "audit_database_process=0"
-    vb_guc set -N all -I all -c "audit_user_locked=0"
-    vb_guc set -N all -I all -c "audit_user_violation=0"
-    vb_guc set -N all -I all -c "audit_system_object=0"
-    vb_guc set -N all -I all -c "audit_set_parameter=0"
-    vb_guc set -N all -I all -c "audit_xid_info=0"
-    vb_guc set -N all -I all -c "audit_resource_policy=off"
-    vb_guc set -N all -I all -c "audit_file_remain_time=7"
-    vb_guc set -N all -I all -c "audit_space_limit=5GB"
-}}
-
-# 执行所有配置函数
-SecureAccess
-WAL
-replicationAndSlots
-dbLog
-VACUUM
-perfStats
-audit
-
-echo "数据库参数配置完成"
-'''
+        # 从模板文件读取脚本内容
+        template_path = os.path.join(
+            self.config.get('_PROJECT_ROOT', ''),
+            'config', 'vb_guc_conf.sh'
+        )
+        with open(template_path, 'r', encoding='utf-8') as f:
+            script_content = f.read()
+        script_content = script_content.replace('{{DATA_DIR}}', self.data_dir)
+        script_content = script_content.replace('{{BACKUP_DIR}}', self.backup_dir)
         
         # 上传脚本
         script_path = f"/home/{self.username}/vb_guc_conf.sh"
@@ -220,6 +152,60 @@ echo "数据库参数配置完成"
         self.logger.info("统计数据目录配置完成")
         return True
     
+    def configure_systemd(self) -> bool:
+        """生成 vastbase systemd 服务文件并启用"""
+        self.logger.info("配置 vastbase systemd 服务...")
+
+        home_site = self.config.get('HOME_SITE', f'/home/{self.username}/vasthome')
+        data_dir = self.config.get('DATA_DIR', '/data')
+        service_file = self.config.get('SERVICE_FILE', '/usr/lib/systemd/system/vastbase.service')
+
+        # detect arch for JRE lib path
+        stdout, _, _ = self.ssh.execute("uname -m")
+        arch = stdout.strip()
+        jre_arch = "amd64" if arch in ("x86_64", "amd64") else "aarch64"
+
+        # get total memory in KB for LimitCORE
+        stdout, _, _ = self.ssh.execute("awk '/MemTotal/ {print $2}' /proc/meminfo")
+        mem_total_kb = stdout.strip() or "33554432"
+
+        ld_path = f"{home_site}/lib:{home_site}/jre/lib/{jre_arch}:{home_site}/jre/lib/{jre_arch}/server"
+        vastdata = f"{data_dir}/vastdata"
+
+        service_content = f"""[Unit]
+Description=Vastbase G100 server
+After=network.target network-online.target
+
+[Service]
+Environment="LD_LIBRARY_PATH={ld_path}"
+Environment="GAUSSHOME={home_site}"
+Environment="LANG=en_US.UTF-8"
+Type=forking
+Restart=always
+RestartSec=3
+User={self.username}
+LimitNOFILE=1000000
+LimitNPROC=infinity
+LimitSTACK=infinity
+LimitCORE={mem_total_kb}
+LimitMEMLOCK=infinity
+OOMScoreAdjust=-1000
+ExecStart={home_site}/bin/vb_ctl -t 3600 -D {vastdata} start
+ExecStop={home_site}/bin/vb_ctl -t 3600 -D {vastdata} stop
+TimeoutSec=3600
+
+[Install]
+WantedBy=multi-user.target
+"""
+
+        cmd = f"cat > {service_file} << 'EOF'\n{service_content}\nEOF"
+        self.ssh.execute_sudo(cmd)
+        self.ssh.execute_sudo("systemctl daemon-reload")
+        self.ssh.execute_sudo("systemctl enable vastbase.service")
+
+        self.logger.info(f"systemd 服务已配置: {service_file}")
+        return True
+
     def configure_oswatch(self) -> bool:
         """部署 OSWatch 并配置 crontab 自拉起"""
         self.logger.info("开始配置 OSWatch...")

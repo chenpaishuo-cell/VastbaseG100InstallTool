@@ -1,0 +1,337 @@
+const osLogoMap = {
+  ubuntu: "ubuntu.svg",
+  centos: "centos.svg",
+  rhel: "rhel.svg",
+  "red hat": "rhel.svg",
+  debian: "debian.svg",
+  kylin: "kylin.png",
+  uos: "uos.svg",
+  openeuler: "openeuler.svg",
+  rocky: "rocky.svg",
+};
+
+function osLogo(osName) {
+  const lower = (osName || "").toLowerCase();
+  for (const [key, logo] of Object.entries(osLogoMap)) {
+    if (lower.includes(key)) return logo;
+  }
+  return "linux.svg";
+}
+
+const topology = {
+  "1dn": { cm: 0, dn: 1 },
+  "1cm1dn": { cm: 1, dn: 1 },
+  "2cm2dn": { cm: 2, dn: 2 },
+  "3cm2dn": { cm: 3, dn: 2 },
+  "3cm3dn": { cm: 3, dn: 3 },
+};
+
+const machineGrid = document.querySelector("#machineGrid");
+const template = document.querySelector("#machineTemplate");
+const asyncPassword = document.querySelector("#asyncPassword");
+const dataDir = document.querySelector("#dataDir");
+const softSite = document.querySelector("#softSite");
+const username = document.querySelector("#username");
+const homeSite = document.querySelector("#homeSite");
+const hasSite = document.querySelector("#hasSite");
+const toolSite = document.querySelector("#toolSite");
+const backupLogDir = document.querySelector("#backupLogDir");
+const clockRow = document.querySelector("#clockRow");
+const vipInput = document.querySelector("#vipInput");
+const cmPort = document.querySelector("#cmPort");
+const flowPostinstall = document.querySelector("#flowPostinstall");
+const postFlow = document.querySelector("#postFlow");
+const systemdOption = document.querySelector("#systemdOption");
+const configBtn = document.querySelector("#configBtn");
+const submitBtn = document.querySelector("#submitBtn");
+const form = document.querySelector("#installForm");
+
+function requireElement(element, selector) {
+  if (!element) {
+    throw new Error(`页面缺少必要节点: ${selector}`);
+  }
+  return element;
+}
+
+[
+  ["#machineGrid", machineGrid],
+  ["#machineTemplate", template],
+  ["#asyncPassword", asyncPassword],
+  ["#dataDir", dataDir],
+  ["#softSite", softSite],
+  ["#username", username],
+  ["#homeSite", homeSite],
+  ["#hasSite", hasSite],
+  ["#toolSite", toolSite],
+  ["#backupLogDir", backupLogDir],
+  ["#clockRow", clockRow],
+  ["#vipInput", vipInput],
+  ["#cmPort", cmPort],
+  ["#flowPostinstall", flowPostinstall],
+  ["#postFlow", postFlow],
+  ["#systemdOption", systemdOption],
+  ["#configBtn", configBtn],
+  ["#submitBtn", submitBtn],
+  ["#installForm", form],
+].forEach(([selector, element]) => requireElement(element, selector));
+
+let softSiteTouched = false;
+let userDirTouched = {
+  home: false,
+  has: false,
+  tool: false,
+  backupLog: false,
+};
+
+function selectedMode() {
+  return document.querySelector("input[name='mode']:checked").value;
+}
+
+function nodeCount(mode) {
+  const item = topology[mode];
+  return Math.max(item.cm, item.dn, 1);
+}
+
+function syncPasswordFromFirst() {
+  if (asyncPassword.checked) return;
+  const passwords = [...document.querySelectorAll(".machine-password")];
+  const first = passwords[0]?.value || "";
+  passwords.slice(1).forEach(input => {
+    input.value = first;
+    input.disabled = true;
+  });
+}
+
+function renderMachines() {
+  const mode = selectedMode();
+  const count = nodeCount(mode);
+  const previous = collectMachines();
+  machineGrid.innerHTML = "";
+
+  for (let index = 0; index < count; index += 1) {
+    const node = template.content.cloneNode(true);
+    const card = node.querySelector(".machine-card");
+    const old = previous[index] || {};
+    card.dataset.index = index;
+    card.dataset.cpuCores = old.cpuCores || "";
+    card.dataset.memoryGb = old.memoryGb || "";
+    card.dataset.diskInfo = old.diskInfo ? JSON.stringify(old.diskInfo) : "";
+    node.querySelector("h4").textContent = machineTitle(index, old);
+    node.querySelector(".machine-ip").value = old.ip || "";
+    node.querySelector(".machine-port").value = old.port || "22";
+    node.querySelector(".machine-password").value = old.rootPassword || previous[0]?.rootPassword || "Vast@2026";
+    node.querySelector(".machine-service-ip").value = old.serviceIp || "";
+    node.querySelector(".machine-internal-ip").value = old.internalIp || "";
+    node.querySelector(".machine-hostname").value = old.hostname || "";
+    node.querySelector(".os-line").textContent = old.os ? `${old.os} / ${old.version || "已连接"}` : "Linux / 待连接";
+    node.querySelector(".os-logo").src = `/static/${osLogo(old.os)}`;
+
+    const multi = node.querySelector(".machine-multi");
+    const nicFields = node.querySelector(".nic-fields");
+    multi.checked = Boolean(old.multiNic);
+    nicFields.classList.toggle("hidden", !multi.checked);
+    multi.addEventListener("change", () => nicFields.classList.toggle("hidden", !multi.checked));
+
+    const changeHostname = node.querySelector(".machine-change-hostname");
+    const hostname = node.querySelector(".machine-hostname");
+    changeHostname.checked = Boolean(old.changeHostname);
+    hostname.disabled = !changeHostname.checked;
+    changeHostname.addEventListener("change", () => {
+      hostname.disabled = !changeHostname.checked;
+      if (changeHostname.checked) hostname.focus();
+    });
+
+    node.querySelector(".machine-password").addEventListener("input", syncPasswordFromFirst);
+    node.querySelector(".connect-btn").addEventListener("click", () => connectMachine(card));
+    machineGrid.appendChild(node);
+  }
+
+  syncPasswordState();
+  updateTopologyControls();
+}
+
+function syncPasswordState() {
+  const passwords = [...document.querySelectorAll(".machine-password")];
+  passwords.forEach((input, index) => {
+    input.disabled = !asyncPassword.checked && index > 0;
+  });
+  syncPasswordFromFirst();
+}
+
+function collectMachines() {
+  return [...document.querySelectorAll(".machine-card")].map(card => ({
+    ip: card.querySelector(".machine-ip").value.trim(),
+    port: card.querySelector(".machine-port").value.trim() || "22",
+    rootPassword: card.querySelector(".machine-password").value,
+    multiNic: card.querySelector(".machine-multi").checked,
+    serviceIp: card.querySelector(".machine-service-ip").value.trim(),
+    internalIp: card.querySelector(".machine-internal-ip").value.trim(),
+    changeHostname: card.querySelector(".machine-change-hostname").checked,
+    hostname: card.querySelector(".machine-hostname").value.trim(),
+    os: card.dataset.os || "",
+    version: card.dataset.version || "",
+    packageManager: card.dataset.packageManager || "",
+    cpuCores: card.dataset.cpuCores || "",
+    memoryGb: card.dataset.memoryGb || "",
+    diskInfo: parseDatasetJson(card.dataset.diskInfo),
+  }));
+}
+
+function parseDatasetJson(value) {
+  if (!value) return null;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+
+function machineTitle(index, data = {}) {
+  const cpu = data.cpuCores || "";
+  const memory = data.memoryGb || "";
+  if (cpu && memory) return `机器 ${index + 1} ${cpu}C / ${memory}GB`;
+  return `机器 ${index + 1}`;
+}
+
+async function connectMachine(card) {
+  const result = card.querySelector(".connect-result");
+  result.className = "connect-result";
+  result.textContent = "正在连接...";
+  const payload = {
+    ip: card.querySelector(".machine-ip").value.trim(),
+    port: card.querySelector(".machine-port").value.trim() || "22",
+    rootPassword: card.querySelector(".machine-password").value,
+  };
+
+  try {
+    const response = await fetch("/api/connect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.message || "连接失败");
+
+    card.dataset.os = data.os;
+    card.dataset.version = data.version;
+    card.dataset.packageManager = data.packageManager;
+    card.dataset.cpuCores = data.cpuCores || "";
+    card.dataset.memoryGb = data.memoryGb || "";
+    card.dataset.diskInfo = JSON.stringify(data.diskInfo || null);
+    card.querySelector("h4").textContent = machineTitle(Number(card.dataset.index), data);
+    card.querySelector(".os-line").textContent = `${data.os} / ${data.version}`;
+    card.querySelector(".os-logo").src = `/static/${osLogo(data.os)}`;
+    const hostname = card.querySelector(".machine-hostname");
+    if (!card.querySelector(".machine-change-hostname").checked) hostname.value = data.hostname;
+    result.textContent = `连接成功：${data.hostname}`;
+    result.classList.add("ok");
+    updatePackageFields();
+  } catch (error) {
+    result.textContent = error.message;
+    result.classList.add("bad");
+  }
+}
+
+function updateTopologyControls() {
+  const mode = selectedMode();
+  const item = topology[mode];
+  clockRow.classList.toggle("hidden", item.cm <= 1);
+  vipInput.disabled = item.dn <= 1;
+  cmPort.disabled = item.cm <= 0;
+  systemdOption.classList.toggle("hidden", mode !== "1dn");
+}
+
+function updatePackageFields() {
+  const machines = collectMachines();
+  const showYum = machines.length === 0 || machines.some(item => item.packageManager === "yum");
+  document.querySelectorAll(".yum-field").forEach(field => field.classList.toggle("hidden", !showYum));
+}
+
+function refreshUserDirs() {
+  const value = username.value.trim() || "vastbase";
+  if (!userDirTouched.home) homeSite.value = `/home/${value}/vasthome`;
+  if (!userDirTouched.has) hasSite.value = `/home/${value}/has`;
+  if (!userDirTouched.tool) toolSite.value = `/home/${value}/tool`;
+  if (!userDirTouched.backupLog) backupLogDir.value = `/home/${value}/vbbackup`;
+}
+
+document.querySelectorAll("input[name='mode']").forEach(input => {
+  input.addEventListener("change", renderMachines);
+});
+
+asyncPassword.addEventListener("change", syncPasswordState);
+dataDir.addEventListener("input", () => {
+  if (!softSiteTouched) softSite.value = `${dataDir.value.replace(/\/$/, "")}/soft`;
+});
+softSite.addEventListener("input", () => softSiteTouched = true);
+username.addEventListener("input", refreshUserDirs);
+homeSite.addEventListener("input", () => userDirTouched.home = true);
+hasSite.addEventListener("input", () => userDirTouched.has = true);
+toolSite.addEventListener("input", () => userDirTouched.tool = true);
+backupLogDir.addEventListener("input", () => userDirTouched.backupLog = true);
+
+flowPostinstall.addEventListener("change", () => {
+  postFlow.classList.toggle("hidden", !flowPostinstall.checked);
+});
+
+function buildFormData() {
+  const machines = collectMachines();
+  const data = new FormData(form);
+  data.set("machines", JSON.stringify(machines));
+  return { data, machines };
+}
+
+function validateMachineIps(machines) {
+  const firstEmpty = machines.findIndex(item => !item.ip);
+  if (firstEmpty >= 0) {
+    alert(`请填写机器 ${firstEmpty + 1} 的 IP 地址`);
+    return false;
+  }
+  return true;
+}
+
+configBtn.addEventListener("click", async () => {
+  const { data } = buildFormData();
+  configBtn.disabled = true;
+  configBtn.textContent = "正在生成...";
+
+  try {
+    const response = await fetch("/api/config/download", { method: "POST", body: data });
+    if (!response.ok) throw new Error("生成配置失败");
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "install_config.json";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  } catch (error) {
+    alert(error.message);
+  } finally {
+    configBtn.disabled = false;
+    configBtn.textContent = "生成配置";
+  }
+});
+
+submitBtn.addEventListener("click", async () => {
+  const { data, machines } = buildFormData();
+  if (!validateMachineIps(machines)) return;
+
+  submitBtn.disabled = true;
+  submitBtn.textContent = "正在创建任务...";
+
+  try {
+    const response = await fetch("/api/install", { method: "POST", body: data });
+    const payload = await response.json();
+    if (!response.ok || !payload.ok) throw new Error(payload.message || "创建任务失败");
+    window.location.href = payload.logUrl;
+  } catch (error) {
+    alert(error.message);
+    submitBtn.disabled = false;
+    submitBtn.textContent = "执行安装";
+  }
+});
+
+renderMachines();

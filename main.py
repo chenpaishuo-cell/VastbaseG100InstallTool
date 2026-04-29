@@ -14,6 +14,7 @@ from core.expect_handler import ExpectHandler
 from stages.pre_install import PreInstall
 from stages.install import Installer
 from stages.post_install import PostInstall
+from stages.configure_backup import ConfigureBackup
 from utils.logger import get_logger
 
 
@@ -254,16 +255,32 @@ def main():
                         node_inst.add_bashrc()
                         post = PostInstall(node_ssh, config)
                         post.run_all_nodes()
+
+                        flow = config.get('_INSTALL_FLOW', {})
+                        if flow.get('systemd', False):
+                            post.configure_systemd()
                     finally:
                         release_node(node_ssh)
 
                 # 数据库参数仅在主节点配置
-                logger.info(f"\n阶段 3: 配置数据库参数 [主节点 {cluster_ips[0]}]")
-                post = PostInstall(ssh, config)
-                if not post.configure_database_params():
-                    logger.warning("数据库参数配置失败")
+                flow = config.get('_INSTALL_FLOW', {})
+                if flow.get('standardParams', True):
+                    logger.info(f"\n阶段 3: 配置数据库参数 [主节点 {cluster_ips[0]}]")
+                    post = PostInstall(ssh, config)
+                    if not post.configure_database_params():
+                        logger.warning("数据库参数配置失败")
             else:
                 logger.info("跳过装后配置")
+
+            # --- Phase 4: 备份配置 (primary node, opt-in) ---
+            flow = config.get('_INSTALL_FLOW', {})
+            if flow.get('backup', False):
+                logger.info(f"\n阶段 4: 配置数据库备份 [主节点 {cluster_ips[0]}]")
+                backup = ConfigureBackup(ssh, config)
+                if not backup.run():
+                    logger.warning("备份配置失败")
+            else:
+                logger.info("跳过备份配置")
 
             logger.info("=" * 60)
             logger.info(f"安装完成 (模式: {args.mode})")

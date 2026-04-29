@@ -8,5 +8,6 @@ stages 模块
 from stages.pre_install import PreInstall
 from stages.install import Installer
 from stages.post_install import PostInstall
+from stages.configure_backup import ConfigureBackup
 
-__all__ = ['PreInstall', 'Installer', 'PostInstall']
+__all__ = ['PreInstall', 'Installer', 'PostInstall', 'ConfigureBackup']

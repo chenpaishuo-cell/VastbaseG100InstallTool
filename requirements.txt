@@ -1,1 +1,6 @@
 paramiko>=2.7.0
+dataclasses==0.8; python_version < "3.7"
+Flask==2.0.3; python_version < "3.7"
+Flask==2.2.5; python_version >= "3.7" and python_version < "3.8"
+Flask==3.0.3; python_version >= "3.8" and python_version < "3.9"
+Flask>=3.1.0; python_version >= "3.9"

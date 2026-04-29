@@ -1,0 +1,455 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Vastbase 自动安装 WebUI
+"""
+
+import json
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+
+from flask import Flask, Response, jsonify, render_template, request, stream_with_context
+from werkzeug.utils import secure_filename
+
+from core.ssh_executor import SSHExecutor
+
+
+BASE_DIR = Path(__file__).parent.resolve()
+CONFIG_PATH = BASE_DIR / "config" / "install_config.json"
+RUNTIME_DIR = BASE_DIR / "config" / "runtime"
+UPLOAD_DIR = BASE_DIR / "packages" / "uploads"
+
+app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024 * 1024
+
+jobs = {}
+jobs_lock = threading.Lock()
+
+
+TOPOLOGY = {
+    "1dn": {"cm": 0, "dn": 1},
+    "1cm1dn": {"cm": 1, "dn": 1},
+    "2cm2dn": {"cm": 2, "dn": 2},
+    "3cm2dn": {"cm": 3, "dn": 2},
+    "3cm3dn": {"cm": 3, "dn": 3},
+}
+
+COMPATIBILITY_MAP = {
+    "Oracle": "A",
+    "MySQL": "B",
+    "PostgreSQL": "PG",
+    "SQL Server": "MSSQL",
+}
+
+
+def load_base_config():
+    if CONFIG_PATH.exists():
+        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return {}
+
+
+def rel_path(path: Path) -> str:
+    return str(path.relative_to(BASE_DIR)).replace("\\", "/")
+
+
+def save_upload(field_name: str):
+    file = request.files.get(field_name)
+    if not file or not file.filename:
+        return ""
+
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    filename = secure_filename(file.filename)
+    stamp = time.strftime("%Y%m%d%H%M%S")
+    target = UPLOAD_DIR / f"{stamp}_{uuid.uuid4().hex[:8]}_{filename}"
+    file.save(target)
+    return rel_path(target)
+
+
+def package_path_from_upload(field_name: str):
+    file = request.files.get(field_name)
+    if not file or not file.filename:
+        return ""
+    filename = secure_filename(file.filename)
+    return f"packages/{filename}"
+
+
+def bool_value(name: str) -> bool:
+    return request.form.get(name) in {"1", "true", "on", "yes"}
+
+
+def list_value(name: str):
+    raw = request.form.get(name, "[]")
+    try:
+        value = json.loads(raw)
+        return value if isinstance(value, list) else []
+    except json.JSONDecodeError:
+        return []
+
+
+def first_non_empty(values, default=""):
+    for value in values:
+        if value:
+            return value
+    return default
+
+
+def parse_cpu_online(raw: str) -> int:
+    """Parse Linux /sys/devices/system/cpu/online format, e.g. 0-3,8."""
+    total = 0
+    for part in (raw or "").strip().split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            start, end = part.split("-", 1)
+            if start.isdigit() and end.isdigit():
+                total += int(end) - int(start) + 1
+        elif part.isdigit():
+            total += 1
+    return total
+
+
+def parse_memory_gb(raw: str) -> int:
+    """Parse MemTotal from /proc/meminfo and round to nearest GB."""
+    for line in (raw or "").splitlines():
+        if line.startswith("MemTotal:"):
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].isdigit():
+                return max(1, round(int(parts[1]) / 1024 / 1024))
+    return 0
+
+
+def run_ssh_text(ssh: SSHExecutor, command: str, timeout: int = 8) -> str:
+    stdout, _, code = ssh.execute(command, timeout=timeout)
+    return stdout.strip() if code == 0 else ""
+
+
+def get_host_resources(ssh: SSHExecutor) -> dict:
+    online_raw = run_ssh_text(
+        ssh,
+        "cat /sys/devices/system/cpu/online 2>/dev/null || nproc 2>/dev/null || grep -c '^processor' /proc/cpuinfo",
+    )
+    cpu_cores = parse_cpu_online(online_raw)
+    if cpu_cores == 0 and online_raw.isdigit():
+        cpu_cores = int(online_raw)
+
+    mem_gb = parse_memory_gb(run_ssh_text(ssh, "cat /proc/meminfo 2>/dev/null"))
+
+    unmounted_json = run_ssh_text(
+        ssh,
+        "lsblk -b -J -o NAME,PATH,TYPE,SIZE,FSTYPE,MOUNTPOINT,MODEL,SERIAL 2>/dev/null",
+    )
+    unmounted_text = run_ssh_text(
+        ssh,
+        "lsblk -b -o NAME,PATH,TYPE,SIZE,FSTYPE,MOUNTPOINT,MODEL,SERIAL 2>/dev/null "
+        "| awk 'NR==1 || ($3==\"disk\" && $6==\"\") || ($3==\"part\" && $6==\"\")'",
+    )
+
+    return {
+        "cpuCores": cpu_cores,
+        "memoryGb": mem_gb,
+        "diskInfo": {
+            "lsblkJson": unmounted_json,
+            "unmountedText": unmounted_text,
+        },
+    }
+
+
+def build_runtime_config(save_uploads: bool = True):
+    base = load_base_config()
+    mode = request.form.get("mode", "1dn")
+    topology = TOPOLOGY.get(mode, TOPOLOGY["1dn"])
+    node_count = max(topology["cm"], topology["dn"], 1)
+    machines = list_value("machines")[:node_count]
+
+    ips = [m.get("ip", "").strip() for m in machines if m.get("ip", "").strip()]
+    ports = [m.get("port", "").strip() for m in machines if m.get("port", "").strip()]
+    passwords = [m.get("rootPassword", "") for m in machines if m.get("rootPassword")]
+    hostnames = [
+        m.get("hostname", "").strip()
+        for m in machines
+        if m.get("changeHostname") and m.get("hostname", "").strip()
+    ]
+    ssh_ip_list = [
+        m.get("serviceIp", "").strip()
+        for m in machines
+        if m.get("multiNic") and m.get("serviceIp", "").strip()
+    ]
+    data_listen_ips = [
+        m.get("internalIp", "").strip()
+        for m in machines
+        if m.get("multiNic") and m.get("internalIp", "").strip()
+    ]
+
+    username = request.form.get("username", "vastbase").strip() or "vastbase"
+    data_dir = request.form.get("dataDir", "/data").strip() or "/data"
+
+    config = dict(base)
+    config.update(
+        {
+            "MODE": mode,
+            "CLUSTER_IP": ips,
+            "NODE_NAMES": hostnames,
+            "VIP": request.form.get("vip", "").strip(),
+            "SSH_PORT": first_non_empty(ports),
+            "SSH_IP_LIST": ssh_ip_list,
+            "DATA_LISTEN_IPS": data_listen_ips,
+            "ROOT_PASSWORD": first_non_empty(passwords, request.form.get("rootPassword", "")),
+            "USERNAME": username,
+            "GROUPNAME": request.form.get("groupname", "vastbase").strip() or "vastbase",
+            "OS_PASSWORD": request.form.get("dbPassword", ""),
+            "DB_PASSWORD": request.form.get("dbPassword", ""),
+            "DB_COMPATIBILITY": COMPATIBILITY_MAP.get(
+                request.form.get("compatibility", "Oracle"), "A"
+            ),
+            "_DB_COMPATIBILITY_LABEL": request.form.get("compatibility", "PostgreSQL"),
+            "PGPORT": request.form.get("dbPort", "5432").strip() or "5432",
+            "CM_SERVER_PORT": request.form.get("cmPort", "15000").strip() or "15000",
+            "HOME_SITE": request.form.get("homeSite", f"/home/{username}/vasthome").strip(),
+            "TOOL_SITE": request.form.get("toolSite", f"/home/{username}/tool").strip(),
+            "SOFT_SITE": request.form.get("softSite", f"{data_dir}/soft").strip(),
+            "HAS_SITE": request.form.get("hasSite", f"/home/{username}/has").strip(),
+            "DATA_DIR": data_dir,
+            "BACKUP_DIR": request.form.get("backupDir", "/backup").strip() or "/backup",
+            "IF_CHROND": "1" if bool_value("localClock") else "0",
+            "_WEB_NODES": machines,
+            "VBADMIN_PASSWORD": request.form.get("vbadminPassword", ""),
+            "_BACKUP": {
+                "instance": request.form.get("backupInstance", "BACKUP"),
+                "logDir": request.form.get("backupLogDir", f"/home/{username}/vbbackup"),
+                "parallel": request.form.get("backupParallel", "4"),
+                "retentionDays": request.form.get("backupRetentionDays", "7"),
+                "fullCopies": request.form.get("backupFullCopies", "2"),
+                "archiveDays": request.form.get("archiveRetentionDays", "3"),
+                "compress": request.form.get("backupCompress", "zlib"),
+                "compressLevel": request.form.get("backupCompressLevel", "5"),
+            },
+            "_INSTALL_FLOW": {
+                "preinstall": bool_value("flowPreinstall"),
+                "install": bool_value("flowInstall"),
+                "postinstall": bool_value("flowPostinstall"),
+                "standardParams": bool_value("postStandardParams"),
+                "statsDir": bool_value("postStatsDir"),
+                "oswatch": bool_value("postOswatch"),
+                "systemd": bool_value("postSystemd"),
+                "backup": bool_value("flowBackup"),
+            },
+        }
+    )
+
+    upload_map = {
+        "dbPackage": "PACKAGE_NORMAL",
+        "hasPackage": "PACKAGE_HAS",
+        "licenseFile": "LICENSE_FILE",
+        "yumRepo": "YUM_REPO",
+        "oswatchPackage": "PACKAGE_OSWBB",
+    }
+    for field, config_key in upload_map.items():
+        path = save_upload(field) if save_uploads else package_path_from_upload(field)
+        if path:
+            config[config_key] = path
+
+    return config
+
+
+def enqueue(job_id, message):
+    with jobs_lock:
+        job = jobs.get(job_id)
+    if job:
+        job["queue"].put(message)
+
+
+def run_install_job(job_id, config, skip_flags):
+    RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
+    config_file = RUNTIME_DIR / f"{job_id}.json"
+    with open(config_file, "w", encoding="utf-8") as f:
+        json.dump(config, f, ensure_ascii=False, indent=2)
+
+    port = int(config.get("SSH_PORT") or 22)
+    host = config.get("CLUSTER_IP", [""])[0] if config.get("CLUSTER_IP") else ""
+    password = config.get("ROOT_PASSWORD", "")
+    cmd = [
+        sys.executable,
+        "-u",
+        str(BASE_DIR / "main.py"),
+        "--config",
+        str(config_file),
+        "--mode",
+        config.get("MODE", "1dn"),
+        "--port",
+        str(port),
+        "--user",
+        "root",
+        "--password",
+        password,
+    ]
+
+    if host:
+        cmd.extend(["--host", host])
+    cmd.extend(skip_flags)
+
+    enqueue(job_id, f"[WebUI] 已生成运行配置: {config_file}\n")
+    enqueue(job_id, f"[WebUI] 开始执行安装任务: {job_id}\n")
+
+    try:
+        process = subprocess.Popen(
+            cmd,
+            cwd=str(BASE_DIR),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+        )
+        with jobs_lock:
+            jobs[job_id]["process"] = process
+
+        for line in process.stdout:
+            enqueue(job_id, line)
+
+        code = process.wait()
+        with jobs_lock:
+            jobs[job_id]["status"] = "success" if code == 0 else "failed"
+            jobs[job_id]["exit_code"] = code
+        enqueue(job_id, f"\n[WebUI] 任务结束，退出码: {code}\n")
+    except Exception as exc:
+        with jobs_lock:
+            jobs[job_id]["status"] = "failed"
+            jobs[job_id]["exit_code"] = -1
+        enqueue(job_id, f"\n[WebUI] 任务异常: {exc}\n")
+    finally:
+        enqueue(job_id, "__JOB_DONE__")
+
+
+@app.route("/")
+def index():
+    return render_template("index.html", base_config=load_base_config())
+
+
+@app.route("/api/connect", methods=["POST"])
+def api_connect():
+    data = request.get_json(force=True)
+    ssh = SSHExecutor(
+        host=data.get("ip", ""),
+        port=int(data.get("port") or 22),
+        username="root",
+        password=data.get("rootPassword", ""),
+        timeout=8,
+    )
+
+    if not ssh.connect():
+        return jsonify({"ok": False, "message": "SSH 连接失败"}), 400
+
+    try:
+        hostname, _, _ = ssh.execute("hostname")
+        os_info, _, _ = ssh.execute(
+            "if [ -f /etc/os-release ]; then . /etc/os-release; echo \"$PRETTY_NAME\"; else uname -s; fi"
+        )
+        kernel, _, _ = ssh.execute("uname -r")
+        pkg, _, _ = ssh.execute("command -v yum >/dev/null 2>&1 && echo yum || (command -v dnf >/dev/null 2>&1 && echo yum || echo other)")
+        resources = get_host_resources(ssh)
+        return jsonify(
+            {
+                "ok": True,
+                "hostname": hostname.strip(),
+                "os": os_info.strip() or "Linux",
+                "version": kernel.strip(),
+                "packageManager": pkg.strip(),
+                **resources,
+            }
+        )
+    finally:
+        ssh.disconnect()
+
+
+@app.route("/api/install", methods=["POST"])
+def api_install():
+    config = build_runtime_config()
+    if not config.get("CLUSTER_IP"):
+        return jsonify({"ok": False, "message": "请至少填写一台机器 IP"}), 400
+
+    flow = config.get("_INSTALL_FLOW", {})
+    skip_flags = []
+    if not flow.get("preinstall", True):
+        skip_flags.append("--skip-preinstall")
+    if not flow.get("install", True):
+        skip_flags.append("--skip-install")
+    if not flow.get("postinstall", True):
+        skip_flags.append("--skip-postinstall")
+
+    job_id = uuid.uuid4().hex
+    with jobs_lock:
+        jobs[job_id] = {
+            "queue": queue.Queue(),
+            "status": "running",
+            "exit_code": None,
+            "process": None,
+            "created_at": time.time(),
+        }
+
+    thread = threading.Thread(
+        target=run_install_job,
+        args=(job_id, config, skip_flags),
+        daemon=True,
+    )
+    thread.start()
+    return jsonify({"ok": True, "jobId": job_id, "logUrl": f"/logs/{job_id}"})
+
+
+@app.route("/api/config/download", methods=["POST"])
+def api_config_download():
+    config = build_runtime_config(save_uploads=False)
+    content = json.dumps(config, ensure_ascii=False, indent=2) + "\n"
+    return Response(
+        content,
+        mimetype="application/json; charset=utf-8",
+        headers={
+            "Content-Disposition": "attachment; filename=install_config.json"
+        },
+    )
+
+
+@app.route("/logs/<job_id>")
+def logs(job_id):
+    return render_template("logs.html", job_id=job_id)
+
+
+@app.route("/api/jobs/<job_id>/events")
+def job_events(job_id):
+    @stream_with_context
+    def generate():
+        with jobs_lock:
+            job = jobs.get(job_id)
+        if not job:
+            yield "event: error\ndata: 任务不存在\n\n"
+            return
+
+        while True:
+            try:
+                item = job["queue"].get(timeout=15)
+            except queue.Empty:
+                yield ": keepalive\n\n"
+                continue
+
+            if item == "__JOB_DONE__":
+                with jobs_lock:
+                    status = jobs[job_id]["status"]
+                    exit_code = jobs[job_id]["exit_code"]
+                yield f"event: done\ndata: {json.dumps({'status': status, 'exitCode': exit_code})}\n\n"
+                break
+            yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+
+    return Response(generate(), mimetype="text/event-stream")
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("WEBUI_PORT", "5000"))
+    app.run(host="0.0.0.0", port=port, threaded=True)

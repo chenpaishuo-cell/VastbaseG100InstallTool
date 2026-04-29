@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_NAME="auto-install-python"
+VERSION="${1:-$(date +%Y%m%d%H%M%S)}"
+RELEASE_NAME="${PROJECT_NAME}-${VERSION}"
+DIST_DIR="${SCRIPT_DIR}/dist"
+STAGING_DIR="${DIST_DIR}/${RELEASE_NAME}"
+ARCHIVE_PATH="${DIST_DIR}/${RELEASE_NAME}.tar.gz"
+
+REQUIRED_FILES=(
+  "main.py"
+  "web_app.py"
+  "install.sh"
+  "requirements.txt"
+  "static/tailwind.css"
+)
+
+INCLUDE_PATHS=(
+  "core"
+  "utils"
+  "stages"
+  "modules"
+  "config"
+  "db_scripts"
+  "packages"
+  "dependencies"
+  "static"
+  "templates"
+  "main.py"
+  "web_app.py"
+  "install.sh"
+  "requirements.txt"
+)
+
+EXCLUDE_NAMES=(
+  "__pycache__"
+  ".pytest_cache"
+  ".webui_logs"
+  "runtime"
+  "uploads"
+)
+
+EXCLUDE_PATTERNS=(
+  "*.pyc"
+  "._*"
+  ".DS_Store"
+  "tailwind.input.css"
+)
+
+die() {
+  echo "[ERROR] $*" >&2
+  exit 1
+}
+
+info() {
+  echo "[INFO] $*"
+}
+
+need_cmd() {
+  command -v "$1" >/dev/null 2>&1 || die "Missing required command: $1"
+}
+
+copy_path() {
+  local src="$1"
+  local dst="$2"
+
+  if command -v rsync >/dev/null 2>&1; then
+    rsync -a \
+      --exclude='__pycache__/' \
+      --exclude='.pytest_cache/' \
+      --exclude='.webui_logs/' \
+      --exclude='runtime/' \
+      --exclude='uploads/' \
+      --exclude='*.pyc' \
+      --exclude='._*' \
+      --exclude='.DS_Store' \
+      --exclude='tailwind.input.css' \
+      "$src" "$dst"
+  else
+    cp -a "$src" "$dst"
+  fi
+}
+
+cleanup_staging() {
+  for name in "${EXCLUDE_NAMES[@]}"; do
+    find "$STAGING_DIR" -name "$name" -prune -exec rm -rf {} +
+  done
+
+  for pattern in "${EXCLUDE_PATTERNS[@]}"; do
+    find "$STAGING_DIR" -name "$pattern" -type f -delete
+  done
+}
+
+need_cmd tar
+need_cmd find
+
+cd "$SCRIPT_DIR"
+
+for file in "${REQUIRED_FILES[@]}"; do
+  [ -f "$file" ] || die "Required runtime file not found: $file"
+done
+
+[ -d "dependencies" ] || die "Required runtime directory not found: dependencies"
+
+info "Building release: ${RELEASE_NAME}"
+rm -rf "$STAGING_DIR" "$ARCHIVE_PATH"
+mkdir -p "$STAGING_DIR"
+
+for path in "${INCLUDE_PATHS[@]}"; do
+  if [ -e "$path" ]; then
+    info "Include: $path"
+    copy_path "$path" "$STAGING_DIR/"
+  else
+    info "Skip missing optional path: $path"
+  fi
+done
+
+cleanup_staging
+chmod +x "$STAGING_DIR/install.sh" 2>/dev/null || true
+chmod +x "$STAGING_DIR/main.py" "$STAGING_DIR/web_app.py" 2>/dev/null || true
+
+info "Creating archive: $ARCHIVE_PATH"
+tar -C "$DIST_DIR" -czf "$ARCHIVE_PATH" "$RELEASE_NAME"
+
+info "Release archive ready:"
+ls -lh "$ARCHIVE_PATH"
