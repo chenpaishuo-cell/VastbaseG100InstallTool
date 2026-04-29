@@ -71,6 +71,13 @@ if [ ${#WHEELS[@]} -eq 0 ]; then
     exit 1
 fi
 
+for required in Flask Werkzeug Jinja2 MarkupSafe itsdangerous click paramiko; do
+    if ! printf '%s\n' "${WHEELS[@]}" | grep -qi "/${required}[-_].*\\.whl$"; then
+        echo "[ERROR] Required wheel not found for $required in $DEPS_DIR/$DEP_SUBDIR" >&2
+        exit 1
+    fi
+done
+
 echo "[INFO] Installing ${#WHEELS[@]} wheels..."
 "$VENV_DIR/bin/pip" install --no-index --no-deps "${WHEELS[@]}"
 

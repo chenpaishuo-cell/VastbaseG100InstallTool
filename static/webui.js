@@ -45,6 +45,8 @@ const systemdOption = document.querySelector("#systemdOption");
 const configBtn = document.querySelector("#configBtn");
 const submitBtn = document.querySelector("#submitBtn");
 const form = document.querySelector("#installForm");
+const DRAFT_KEY = "autoInstallPython.webuiDraft.v1";
+const fileFieldNames = ["dbPackage", "hasPackage", "licenseFile", "yumRepo", "oswatchPackage"];
 
 function requireElement(element, selector) {
   if (!element) {
@@ -82,6 +84,8 @@ let userDirTouched = {
   tool: false,
   backupLog: false,
 };
+let restoredMachines = null;
+let saveDraftTimer = null;
 
 function selectedMode() {
   return document.querySelector("input[name='mode']:checked").value;
@@ -105,7 +109,8 @@ function syncPasswordFromFirst() {
 function renderMachines() {
   const mode = selectedMode();
   const count = nodeCount(mode);
-  const previous = collectMachines();
+  const previous = restoredMachines || collectMachines();
+  restoredMachines = null;
   machineGrid.innerHTML = "";
 
   for (let index = 0; index < count; index += 1) {
@@ -125,12 +130,18 @@ function renderMachines() {
     node.querySelector(".machine-hostname").value = old.hostname || "";
     node.querySelector(".os-line").textContent = old.os ? `${old.os} / ${old.version || "已连接"}` : "Linux / 待连接";
     node.querySelector(".os-logo").src = `/static/${osLogo(old.os)}`;
+    card.dataset.os = old.os || "";
+    card.dataset.version = old.version || "";
+    card.dataset.packageManager = old.packageManager || "";
 
     const multi = node.querySelector(".machine-multi");
     const nicFields = node.querySelector(".nic-fields");
     multi.checked = Boolean(old.multiNic);
     nicFields.classList.toggle("hidden", !multi.checked);
-    multi.addEventListener("change", () => nicFields.classList.toggle("hidden", !multi.checked));
+    multi.addEventListener("change", () => {
+      nicFields.classList.toggle("hidden", !multi.checked);
+      scheduleSaveDraft();
+    });
 
     const changeHostname = node.querySelector(".machine-change-hostname");
     const hostname = node.querySelector(".machine-hostname");
@@ -139,9 +150,11 @@ function renderMachines() {
     changeHostname.addEventListener("change", () => {
       hostname.disabled = !changeHostname.checked;
       if (changeHostname.checked) hostname.focus();
+      scheduleSaveDraft();
     });
 
     node.querySelector(".machine-password").addEventListener("input", syncPasswordFromFirst);
+    card.addEventListener("input", scheduleSaveDraft);
     node.querySelector(".connect-btn").addEventListener("click", () => connectMachine(card));
     machineGrid.appendChild(node);
   }
@@ -156,6 +169,7 @@ function syncPasswordState() {
     input.disabled = !asyncPassword.checked && index > 0;
   });
   syncPasswordFromFirst();
+  scheduleSaveDraft();
 }
 
 function collectMachines() {
@@ -226,10 +240,91 @@ async function connectMachine(card) {
     result.textContent = `连接成功：${data.hostname}`;
     result.classList.add("ok");
     updatePackageFields();
+    scheduleSaveDraft();
   } catch (error) {
     result.textContent = error.message;
     result.classList.add("bad");
   }
+}
+
+function readDraft() {
+  try {
+    return JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
+  } catch {
+    return null;
+  }
+}
+
+function writeDraft() {
+  const fields = {};
+  [...form.elements].forEach(element => {
+    if (!element.name || element.type === "file") return;
+    if (element.type === "radio") {
+      if (element.checked) fields[element.name] = element.value;
+      return;
+    }
+    if (element.type === "checkbox") {
+      fields[element.name] = element.checked;
+      return;
+    }
+    fields[element.name] = element.value;
+  });
+
+  const fileNames = {};
+  fileFieldNames.forEach(name => {
+    const input = form.querySelector(`input[type="file"][name="${name}"]`);
+    const existing = readDraft()?.fileNames?.[name] || "";
+    fileNames[name] = input?.files?.[0]?.name || existing;
+  });
+
+  localStorage.setItem(DRAFT_KEY, JSON.stringify({
+    fields,
+    machines: collectMachines(),
+    asyncPassword: asyncPassword.checked,
+    softSiteTouched,
+    userDirTouched,
+    fileNames,
+    savedAt: new Date().toISOString(),
+  }));
+}
+
+function scheduleSaveDraft() {
+  clearTimeout(saveDraftTimer);
+  saveDraftTimer = setTimeout(writeDraft, 150);
+}
+
+function restoreDraft() {
+  const draft = readDraft();
+  if (!draft) return;
+
+  Object.entries(draft.fields || {}).forEach(([name, value]) => {
+    const elements = [...form.elements].filter(element => element.name === name);
+    elements.forEach(element => {
+      if (element.type === "radio") {
+        element.checked = element.value === value;
+      } else if (element.type === "checkbox") {
+        element.checked = Boolean(value);
+      } else if (element.type !== "file") {
+        element.value = value;
+      }
+    });
+  });
+
+  asyncPassword.checked = Boolean(draft.asyncPassword);
+  softSiteTouched = Boolean(draft.softSiteTouched);
+  userDirTouched = { ...userDirTouched, ...(draft.userDirTouched || {}) };
+  restoredMachines = Array.isArray(draft.machines) ? draft.machines : null;
+}
+
+function appendSavedFileNames(data) {
+  const draft = readDraft();
+  const fileNames = draft?.fileNames || {};
+  fileFieldNames.forEach(name => {
+    const input = form.querySelector(`input[type="file"][name="${name}"]`);
+    if ((!input || input.files.length === 0) && fileNames[name]) {
+      data.set(`${name}Name`, fileNames[name]);
+    }
+  });
 }
 
 function updateTopologyControls() {
@@ -256,7 +351,10 @@ function refreshUserDirs() {
 }
 
 document.querySelectorAll("input[name='mode']").forEach(input => {
-  input.addEventListener("change", renderMachines);
+  input.addEventListener("change", () => {
+    renderMachines();
+    scheduleSaveDraft();
+  });
 });
 
 asyncPassword.addEventListener("change", syncPasswordState);
@@ -274,10 +372,15 @@ flowPostinstall.addEventListener("change", () => {
   postFlow.classList.toggle("hidden", !flowPostinstall.checked);
 });
 
+form.addEventListener("input", scheduleSaveDraft);
+form.addEventListener("change", scheduleSaveDraft);
+
 function buildFormData() {
+  writeDraft();
   const machines = collectMachines();
   const data = new FormData(form);
   data.set("machines", JSON.stringify(machines));
+  appendSavedFileNames(data);
   return { data, machines };
 }
 
@@ -334,4 +437,8 @@ submitBtn.addEventListener("click", async () => {
   }
 });
 
+restoreDraft();
 renderMachines();
+updateTopologyControls();
+postFlow.classList.toggle("hidden", !flowPostinstall.checked);
+updatePackageFields();

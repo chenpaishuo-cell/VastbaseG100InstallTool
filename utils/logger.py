@@ -7,8 +7,6 @@
 
 import logging
 import sys
-from pathlib import Path
-from datetime import datetime
 from typing import Optional
 
 
@@ -54,17 +52,9 @@ class Logger:
         console_handler.setFormatter(formatter)
         self.logger.addHandler(console_handler)
         
-        # 文件处理器
-        if log_file is None:
-            # 使用本地目录
-            import os
-            log_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
-            try:
-                os.makedirs(log_dir, exist_ok=True)
-            except Exception:
-                pass
-            log_file = None  # 不使用文件日志
-        else:
+        # 文件处理器：未显式传入 log_file 时只输出到控制台。
+        self.log_file = None
+        if log_file is not None:
             try:
                 file_handler = logging.FileHandler(log_file, encoding='utf-8')
                 file_handler.setLevel(self.LEVELS.get(level, logging.INFO))
@@ -74,16 +64,6 @@ class Logger:
             except Exception as e:
                 self.logger.warning(f"无法创建日志文件: {e}")
                 self.log_file = None  # 禁用文件日志
-        
-        try:
-            file_handler = logging.FileHandler(log_file, encoding='utf-8')
-            file_handler.setLevel(self.LEVELS.get(level, logging.INFO))
-            file_handler.setFormatter(formatter)
-            self.logger.addHandler(file_handler)
-            self.log_file = log_file
-        except Exception as e:
-            self.logger.warning(f"无法创建日志文件 {log_file}: {e}")
-            self.log_file = None
     
     def debug(self, msg: str) -> None:
         """记录 DEBUG 级别日志"""

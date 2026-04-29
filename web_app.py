@@ -80,6 +80,13 @@ def package_path_from_upload(field_name: str):
     return f"packages/{filename}"
 
 
+def package_path_from_saved_name(field_name: str):
+    filename = request.form.get(f"{field_name}Name", "").strip()
+    if not filename:
+        return ""
+    return f"packages/{secure_filename(filename)}"
+
+
 def bool_value(name: str) -> bool:
     return request.form.get(name) in {"1", "true", "on", "yes"}
 
@@ -252,7 +259,10 @@ def build_runtime_config(save_uploads: bool = True):
         "oswatchPackage": "PACKAGE_OSWBB",
     }
     for field, config_key in upload_map.items():
-        path = save_upload(field) if save_uploads else package_path_from_upload(field)
+        if save_uploads:
+            path = save_upload(field) or package_path_from_saved_name(field)
+        else:
+            path = package_path_from_upload(field) or package_path_from_saved_name(field)
         if path:
             config[config_key] = path
 

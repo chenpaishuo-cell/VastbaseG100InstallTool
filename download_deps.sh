@@ -30,6 +30,19 @@ download_wheels() {
         "$@"
 }
 
+normalize_downloaded_wheel_names() {
+    local target_dir="$1"
+
+    while IFS= read -r -d '' file; do
+        case "$file" in
+            *.whl|*.metadata) ;;
+            *)
+                mv "$file" "${file}.whl"
+                ;;
+        esac
+    done < <(find "$target_dir" -maxdepth 1 -type f ! -name '._*' -print0)
+}
+
 runtime_packages_for_python() {
     local py_ver="$1"
 
@@ -105,6 +118,7 @@ for PLAT in $PLATFORMS; do
 
         find "$target_dir" -name '._*' -type f -delete
         find "$target_dir" -name '.DS_Store' -type f -delete
+        normalize_downloaded_wheel_names "$target_dir"
 
         count="$(find "$target_dir" -maxdepth 1 -name '*.whl' ! -name '._*' | wc -l)"
         echo ">>> Saved $count wheels to $target_dir"

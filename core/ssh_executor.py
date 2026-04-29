@@ -7,6 +7,13 @@ SSH 通用执行框架
 
 import os
 import time
+import warnings
+
+warnings.filterwarnings(
+    "ignore",
+    message="Python 3.6 is no longer supported by the Python core team.*",
+)
+
 import paramiko
 from typing import Tuple, Optional
 
