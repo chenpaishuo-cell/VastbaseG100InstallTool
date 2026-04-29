@@ -197,6 +197,84 @@ class SSHExecutor:
         except Exception as e:
             return "", str(e), -1
     
+    def execute_interactive(self, cmd, prompts, timeout=600, log_prefix=""):
+        # type: (str, list, int, str) -> Tuple[str, str, int]
+        """
+        执行交互式命令，实时流式输出并自动应答。
+
+        Args:
+            cmd: 要执行的 shell 命令
+            prompts: [(pattern, response), ...] 应答规则列表
+            timeout: 总超时（秒）
+            log_prefix: 每行日志前缀，空则不实时打印
+
+        Returns:
+            (full_stdout, stderr_str, exit_code)
+        """
+        if not self.client:
+            if not self.connect():
+                return "", "SSH 连接未建立", -1
+
+        full_output = []
+        exit_code = -1
+        try:
+            stdin, stdout, stderr = self.client.exec_command(
+                cmd, timeout=timeout, get_pty=True
+            )
+            channel = stdout.channel
+            channel.set_combine_stderr(True)
+
+            buf = ""
+            deadline = time.time() + timeout
+
+            while True:
+                if time.time() > deadline:
+                    channel.close()
+                    return "".join(full_output), "command timed out", -1
+
+                if channel.recv_ready():
+                    data = channel.recv(4096).decode("utf-8", errors="replace")
+                    if not data:
+                        break
+                    buf += data
+                    full_output.append(data)
+
+                    if log_prefix:
+                        from utils.logger import get_logger
+                        _lg = get_logger()
+                        for line in data.splitlines():
+                            if line.strip():
+                                _lg.info("[{}] {}".format(log_prefix, line))
+
+                    for pattern, response in prompts:
+                        if pattern in buf:
+                            stdin.write(response + "\n")
+                            stdin.flush()
+                            idx = buf.index(pattern) + len(pattern)
+                            buf = buf[idx:]
+                            break
+
+                elif channel.exit_status_ready():
+                    while channel.recv_ready():
+                        data = channel.recv(4096).decode("utf-8", errors="replace")
+                        if data:
+                            full_output.append(data)
+                            if log_prefix:
+                                from utils.logger import get_logger
+                                _lg = get_logger()
+                                for line in data.splitlines():
+                                    if line.strip():
+                                        _lg.info("[{}] {}".format(log_prefix, line))
+                    exit_code = channel.recv_exit_status()
+                    break
+                else:
+                    time.sleep(0.1)
+
+        except Exception as e:
+            return "".join(full_output) if full_output else "", str(e), -1
+
+        return "".join(full_output), "", exit_code
+
     def __enter__(self):
         """上下文管理器入口"""
         self.connect()

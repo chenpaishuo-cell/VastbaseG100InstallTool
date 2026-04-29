@@ -390,7 +390,7 @@ REF_PREFIX="{ref_prefix}"
             self.logger.error(f"未找到预安装脚本目录: {script_dir}")
             return False
         
-        stdout, stderr, code = self.expect.gs_preinstall_interact(
+        _, stderr, code = self.expect.gs_preinstall_interact(
             script_dir=script_dir,
             username=self.username,
             groupname=self.groupname,
@@ -401,13 +401,8 @@ REF_PREFIX="{ref_prefix}"
             timeout=600
         )
 
-        for line in stdout.splitlines():
-            self.logger.info(f"[gs_preinstall] {line}")
-        for line in stderr.strip().splitlines():
-            self.logger.warning(f"[gs_preinstall] {line}")
-
         if code != 0:
-            self.logger.error(f"预安装失败: {stderr}")
+            self.logger.error("预安装失败: {}".format(stderr))
             return False
 
         self.logger.info("预安装完成")
@@ -419,12 +414,12 @@ REF_PREFIX="{ref_prefix}"
         script_dir = f"{self.soft_site}/vastbase-installer/script"
         xml_path = f"{self.soft_site}/vastbase-installer/cluster_config.xml"
         
-        stdout, stderr, code = self.ssh.execute(f"test -d {script_dir}")
+        _, _, code = self.ssh.execute(f"test -d {script_dir}")
         if code != 0:
             self.logger.error(f"未找到安装脚本目录: {script_dir}")
             return False
         
-        stdout, stderr, code = self.expect.gs_install_interact(
+        _, stderr, code = self.expect.gs_install_interact(
             script_dir=script_dir,
             xml_path=xml_path,
             db_password=self.db_password,
@@ -435,19 +430,14 @@ REF_PREFIX="{ref_prefix}"
             timeout=1200
         )
 
-        for line in stdout.splitlines():
-            self.logger.info(f"[gs_install] {line}")
-        for line in stderr.strip().splitlines():
-            self.logger.warning(f"[gs_install] {line}")
-
         if code != 0:
-            self.logger.error(f"数据库安装失败: {stderr}")
+            self.logger.error("数据库安装失败: {}".format(stderr))
             return False
         
         import time
         time.sleep(10)
         
-        stdout, stderr, code = self.ssh.execute(f"test -d {self.data_dir}/vastdata/base")
+        _, _, code = self.ssh.execute(f"test -d {self.data_dir}/vastdata/base")
         if code != 0:
             self.logger.error("数据库数据目录未正确生成")
             return False
