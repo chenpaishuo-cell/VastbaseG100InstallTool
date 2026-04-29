@@ -180,6 +180,18 @@ class Installer:
             self.cmd.chown(dir_path, self.username, self.groupname, sudo=True)
         self.logger.info("用户和目录创建完成")
         return True
+
+    def _run_sudo_step(self, title: str, cmd: str, timeout: int = 120) -> bool:
+        """执行安装步骤命令并检查真实退出码"""
+        stdout, stderr, code = self.ssh.execute_sudo(cmd, timeout=timeout)
+        if code != 0:
+            self.logger.error(f"{title}失败，退出码: {code}")
+            if stdout.strip():
+                self.logger.error(f"stdout: {stdout.strip()}")
+            if stderr.strip():
+                self.logger.error(f"stderr: {stderr.strip()}")
+            return False
+        return True
     
     def extract_packages(self) -> bool:
         """
@@ -206,6 +218,11 @@ class Installer:
         
         # 3. 创建远程目标目录
         self.cmd.mkdir(self.soft_site, sudo=True)
+        self.ssh.execute_sudo(
+            f"rm -rf {self.soft_site}/vastbase-installer "
+            f"{self.soft_site}/*Vastbase-G100*.tar.gz "
+            f"{self.soft_site}/*HAS-G100*.tar.gz"
+        )
         
         # 4. SFTP上传安装包
         self.logger.info("上传安装包到目标机器...")
@@ -229,36 +246,35 @@ class Installer:
         
         # 5. 远程解压
         self.logger.info("解压外层安装包...")
-        stdout, stderr, code = self.ssh.execute_sudo(f"bash -c 'cd {self.soft_site} && tar -zxf Vastbase-G100*.tar.gz'", timeout=120)
-        if not success:
-            self.logger.error(f"解压外层安装包失败: {message}")
+        if not self._run_sudo_step(
+            "解压外层安装包",
+            f"bash -c 'cd {self.soft_site} && tar -zxf *Vastbase-G100*.tar.gz'",
+            timeout=120,
+        ):
             return False
         
         self.logger.info("解压内层 Vastbase 包...")
-        stdout, stderr, code = self.ssh.execute_sudo(
+        if not self._run_sudo_step(
+            "解压内层 Vastbase 包",
             f"bash -c 'cd {self.soft_site} && tar -zxf ./vastbase-installer/Vastbase-G100*.tar.gz -C vastbase-installer/'",
-            timeout=120
-        )
-        if not success:
-            self.logger.error(f"解压内层 Vastbase 包失败: {message}")
+            timeout=120,
+        ):
             return False
         
         self.logger.info("解压 HAS 包...")
-        stdout, stderr, code = self.ssh.execute_sudo(
-            f"bash -c 'cd {self.soft_site} && tar -zxf ./HAS-G100*.tar.gz -C vastbase-installer/'",
-            timeout=60
-        )
-        if not success:
-            self.logger.error(f"解压 HAS 包失败: {message}")
+        if not self._run_sudo_step(
+            "解压 HAS 包",
+            f"bash -c 'cd {self.soft_site} && tar -zxf ./*HAS-G100*.tar.gz -C vastbase-installer/'",
+            timeout=60,
+        ):
             return False
         
         self.logger.info("解压内层 HAS 包...")
-        stdout, stderr, code = self.ssh.execute_sudo(
+        if not self._run_sudo_step(
+            "解压内层 HAS 包",
             f"bash -c 'cd {self.soft_site} && tar -zxf ./vastbase-installer/Vastbase-HAS*.tar.gz -C vastbase-installer/'",
-            timeout=60
-        )
-        if not success:
-            self.logger.error(f"解压内层 HAS 包失败: {message}")
+            timeout=60,
+        ):
             return False
         
         # 清理重复文件
@@ -279,26 +295,29 @@ class Installer:
         
         rename_script = f'''
 cd {self.soft_site}/vastbase-installer
-REF_PREFIX=$(ls Vastbase-G100-*.tar.bz2 | sed "s/\\.tar\\.bz2$//")
+REF_PREFIX="{ref_prefix}"
 [ -f Symbols-Vastbase-HAS-*-cm.tar.gz ] && mv Symbols-Vastbase-HAS-*-cm.tar.gz "${{REF_PREFIX}}-cm-symbol.tar.gz"
 [ -f Vastbase-HAS-*-cm.tar.gz ] && mv Vastbase-HAS-*-cm.tar.gz "${{REF_PREFIX}}-cm.tar.gz"
 [ -f Vastbase-HAS-*-om.sha256 ] && mv Vastbase-HAS-*-om.sha256 "${{REF_PREFIX}}-om.sha256"
 [ -f Vastbase-HAS-*-om.tar.gz ] && mv Vastbase-HAS-*-om.tar.gz "${{REF_PREFIX}}-om.tar.gz"
 '''
-        stdout, stderr, code = self.ssh.execute_sudo(f"bash -c '{rename_script}'", timeout=60)
+        if not self._run_sudo_step(
+            "重命名安装文件",
+            f"bash -c '{rename_script}'",
+            timeout=60,
+        ):
+            return False
         
         om_tar_name = f"{ref_prefix}-om.tar.gz"
         self.logger.info(f"解压 OM 包: {om_tar_name}")
         
         extract_cmd = f'bash -c \'cd "{self.soft_site}/vastbase-installer" && tar -zxf "{om_tar_name}"\''
-        stdout, stderr, code = self.ssh.execute_sudo(extract_cmd, timeout=120)
-        if not success:
-            self.logger.error(f"解压 OM 包失败: {message}")
+        if not self._run_sudo_step("解压 OM 包", extract_cmd, timeout=120):
             return False
         
         # 验证 script 目录
         stdout, stderr, code = self.ssh.execute(f"test -d {self.soft_site}/vastbase-installer/script")
-        if not success:
+        if code != 0:
             self.logger.error(f"解压后未找到 script 目录")
             return False
         

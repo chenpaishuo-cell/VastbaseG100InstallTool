@@ -66,8 +66,9 @@ def save_upload(field_name: str):
 
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     filename = secure_filename(file.filename)
-    stamp = time.strftime("%Y%m%d%H%M%S")
-    target = UPLOAD_DIR / f"{stamp}_{uuid.uuid4().hex[:8]}_{filename}"
+    target_dir = UPLOAD_DIR / uuid.uuid4().hex[:8]
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / filename
     file.save(target)
     return rel_path(target)
 
