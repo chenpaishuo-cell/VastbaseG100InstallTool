@@ -6,6 +6,7 @@
 """
 
 import logging
+import os
 import sys
 from typing import Optional
 
@@ -52,18 +53,25 @@ class Logger:
         console_handler.setFormatter(formatter)
         self.logger.addHandler(console_handler)
         
-        # 文件处理器：未显式传入 log_file 时只输出到控制台。
+        # 文件处理器（始终 DEBUG 级别，记录所有命令输出）
         self.log_file = None
-        if log_file is not None:
-            try:
-                file_handler = logging.FileHandler(log_file, encoding='utf-8')
-                file_handler.setLevel(self.LEVELS.get(level, logging.INFO))
-                file_handler.setFormatter(formatter)
-                self.logger.addHandler(file_handler)
-                self.log_file = log_file
-            except Exception as e:
-                self.logger.warning(f"无法创建日志文件: {e}")
-                self.log_file = None  # 禁用文件日志
+        if log_file is None:
+            log_file = self._default_log_path()
+        try:
+            os.makedirs(os.path.dirname(log_file), exist_ok=True)
+            file_handler = logging.FileHandler(log_file, encoding='utf-8')
+            file_handler.setLevel(logging.DEBUG)
+            file_handler.setFormatter(formatter)
+            self.logger.addHandler(file_handler)
+            self.log_file = log_file
+        except Exception:
+            pass
+
+    @staticmethod
+    def _default_log_path() -> str:
+        d = os.path.join(os.getcwd(), 'logs')
+        os.makedirs(d, exist_ok=True)
+        return os.path.join(d, 'install.log')
     
     def debug(self, msg: str) -> None:
         """记录 DEBUG 级别日志"""

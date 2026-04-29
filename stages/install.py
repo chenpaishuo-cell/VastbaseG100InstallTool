@@ -400,11 +400,16 @@ REF_PREFIX="{ref_prefix}"
             user_password=self.db_password,
             timeout=600
         )
-        
+
+        for line in stdout.splitlines():
+            self.logger.info(f"[gs_preinstall] {line}")
+        for line in stderr.strip().splitlines():
+            self.logger.warning(f"[gs_preinstall] {line}")
+
         if code != 0:
             self.logger.error(f"预安装失败: {stderr}")
             return False
-        
+
         self.logger.info("预安装完成")
         return True
     
@@ -429,7 +434,12 @@ REF_PREFIX="{ref_prefix}"
             max_process_memory="12GB",
             timeout=1200
         )
-        
+
+        for line in stdout.splitlines():
+            self.logger.info(f"[gs_install] {line}")
+        for line in stderr.strip().splitlines():
+            self.logger.warning(f"[gs_install] {line}")
+
         if code != 0:
             self.logger.error(f"数据库安装失败: {stderr}")
             return False

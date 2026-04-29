@@ -133,66 +133,66 @@ class SSHExecutor:
         except Exception as e:
             return "", f"上传失败: {str(e)}", -1
     
+    @staticmethod
+    def _log_result(cmd: str, stdout_str: str, stderr_str: str, exit_code: int):
+        from utils.logger import get_logger
+        logger = get_logger()
+        # trim for readability: skip logging empty outputs
+        if stdout_str.strip():
+            for line in stdout_str.splitlines():
+                logger.debug(f"[cmd] {line}")
+        if stderr_str.strip():
+            for line in stderr_str.splitlines():
+                logger.debug(f"[cmd-err] {line}")
+        if exit_code != 0:
+            logger.debug(f"[cmd-exit] rc={exit_code}")
+
     def execute(self, cmd: str, timeout: Optional[int] = None) -> Tuple[str, str, int]:
         """
         执行命令并返回结果
-        
-        Args:
-            cmd: 要执行的命令
-            timeout: 命令执行超时时间（秒），None 使用默认超时
-            
-        Returns:
-            Tuple[str, str, int]: (stdout, stderr, exit_code)
         """
         if not self.client:
             if not self.connect():
                 return "", "SSH 连接未建立", -1
-        
+
         try:
             exec_timeout = timeout if timeout else self.timeout
             stdin, stdout, stderr = self.client.exec_command(cmd, timeout=exec_timeout)
-            
+
             stdout_str = stdout.read().decode('utf-8', errors='replace')
             stderr_str = stderr.read().decode('utf-8', errors='replace')
             exit_code = stdout.channel.recv_exit_status()
-            
+
+            self._log_result(cmd, stdout_str, stderr_str, exit_code)
             return stdout_str, stderr_str, exit_code
         except Exception as e:
             return "", str(e), -1
     
-    def execute_sudo(self, cmd: str, sudo_password: Optional[str] = None, 
+    def execute_sudo(self, cmd: str, sudo_password: Optional[str] = None,
                      timeout: Optional[int] = None) -> Tuple[str, str, int]:
         """
         执行 sudo 命令，自动处理密码输入
-        
-        Args:
-            cmd: 要执行的命令（不需要加 sudo 前缀）
-            sudo_password: sudo 密码，None 时使用 SSH 密码
-            timeout: 命令执行超时时间（秒）
-            
-        Returns:
-            Tuple[str, str, int]: (stdout, stderr, exit_code)
         """
         password = sudo_password if sudo_password else self.password
         sudo_cmd = f"sudo -S {cmd}"
-        
+
         if not self.client:
             if not self.connect():
                 return "", "SSH 连接未建立", -1
-        
+
         try:
             exec_timeout = timeout if timeout else self.timeout
             stdin, stdout, stderr = self.client.exec_command(sudo_cmd, timeout=exec_timeout)
-            
-            # 输入 sudo 密码
+
             if password:
                 stdin.write(f"{password}\n")
                 stdin.flush()
-            
+
             stdout_str = stdout.read().decode('utf-8', errors='replace')
             stderr_str = stderr.read().decode('utf-8', errors='replace')
             exit_code = stdout.channel.recv_exit_status()
-            
+
+            self._log_result(cmd, stdout_str, stderr_str, exit_code)
             return stdout_str, stderr_str, exit_code
         except Exception as e:
             return "", str(e), -1
