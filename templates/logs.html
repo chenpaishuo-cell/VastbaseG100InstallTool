@@ -14,7 +14,10 @@
         <p class="eyebrow mb-1 font-bold text-brand">Job {{ job_id }}</p>
         <h1 class="m-0 text-3xl font-bold tracking-normal">实时安装日志</h1>
       </div>
-      <a class="ghost link-button inline-flex min-h-[38px] items-center justify-center rounded-md border border-line bg-white px-3.5 py-2 font-bold text-ink" href="/">返回配置</a>
+      <div class="flex items-center gap-2.5">
+        <a class="ghost link-button inline-flex min-h-[38px] items-center justify-center rounded-md border border-line bg-white px-3.5 py-2 font-bold text-ink" href="/">返回配置</a>
+        <a id="downloadBtn" class="primary link-button hidden inline-flex min-h-[38px] items-center justify-center rounded-md bg-brand px-3.5 py-2 font-bold text-white no-underline" href="#">下载安装日志</a>
+      </div>
     </header>
     <section class="terminal-wrap overflow-hidden rounded-lg border border-slate-800 bg-[#0e1520] shadow-panel">
       <div class="terminal-head flex h-[42px] items-center gap-2.5 border-b border-slate-700 bg-[#151f2e] px-3.5 text-slate-200">
@@ -40,6 +43,17 @@
       statusText.textContent = data.status === "success" ? "执行完成" : "执行失败";
       statusDot.className = `dot ${data.status}`;
       source.close();
+
+      if (data.logArchive) {
+        const btn = document.getElementById("downloadBtn");
+        btn.href = data.logArchive;
+        btn.classList.remove("hidden");
+        const a = document.createElement("a");
+        a.href = data.logArchive;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
     });
 
     source.addEventListener("error", () => {

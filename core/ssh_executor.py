@@ -132,7 +132,23 @@ class SSHExecutor:
             
         except Exception as e:
             return "", f"上传失败: {str(e)}", -1
-    
+
+    def download_file(self, remote_path: str, local_path: str,
+                      timeout: int = 300) -> Tuple[str, str, int]:
+        """从远程主机下载文件"""
+        try:
+            if not self.client:
+                if not self.connect():
+                    return "", "SSH 连接未建立", -1
+            local_dir = os.path.dirname(local_path)
+            if local_dir:
+                os.makedirs(local_dir, exist_ok=True)
+            sftp = self._get_sftp()
+            sftp.get(remote_path, local_path)
+            return f"文件已下载: {local_path}", "", 0
+        except Exception as e:
+            return "", f"下载失败: {str(e)}", -1
+
     @staticmethod
     def _log_result(cmd: str, stdout_str: str, stderr_str: str, exit_code: int):
         from utils.logger import get_logger

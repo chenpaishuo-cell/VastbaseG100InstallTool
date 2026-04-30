@@ -6,16 +6,51 @@ auto-install-python 主入口
 
 import argparse
 import json
+import os
 import sys
+import time
 from pathlib import Path
 
 from core.ssh_executor import SSHExecutor
-from core.expect_handler import ExpectHandler
 from stages.pre_install import PreInstall
 from stages.install import Installer
 from stages.post_install import PostInstall
 from stages.configure_backup import ConfigureBackup
 from utils.logger import get_logger
+
+
+def collect_failed_logs(ssh, config, project_root):
+    """安装失败时收集远程 OM 日志并下载到本地"""
+    logger = get_logger()
+    data_dir = config.get('DATA_DIR', '/data')
+    soft_site = config.get('SOFT_SITE', '/data/soft')
+    timestamp = int(time.time())
+    remote_archive = f"/tmp/install_logs_{timestamp}.tar.gz"
+
+    logger.info("正在收集远程安装日志...")
+    ssh.execute(
+        f"cd / && tar -czf {remote_archive} --ignore-failed-read "
+        f"{data_dir}/vblogs {soft_site}/install.log 2>/dev/null || true",
+        timeout=120
+    )
+
+    stdout, _, code = ssh.execute(f"stat -c %s {remote_archive} 2>/dev/null || echo 0")
+    if stdout.strip() == "0" or code != 0:
+        logger.warning("远程日志打包失败或为空")
+        return
+
+    local_dir = str(Path(project_root) / 'logs')
+    Path(local_dir).mkdir(parents=True, exist_ok=True)
+    local_archive = os.path.join(local_dir, f'install_logs_{timestamp}.tar.gz')
+
+    _, stderr, code = ssh.download_file(remote_archive, local_archive)
+    if code != 0:
+        logger.error(f"日志下载失败: {stderr}")
+        return
+
+    ssh.execute(f"rm -f {remote_archive}")
+    logger.info(f"安装日志已打包: {local_archive}")
+    print(f"__LOG_ARCHIVE__:{local_archive}", flush=True)
 
 
 def load_config(config_path: str) -> dict:
@@ -239,6 +274,7 @@ def main():
                 logger.info(f"\n阶段 2: 核心安装流程 [主节点 {cluster_ips[0]}]")
                 if not installer.run():
                     logger.error("核心安装失败")
+                    collect_failed_logs(ssh, config, project_root)
                     sys.exit(1)
             else:
                 logger.info("跳过核心安装")

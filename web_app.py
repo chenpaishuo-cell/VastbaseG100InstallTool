@@ -324,6 +324,12 @@ def run_install_job(job_id, config, skip_flags):
             jobs[job_id]["process"] = process
 
         for line in process.stdout:
+            if line.startswith("__LOG_ARCHIVE__:"):
+                archive_path = line[len("__LOG_ARCHIVE__:"):].strip()
+                with jobs_lock:
+                    jobs[job_id]["log_archive"] = archive_path
+                enqueue(job_id, "\n[WebUI] 安装日志已归档，失败时可下载\n")
+                continue
             enqueue(job_id, line)
 
         code = process.wait()
@@ -454,11 +460,28 @@ def job_events(job_id):
                 with jobs_lock:
                     status = jobs[job_id]["status"]
                     exit_code = jobs[job_id]["exit_code"]
-                yield f"event: done\ndata: {json.dumps({'status': status, 'exitCode': exit_code})}\n\n"
+                    log_archive = jobs[job_id].get("log_archive")
+                payload = {"status": status, "exitCode": exit_code}
+                if log_archive:
+                    payload["logArchive"] = f"/api/jobs/{job_id}/download-logs"
+                yield f"event: done\ndata: {json.dumps(payload)}\n\n"
                 break
             yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
 
     return Response(generate(), mimetype="text/event-stream")
+
+
+@app.route("/api/jobs/<job_id>/download-logs")
+def download_logs(job_id):
+    from flask import send_file
+    with jobs_lock:
+        job = jobs.get(job_id)
+    if not job or not job.get("log_archive"):
+        return "日志文件不存在", 404
+    path = job["log_archive"]
+    if not os.path.exists(path):
+        return "日志文件已清理", 404
+    return send_file(path, as_attachment=True, download_name=os.path.basename(path))
 
 
 if __name__ == "__main__":
