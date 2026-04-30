@@ -33,6 +33,8 @@ class PostInstall:
         self.username = config.get('USERNAME', 'vastbase')
         self.data_dir = config.get('DATA_DIR', '/data/vastbase')
         self.backup_dir = config.get('BACKUP_DIR', '/backup/vastbase')
+        from utils.xml_generator import parse_topology
+        _, self.dn_count = parse_topology(config.get('MODE', '1dn'))
 
         # 建立 dbuser SSH 会话（gs_preinstall 后优先密钥认证，回退密码认证）
         self.dbuser_ssh = connect_dbuser(ssh_executor, self.username, config, self.logger)
@@ -82,9 +84,7 @@ class PostInstall:
         script_content = script_content.replace('{{BACKUP_DIR}}', self.backup_dir)
 
         # 单机模式去掉 -N all -I all
-        from utils.xml_generator import parse_topology
-        _, dn_count = parse_topology(self.config.get('MODE', '1dn'))
-        if dn_count <= 1:
+        if self.dn_count <= 1:
             script_content = script_content.replace(' -N all', '')
             script_content = script_content.replace(' -I all', '')
 
@@ -117,16 +117,29 @@ class PostInstall:
 
         # 重启数据库以应用参数
         self.logger.info("重启数据库以应用参数...")
-        from utils.xml_generator import parse_topology
-        _, dn_count = parse_topology(self.config.get('MODE', '1dn'))
-        if dn_count <= 1:
+        if self.dn_count <= 1:
             restart_cmd = "source ~/.Vastbase && vb_ctl -D {}/vastdata restart".format(self.data_dir)
         else:
             restart_cmd = "source ~/.Vastbase && gs_om -t restart"
-        _, stderr, code = self.dbuser_ssh.execute(restart_cmd, timeout=300)
+        stdout, stderr, code = self.dbuser_ssh.execute(restart_cmd, timeout=300)
+
+        for line in stdout.strip().splitlines():
+            self.logger.info("[restart] {}".format(line))
+        for line in stderr.strip().splitlines():
+            self.logger.info("[restart] {}".format(line))
 
         if code != 0:
             self.logger.warning("数据库重启失败(rc={}): {}".format(code, stderr.strip()))
+        else:
+            self.logger.info("数据库重启完成")
+
+        # 集群模式查询各节点状态
+        if self.dn_count > 1:
+            stdout, stderr, _ = self.dbuser_ssh.execute(
+                "source ~/.Vastbase && gs_om -t query", timeout=60
+            )
+            for line in stdout.strip().splitlines():
+                self.logger.info("[query] {}".format(line))
 
         return True
 
@@ -250,9 +263,7 @@ WantedBy=multi-user.target
                     self.ssh.execute_sudo(f"chown -R {self.username}:{self.username} {oswbb_home}")
 
                     # 集群模式：生成 private.net（节点网络监控）
-                    from utils.xml_generator import parse_topology
-                    _, dn_count = parse_topology(self.config.get('MODE', '1dn'))
-                    if dn_count > 1:
+                    if self.dn_count > 1:
                         node_names = self.config.get('NODE_NAMES', [])
                         if node_names:
                             lines = ["#!/bin/sh"]
@@ -270,7 +281,7 @@ WantedBy=multi-user.target
                                 f"chmod +x {oswbb_home}/private.net && "
                                 f"chown {self.username}:{self.username} {oswbb_home}/private.net"
                             )
-                            self.logger.info(f"private.net 已生成 ({dn_count} 节点)")
+                            self.logger.info(f"private.net 已生成 ({self.dn_count} 节点)")
 
                     self.logger.info("OSWatch 包部署完成")
             else:

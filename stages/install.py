@@ -52,6 +52,8 @@ class Installer:
         self.package_has = config.get('PACKAGE_HAS', '')
         self.license_file = config.get('LICENSE_FILE', '')
         self.mode = config.get('MODE', '1dn')
+        from utils.xml_generator import parse_topology
+        _, self.dn_count = parse_topology(self.mode)
     
     def _connect_node(self, ip: str):
         """获取到指定节点的 SSH 连接（复用主连接或创建临时连接）"""
@@ -391,9 +393,6 @@ REF_PREFIX="{ref_prefix}"
             self.logger.error(f"未找到预安装脚本目录: {script_dir}")
             return False
         
-        from utils.xml_generator import parse_topology
-        _, dn_count = parse_topology(self.mode)
-
         _, stderr, code = self.expect.gs_preinstall_interact(
             script_dir=script_dir,
             username=self.username,
@@ -403,7 +402,7 @@ REF_PREFIX="{ref_prefix}"
             env_file=env_file,
             root_password=self.config.get('ROOT_PASSWORD', ''),
             os_password=self.config.get('OS_PASSWORD', ''),
-            is_cluster=(dn_count > 1),
+            is_cluster=(self.dn_count > 1),
             timeout=600
         )
 
