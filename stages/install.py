@@ -7,6 +7,7 @@
 
 import os
 from typing import Dict, Optional
+from core.ssh_executor import SSHExecutor
 from core.command_runner import CommandRunner
 from core.expect_handler import ExpectHandler
 from utils.logger import get_logger
