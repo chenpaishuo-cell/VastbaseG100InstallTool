@@ -53,7 +53,7 @@ class Installer:
         self.license_file = config.get('LICENSE_FILE', '')
         self.mode = config.get('MODE', '1dn')
         from utils.xml_generator import parse_topology
-        _, self.dn_count = parse_topology(self.mode)
+        self.cm_count, self.dn_count = parse_topology(self.mode)
     
     def _connect_node(self, ip: str):
         """获取到指定节点的 SSH 连接（复用主连接或创建临时连接）"""

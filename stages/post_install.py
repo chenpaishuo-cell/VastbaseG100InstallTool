@@ -34,7 +34,7 @@ class PostInstall:
         self.data_dir = config.get('DATA_DIR', '/data/vastbase')
         self.backup_dir = config.get('BACKUP_DIR', '/backup/vastbase')
         from utils.xml_generator import parse_topology
-        _, self.dn_count = parse_topology(config.get('MODE', '1dn'))
+        self.cm_count, self.dn_count = parse_topology(config.get('MODE', '1dn'))
 
         # 建立 dbuser SSH 会话（gs_preinstall 后优先密钥认证，回退密码认证）
         self.dbuser_ssh = connect_dbuser(ssh_executor, self.username, config, self.logger)

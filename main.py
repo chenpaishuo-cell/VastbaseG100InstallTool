@@ -197,6 +197,11 @@ def main():
         if isinstance(cluster_ips, str):
             cluster_ips = [cluster_ips]
 
+        # 计算 DN 节点列表（post_install / backup 只在 DN 节点执行）
+        from utils.xml_generator import parse_topology
+        cm_count, dn_count = parse_topology(args.mode)
+        dn_ips = cluster_ips[:dn_count]
+
         def connect_node(ip):
             """创建到指定节点的 SSH 连接，复用主连接"""
             if ip == ssh.host:
@@ -279,16 +284,27 @@ def main():
             else:
                 logger.info("跳过核心安装")
 
-            # --- Phase 3: 装后配置 (all nodes + primary DB params) ---
+            # --- Phase 3: 装后配置 ---
             if not args.skip_postinstall:
+                # 环境变量：所有节点
                 for i, ip in enumerate(cluster_ips):
-                    logger.info(f"\n阶段 3: 装后配置 [{ip}] ({i+1}/{len(cluster_ips)})")
+                    logger.info(f"\n阶段 3: 配置环境变量 [{ip}] ({i+1}/{len(cluster_ips)})")
                     node_ssh = connect_node(ip)
                     if not node_ssh:
                         sys.exit(1)
                     try:
                         node_inst = Installer(node_ssh, config)
                         node_inst.add_bashrc()
+                    finally:
+                        release_node(node_ssh)
+
+                # stats + oswatch + systemd：仅 DN 节点
+                for i, ip in enumerate(dn_ips):
+                    logger.info(f"\n阶段 3: 装后配置 [{ip}] ({i+1}/{len(dn_ips)})")
+                    node_ssh = connect_node(ip)
+                    if not node_ssh:
+                        sys.exit(1)
+                    try:
                         post = PostInstall(node_ssh, config)
                         try:
                             post.run_all_nodes()
@@ -301,10 +317,10 @@ def main():
                     finally:
                         release_node(node_ssh)
 
-                # 数据库参数仅在主节点配置
+                # 数据库参数仅在主 DN 节点配置
                 flow = config.get('_INSTALL_FLOW', {})
                 if flow.get('standardParams', True):
-                    logger.info(f"\n阶段 3: 配置数据库参数 [主节点 {cluster_ips[0]}]")
+                    logger.info(f"\n阶段 3: 配置数据库参数 [主节点 {dn_ips[0]}]")
                     post = PostInstall(ssh, config)
                     try:
                         if not post.configure_database_params():
@@ -312,8 +328,8 @@ def main():
                     finally:
                         post.close()
 
-                # vbadmin 密码仅在主节点配置
-                logger.info(f"\n阶段 3: 配置 vbadmin 密码 [主节点 {cluster_ips[0]}]")
+                # vbadmin 密码仅在主 DN 节点配置
+                logger.info(f"\n阶段 3: 配置 vbadmin 密码 [主节点 {dn_ips[0]}]")
                 post = PostInstall(ssh, config)
                 try:
                     if not post.configure_vbadmin_password():
@@ -326,7 +342,7 @@ def main():
             # --- Phase 4: 备份配置 (primary node, opt-in) ---
             flow = config.get('_INSTALL_FLOW', {})
             if flow.get('backup', False):
-                logger.info(f"\n阶段 4: 配置数据库备份 [主节点 {cluster_ips[0]}]")
+                logger.info(f"\n阶段 4: 配置数据库备份 [主节点 {dn_ips[0]}]")
                 backup = ConfigureBackup(ssh, config)
                 try:
                     if not backup.run():
@@ -334,9 +350,9 @@ def main():
                 finally:
                     backup.close()
 
-                # 其余节点：部署备份实例 + 脚本 + crontab
+                # 其余 DN 节点：部署备份实例 + 脚本 + crontab
                 # 主节点已通过 vb_guc -N all 下发了参数，其余节点只需本地初始化
-                for ip in cluster_ips[1:]:
+                for ip in dn_ips[1:]:
                     logger.info(f"\n阶段 4: 部署备份脚本 [{ip}]")
                     node_ssh = connect_node(ip)
                     if not node_ssh:

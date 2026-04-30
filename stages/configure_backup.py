@@ -152,7 +152,7 @@ class ConfigureBackup:
         self.data_dir = config.get('DATA_DIR', '/data')
         self.pgport = config.get('PGPORT', '5432')
         from utils.xml_generator import parse_topology
-        _, self.dn_count = parse_topology(config.get('MODE', '1dn'))
+        self.cm_count, self.dn_count = parse_topology(config.get('MODE', '1dn'))
 
         backup_cfg = config.get('_BACKUP', {})
         self.backup_root = config.get('BACKUP_DIR', '/backup')
