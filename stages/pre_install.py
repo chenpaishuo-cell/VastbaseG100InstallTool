@@ -276,12 +276,13 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
 
         # 基础依赖包列表
         packages = [
-            "policycoreutils", "python3", "bc",
+            "python3", "policycoreutils", "bc",
             "zlib-devel", "libaio", "libuuid", "krb5-libs", "libicu",
             "libxslt", "tcl", "perl", "openldap", "pam", "openssl-devel",
             "libxml2", "libaio-devel", "flex", "bison", "ncurses-devel",
             "glibc-devel", "patch", "readline-devel", "expect", "bzip2",
-            "gcc", "libtool-ltdl", "net-tools", "tar"
+            "gcc", "net-tools", "gdb", "fio", "perf", "iotop", "sysstat",
+            "procps-ng", "iproute", "lsof", "dmidecode", "traceroute",
         ]
         
         failed_packages = []
