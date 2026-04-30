@@ -5,7 +5,6 @@ SSH 通用执行框架
 使用 paramiko 库实现 SSH 连接和命令执行
 """
 
-import io
 import os
 import time
 import warnings
@@ -309,10 +308,7 @@ class SSHExecutor:
 
 def connect_dbuser(ssh_executor, username, config, logger):
     """
-    建立 dbuser SSH 会话。
-
-    优先使用 gs_preinstall 生成的 SSH 密钥 (id_om, Ed25519) 认证，
-    回退到密码认证（先重置 faillock）。
+    建立 dbuser SSH 会话（密码认证 + faillock 重置）。
 
     Args:
         ssh_executor: root SSH 会话
@@ -324,28 +320,11 @@ def connect_dbuser(ssh_executor, username, config, logger):
         SSHExecutor: 已连接的 dbuser SSH 会话
 
     Raises:
-        RuntimeError: 所有认证方式均失败
+        RuntimeError: 连接失败
     """
-    key_path = f"/home/{username}/.ssh/id_om"
-    stdout, _, code = ssh_executor.execute(f"cat {key_path} 2>/dev/null")
-
-    if code == 0 and "BEGIN" in stdout:
-        try:
-            pkey = paramiko.Ed25519Key.from_private_key(io.StringIO(stdout))
-            dbuser_ssh = SSHExecutor(
-                host=ssh_executor.host, port=ssh_executor.port,
-                username=username, pkey=pkey,
-            )
-            if dbuser_ssh.connect():
-                logger.info("dbuser SSH 密钥认证成功")
-                return dbuser_ssh
-        except Exception as e:
-            logger.warning(f"SSH 密钥认证失败: {e}")
-
-    # 回退到密码认证
     db_password = config.get('OS_PASSWORD', '')
     ssh_executor.execute_sudo(f"faillock --user {username} --reset 2>/dev/null || true")
-    logger.info("尝试 dbuser SSH 密码认证...")
+
     dbuser_ssh = SSHExecutor(
         host=ssh_executor.host, port=ssh_executor.port,
         username=username, password=db_password,
