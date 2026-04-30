@@ -249,11 +249,10 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
                     self.logger.warning(f"yum 源包上传失败: {msg}")
                 else:
                     self.ssh.execute_sudo('rm -rf /opt/vastbase.repo')
-                    self.ssh.execute_sudo(f'mkdir -p /opt/vastbase.repo')
                     if local_path.endswith('.tar.gz') or local_path.endswith('.tgz'):
-                        self.ssh.execute_sudo(f'tar -zxf {remote_pkg} -C /opt/vastbase.repo')
+                        self.ssh.execute_sudo(f'tar -zxf {remote_pkg} -C /opt')
                     else:
-                        self.ssh.execute_sudo(f'tar -xf {remote_pkg} -C /opt/vastbase.repo')
+                        self.ssh.execute_sudo(f'tar -xf {remote_pkg} -C /opt')
                     self.ssh.execute_sudo(f'rm -f {remote_pkg}')
 
                     # 检测 OS 和架构
@@ -406,6 +405,97 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
         
         self.logger.info("=" * 50)
     
+    def configure_chrony(self) -> bool:
+        """配置 chrony 时间同步（节点数>=2 时最后一个节点为 server）"""
+        if self.config.get('IF_CHROND', '0') != '1':
+            self.logger.info("时间同步未启用 (IF_CHROND=0)，跳过")
+            return True
+
+        ntp_server_ip = self.config.get('_NTP_SERVER_IP', '')
+        is_server = bool(ntp_server_ip) and self.ssh.host == ntp_server_ip
+
+        self.logger.info("配置时间同步...")
+
+        # 时区
+        self.ssh.execute_sudo(
+            "timedatectl set-timezone 'Asia/Shanghai' 2>/dev/null || true"
+        )
+
+        # 禁用 ntpd
+        self.ssh.execute_sudo("systemctl disable ntpd 2>/dev/null || true")
+        self.ssh.execute_sudo("systemctl stop ntpd 2>/dev/null || true")
+
+        # 检查 chrony 是否可用（不自动安装，不支持则报错）
+        stdout, _, code = self.ssh.execute("command -v chronyc")
+        if code != 0:
+            self.logger.error("当前操作系统不支持 chrony，时间同步配置失败")
+            return False
+
+        chrony_conf = "/etc/chrony.conf"
+        self.ssh.execute_sudo(
+            f"cp {chrony_conf} {chrony_conf}.bak.$(date +%Y%m%d%H%M%S) 2>/dev/null || true"
+        )
+
+        if is_server:
+            self.logger.info(f"当前节点 [{self.ssh.host}] 为 NTP 服务器")
+            content = (
+                "# NTP server (auto-install)\n"
+                "server ntp.aliyun.com iburst\n"
+                "server ntp1.aliyun.com iburst\n"
+                "server ntp2.aliyun.com iburst\n"
+                "server ntp.ntsc.ac.cn iburst\n"
+                "server cn.pool.ntp.org iburst\n"
+                "allow all\n"
+                "local stratum 10\n"
+                "maxdistance 16.0\n"
+                "driftfile /var/lib/chrony/drift\n"
+                "makestep 1.0 3\n"
+                "rtcsync\n"
+                "logdir /var/log/chrony\n"
+            )
+        elif ntp_server_ip:
+            self.logger.info(f"当前节点同步至 NTP 服务器 [{ntp_server_ip}]")
+            content = (
+                "# NTP client (auto-install)\n"
+                f"server {ntp_server_ip} iburst prefer\n"
+                "maxdistance 1800.0\n"
+                "server ntp.aliyun.com iburst\n"
+                "server ntp1.aliyun.com iburst\n"
+                "driftfile /var/lib/chrony/drift\n"
+                "makestep 1.0 3\n"
+                "rtcsync\n"
+                "logdir /var/log/chrony\n"
+            )
+        else:
+            # 单机模式：直接同步公网 NTP
+            self.logger.info("单机模式，直接同步公网 NTP")
+            content = (
+                "# NTP standalone (auto-install)\n"
+                "server ntp.aliyun.com iburst\n"
+                "server ntp1.aliyun.com iburst\n"
+                "server ntp2.aliyun.com iburst\n"
+                "server ntp.ntsc.ac.cn iburst\n"
+                "server cn.pool.ntp.org iburst\n"
+                "driftfile /var/lib/chrony/drift\n"
+                "makestep 1.0 3\n"
+                "rtcsync\n"
+                "logdir /var/log/chrony\n"
+            )
+
+        cmd = f"cat > {chrony_conf} << 'EOF'\n{content}EOF"
+        self.ssh.execute_sudo(cmd)
+
+        self.ssh.execute_sudo("systemctl enable chronyd")
+        self.ssh.execute_sudo("systemctl restart chronyd")
+
+        stdout, _, code = self.ssh.execute("systemctl is-active chronyd")
+        if code != 0 or "active" not in stdout:
+            self.logger.warning("chronyd 服务启动失败")
+        else:
+            self.logger.info("chronyd 服务已启动")
+
+        return True
+
     def run(self) -> bool:
         """
         执行所有装前配置
@@ -416,12 +506,13 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
         self.logger.info("=" * 60)
         self.logger.info("开始执行装前系统配置")
         self.logger.info("=" * 60)
-        
+
         # 执行各个配置步骤
         self.patch_os_distribution()
         self.install_dependencies()
         self.check_python3()
         self.disable_firewalld()
+        self.configure_chrony()
         self.disable_selinux()
         self.disable_transparent_hugepage()
         self.configure_ipc()

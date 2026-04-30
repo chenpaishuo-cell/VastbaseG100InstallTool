@@ -256,6 +256,13 @@ def main():
 
             # --- Phase 1: 装前系统配置 (all nodes) ---
             if not args.skip_preinstall:
+                # 时间同步：节点数>=2 时用最后一个节点作为 NTP server
+                if len(cluster_ips) >= 2 and config.get('IF_CHROND', '0') == '1':
+                    config['_NTP_SERVER_IP'] = cluster_ips[-1]
+                    logger.info(f"NTP 服务器节点: {cluster_ips[-1]} (末尾节点)")
+                else:
+                    config['_NTP_SERVER_IP'] = ''
+
                 for i, ip in enumerate(cluster_ips):
                     logger.info(f"\n阶段 1: 装前系统配置 [{ip}] ({i+1}/{len(cluster_ips)})")
                     node_ssh = connect_node(ip)
