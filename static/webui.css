@@ -296,6 +296,25 @@ button,
 
 .hidden { display: none !important; }
 
+.alert {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.alert-icon {
+  flex-shrink: 0;
+  font-size: 16px;
+}
+
 .terminal-wrap {
   border: 1px solid #1b2533;
   border-radius: 8px;

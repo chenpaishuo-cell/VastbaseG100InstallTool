@@ -355,7 +355,6 @@ function checkOsConsistency() {
   );
 
   if (mismatch) {
-    osWarn.textContent = "⚠ 集群安装要求架构与操作系统一致！";
     osWarn.classList.remove("hidden");
     submitBtn.disabled = true;
   } else {
