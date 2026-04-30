@@ -7,7 +7,7 @@
 
 import os
 from core.command_runner import CommandRunner
-from core.ssh_executor import SSHExecutor
+from core.ssh_executor import connect_dbuser
 from utils.file_transfer import FileTransfer
 from utils.logger import get_logger
 
@@ -34,13 +34,8 @@ class PostInstall:
         self.data_dir = config.get('DATA_DIR', '/data/vastbase')
         self.backup_dir = config.get('BACKUP_DIR', '/backup/vastbase')
 
-        # 建立 dbuser SSH 会话
-        self.dbuser_ssh = SSHExecutor(
-            host=ssh_executor.host, port=ssh_executor.port,
-            username=self.username, password=config.get('OS_PASSWORD', ''),
-        )
-        if not self.dbuser_ssh.connect():
-            raise RuntimeError(f"dbuser ({self.username}) SSH 连接失败: {ssh_executor.host}")
+        # 建立 dbuser SSH 会话（gs_preinstall 后优先密钥认证，回退密码认证）
+        self.dbuser_ssh = connect_dbuser(ssh_executor, self.username, config, self.logger)
 
     def close(self):
         """释放 dbuser SSH 会话（幂等）"""

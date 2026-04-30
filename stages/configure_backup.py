@@ -6,7 +6,7 @@
 """
 
 from core.command_runner import CommandRunner
-from core.ssh_executor import SSHExecutor
+from core.ssh_executor import connect_dbuser
 from utils.logger import get_logger
 
 BACKUP_SCRIPT_TEMPLATE = r'''#!/bin/bash
@@ -152,14 +152,6 @@ class ConfigureBackup:
         self.data_dir = config.get('DATA_DIR', '/data')
         self.pgport = config.get('PGPORT', '5432')
 
-        # 建立 dbuser SSH 会话
-        self.dbuser_ssh = SSHExecutor(
-            host=ssh_executor.host, port=ssh_executor.port,
-            username=self.username, password=config.get('OS_PASSWORD', ''),
-        )
-        if not self.dbuser_ssh.connect():
-            raise RuntimeError(f"dbuser ({self.username}) SSH 连接失败: {ssh_executor.host}")
-
         backup_cfg = config.get('_BACKUP', {})
         self.backup_root = config.get('BACKUP_DIR', '/backup')
         self.backup_dir = f"{self.backup_root}/backup"
@@ -174,6 +166,9 @@ class ConfigureBackup:
         self.wal_depth = backup_cfg.get('archiveDays', '3')
         self.compress_algorithm = backup_cfg.get('compress', 'zlib')
         self.compress_level = backup_cfg.get('compressLevel', '5')
+
+        # 建立 dbuser SSH 会话（gs_preinstall 后优先密钥认证，回退密码认证）
+        self.dbuser_ssh = connect_dbuser(ssh_executor, self.username, config, self.logger)
 
     def close(self):
         """释放 dbuser SSH 会话（幂等）"""
