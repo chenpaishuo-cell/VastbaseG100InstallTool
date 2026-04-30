@@ -75,6 +75,13 @@ class PostInstall:
             script_content = f.read()
         script_content = script_content.replace('{{DATA_DIR}}', self.data_dir)
         script_content = script_content.replace('{{BACKUP_DIR}}', self.backup_dir)
+
+        # 单机模式去掉 -N all -I all
+        from utils.xml_generator import parse_topology
+        _, dn_count = parse_topology(self.config.get('MODE', '1dn'))
+        if dn_count <= 1:
+            script_content = script_content.replace(' -N all', '')
+            script_content = script_content.replace(' -I all', '')
         
         # 上传脚本
         script_path = f"/home/{self.username}/vb_guc_conf.sh"
