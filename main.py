@@ -290,11 +290,14 @@ def main():
                         node_inst = Installer(node_ssh, config)
                         node_inst.add_bashrc()
                         post = PostInstall(node_ssh, config)
-                        post.run_all_nodes()
+                        try:
+                            post.run_all_nodes()
 
-                        flow = config.get('_INSTALL_FLOW', {})
-                        if flow.get('systemd', False):
-                            post.configure_systemd()
+                            flow = config.get('_INSTALL_FLOW', {})
+                            if flow.get('systemd', False) and config.get('MODE', '1dn') == '1dn':
+                                post.configure_systemd()
+                        finally:
+                            post.close()
                     finally:
                         release_node(node_ssh)
 
@@ -303,14 +306,20 @@ def main():
                 if flow.get('standardParams', True):
                     logger.info(f"\n阶段 3: 配置数据库参数 [主节点 {cluster_ips[0]}]")
                     post = PostInstall(ssh, config)
-                    if not post.configure_database_params():
-                        logger.warning("数据库参数配置失败")
+                    try:
+                        if not post.configure_database_params():
+                            logger.warning("数据库参数配置失败")
+                    finally:
+                        post.close()
 
                 # vbadmin 密码仅在主节点配置
                 logger.info(f"\n阶段 3: 配置 vbadmin 密码 [主节点 {cluster_ips[0]}]")
                 post = PostInstall(ssh, config)
-                if not post.configure_vbadmin_password():
-                    logger.warning("vbadmin 密码配置失败")
+                try:
+                    if not post.configure_vbadmin_password():
+                        logger.warning("vbadmin 密码配置失败")
+                finally:
+                    post.close()
             else:
                 logger.info("跳过装后配置")
 
@@ -319,8 +328,33 @@ def main():
             if flow.get('backup', False):
                 logger.info(f"\n阶段 4: 配置数据库备份 [主节点 {cluster_ips[0]}]")
                 backup = ConfigureBackup(ssh, config)
-                if not backup.run():
-                    logger.warning("备份配置失败")
+                try:
+                    if not backup.run():
+                        logger.warning("备份配置失败")
+                finally:
+                    backup.close()
+
+                # 其余节点：部署备份实例 + 脚本 + crontab
+                # 主节点已通过 vb_guc -N all 下发了参数，其余节点只需本地初始化
+                for ip in cluster_ips[1:]:
+                    logger.info(f"\n阶段 4: 部署备份脚本 [{ip}]")
+                    node_ssh = connect_node(ip)
+                    if not node_ssh:
+                        continue
+                    try:
+                        nb = ConfigureBackup(node_ssh, config)
+                        try:
+                            nb.cleanup_old_state()
+                            nb.init_backup()
+                            nb.create_backup_script()
+                            nb.setup_crontab()
+                            nb.show_backup_result()
+                        finally:
+                            nb.close()
+                    except Exception as e:
+                        logger.warning(f"备份部署失败 [{ip}]: {e}")
+                    finally:
+                        release_node(node_ssh)
             else:
                 logger.info("跳过备份配置")
 

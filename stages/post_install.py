@@ -6,28 +6,26 @@
 """
 
 import os
-from typing import Dict
 from core.command_runner import CommandRunner
-from core.expect_handler import ExpectHandler
+from core.ssh_executor import SSHExecutor
 from utils.file_transfer import FileTransfer
 from utils.logger import get_logger
 
 
 class PostInstall:
     """装后配置"""
-    
+
     def __init__(self, ssh_executor, config: dict):
         """
         初始化装后配置
-        
+
         Args:
-            ssh_executor: SSH 执行器实例
+            ssh_executor: SSH 执行器实例（root 会话）
             config: 配置字典
         """
         self.ssh = ssh_executor
         self.config = config
         self.cmd = CommandRunner(ssh_executor)
-        self.expect = ExpectHandler(ssh_executor)
         self.logger = get_logger()
         self.file_transfer = FileTransfer(ssh_executor, config.get('_PROJECT_ROOT', ''))
 
@@ -35,7 +33,19 @@ class PostInstall:
         self.username = config.get('USERNAME', 'vastbase')
         self.data_dir = config.get('DATA_DIR', '/data/vastbase')
         self.backup_dir = config.get('BACKUP_DIR', '/backup/vastbase')
-    
+
+        # 建立 dbuser SSH 会话
+        self.dbuser_ssh = SSHExecutor(
+            host=ssh_executor.host, port=ssh_executor.port,
+            username=self.username, password=config.get('OS_PASSWORD', ''),
+        )
+        if not self.dbuser_ssh.connect():
+            raise RuntimeError(f"dbuser ({self.username}) SSH 连接失败: {ssh_executor.host}")
+
+    def close(self):
+        """释放 dbuser SSH 会话（幂等）"""
+        self.dbuser_ssh.disconnect()
+
     def configure_vbadmin_password(self) -> bool:
         """配置 vbadmin 用户密码"""
         password = self.config.get('VBADMIN_PASSWORD', '')
@@ -44,9 +54,9 @@ class PostInstall:
             return True
 
         self.logger.info("配置 vbadmin 密码...")
-        stdout, stderr, code = self.expect.run_command_as_user(
-            self.username,
-            f'source ~/.Vastbase && vsql -d vastbase -p {self.config.get("PGPORT", "5432")} '
+        port = self.config.get('PGPORT', '5432')
+        stdout, stderr, code = self.dbuser_ssh.execute(
+            f"source ~/.Vastbase && vsql -d vastbase -p {port} "
             f"-c \"alter user vbadmin password '{password}';\"",
             timeout=60,
         )
@@ -60,12 +70,12 @@ class PostInstall:
     def configure_database_params(self) -> bool:
         """
         配置数据库参数
-        
+
         Returns:
             bool: 成功返回 True
         """
         self.logger.info("开始配置数据库参数...")
-        
+
         # 从模板文件读取脚本内容
         template_path = os.path.join(
             self.config.get('_PROJECT_ROOT', ''),
@@ -82,20 +92,19 @@ class PostInstall:
         if dn_count <= 1:
             script_content = script_content.replace(' -N all', '')
             script_content = script_content.replace(' -I all', '')
-        
+
         # 上传脚本
         script_path = f"/home/{self.username}/vb_guc_conf.sh"
         cmd = f"cat > {script_path} << 'EOF'\n{script_content}\nEOF"
         self.ssh.execute_sudo(cmd)
-        
+
         # 赋予执行权限
         self.ssh.execute_sudo(f"chmod +x {script_path}")
         self.ssh.execute_sudo(f"chown {self.username}:{self.username} {script_path}")
-        
+
         # 执行脚本
         self.logger.info("执行数据库参数配置脚本...")
-        stdout, stderr, code = self.expect.run_command_as_user(
-            self.username,
+        stdout, stderr, code = self.dbuser_ssh.execute(
             f"source ~/.Vastbase && {script_path}",
             timeout=600
         )
@@ -108,9 +117,9 @@ class PostInstall:
         if code != 0:
             self.logger.error("数据库参数配置失败(rc={}): {}".format(code, stderr.strip()))
             return False
-        
+
         self.logger.info("数据库参数配置完成")
-        
+
         # 重启数据库以应用参数
         self.logger.info("重启数据库以应用参数...")
         from utils.xml_generator import parse_topology
@@ -119,15 +128,13 @@ class PostInstall:
             restart_cmd = "source ~/.Vastbase && vb_ctl -D {}/vastdata restart".format(self.data_dir)
         else:
             restart_cmd = "source ~/.Vastbase && gs_om -t restart"
-        _, stderr, code = self.expect.run_command_as_user(
-            self.username, restart_cmd, timeout=300
-        )
+        _, stderr, code = self.dbuser_ssh.execute(restart_cmd, timeout=300)
 
         if code != 0:
             self.logger.warning("数据库重启失败(rc={}): {}".format(code, stderr.strip()))
-        
+
         return True
-    
+
     def configure_stats_directory(self) -> bool:
         """
         配置统计数据目录 (tmpfs) 并 reload 数据库参数
@@ -154,8 +161,7 @@ class PostInstall:
 
         # gs_guc reload（依赖本地 tmpfs 已就绪，用 -D 而非 -N all -I all）
         pgdata = f"{self.data_dir}/vastdata"
-        stdout, stderr, code = self.expect.run_command_as_user(
-            self.username,
+        stdout, stderr, code = self.dbuser_ssh.execute(
             f"source ~/.Vastbase && gs_guc reload -D {pgdata} "
             f"-c \"stats_temp_directory='{stats_dir}/pg_stat_tmp'\"",
             timeout=60
@@ -167,7 +173,7 @@ class PostInstall:
 
         self.logger.info("统计数据目录配置完成")
         return True
-    
+
     def configure_systemd(self) -> bool:
         """生成 vastbase systemd 服务文件并启用"""
         self.logger.info("配置 vastbase systemd 服务...")
@@ -282,11 +288,10 @@ WantedBy=multi-user.target
             f"1> {oswbb_home}/scripts/checkOSWatch.sh.out 2>&1"
         )
 
-        stdout, _, _ = self.expect.run_command_as_user(self.username, "crontab -l")
+        stdout, _, _ = self.dbuser_ssh.execute("crontab -l")
 
         if "checkOSWatch.sh" not in stdout:
-            self.expect.run_command_as_user(
-                self.username,
+            self.dbuser_ssh.execute(
                 f"(crontab -l 2>/dev/null; echo '{crontab_entry}') | crontab -"
             )
             self.logger.info("OSWatch crontab 已添加")
@@ -295,7 +300,7 @@ WantedBy=multi-user.target
 
         self.logger.info("OSWatch 配置完成")
         return True
-    
+
     def run_all_nodes(self) -> bool:
         """执行各节点的装后配置（stats + oswatch）"""
         self.logger.info("开始执行节点装后配置...")

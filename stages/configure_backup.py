@@ -6,7 +6,7 @@
 """
 
 from core.command_runner import CommandRunner
-from core.expect_handler import ExpectHandler
+from core.ssh_executor import SSHExecutor
 from utils.logger import get_logger
 
 BACKUP_SCRIPT_TEMPLATE = r'''#!/bin/bash
@@ -146,12 +146,19 @@ class ConfigureBackup:
         self.ssh = ssh_executor
         self.config = config
         self.cmd = CommandRunner(ssh_executor)
-        self.expect = ExpectHandler(ssh_executor)
         self.logger = get_logger()
 
         self.username = config.get('USERNAME', 'vastbase')
         self.data_dir = config.get('DATA_DIR', '/data')
         self.pgport = config.get('PGPORT', '5432')
+
+        # 建立 dbuser SSH 会话
+        self.dbuser_ssh = SSHExecutor(
+            host=ssh_executor.host, port=ssh_executor.port,
+            username=self.username, password=config.get('OS_PASSWORD', ''),
+        )
+        if not self.dbuser_ssh.connect():
+            raise RuntimeError(f"dbuser ({self.username}) SSH 连接失败: {ssh_executor.host}")
 
         backup_cfg = config.get('_BACKUP', {})
         self.backup_root = config.get('BACKUP_DIR', '/backup')
@@ -168,13 +175,14 @@ class ConfigureBackup:
         self.compress_algorithm = backup_cfg.get('compress', 'zlib')
         self.compress_level = backup_cfg.get('compressLevel', '5')
 
+    def close(self):
+        """释放 dbuser SSH 会话（幂等）"""
+        self.dbuser_ssh.disconnect()
+
     # ---- helpers ----
 
-    def _run_as_user(self, command: str, timeout: int = 300):
-        return self.expect.run_command_as_user(self.username, command, timeout=timeout)
-
     def _check_command(self, name: str) -> bool:
-        stdout, _, code = self._run_as_user(f"command -v {name}")
+        stdout, _, code = self.dbuser_ssh.execute(f"command -v {name}")
         return code == 0 and bool(stdout.strip())
 
     # ---- steps ----
@@ -183,7 +191,7 @@ class ConfigureBackup:
         self.logger.info("清理旧备份状态...")
 
         # remove backup dir only when both backups/ and wal/ subdirs exist
-        stdout, _, code = self._run_as_user(
+        stdout, _, code = self.dbuser_ssh.execute(
             f'[ -d "{self.backup_dir}/backups" ] && [ -d "{self.backup_dir}/wal" ] && echo YES || echo NO'
         )
         if stdout.strip() == "YES":
@@ -194,12 +202,12 @@ class ConfigureBackup:
 
         # remove old backup instance if vb_probackup is available
         if self._check_command("vb_probackup"):
-            stdout, _, _ = self._run_as_user(
+            stdout, _, _ = self.dbuser_ssh.execute(
                 f'vb_probackup show -B "{self.backup_dir}" --instance "{self.instance_name}"'
             )
             if "does not exist" not in stdout and "ERROR" not in stdout:
                 self.logger.info(f"删除旧备份实例: {self.instance_name}")
-                self._run_as_user(
+                self.dbuser_ssh.execute(
                     f'vb_probackup del-instance -B "{self.backup_dir}" --instance "{self.instance_name}"'
                 )
 
@@ -208,16 +216,16 @@ class ConfigureBackup:
 
     def _cleanup_crontab(self):
         self.logger.info("清理旧备份 crontab...")
-        stdout, _, _ = self._run_as_user("crontab -l 2>/dev/null")
+        stdout, _, _ = self.dbuser_ssh.execute("crontab -l 2>/dev/null")
         if "vb_backup.sh" not in stdout:
             return
         filtered = "\n".join(
             line for line in stdout.splitlines() if "vb_backup.sh" not in line
         ).strip()
         if filtered:
-            self._run_as_user(f"echo '{filtered}' | crontab -")
+            self.dbuser_ssh.execute(f"echo '{filtered}' | crontab -")
         else:
-            self._run_as_user("crontab -r 2>/dev/null")
+            self.dbuser_ssh.execute("crontab -r 2>/dev/null")
         self.logger.info("旧备份 crontab 已清理")
 
     def init_backup(self) -> bool:
@@ -234,12 +242,12 @@ class ConfigureBackup:
             self.logger.error(f"数据库数据目录不存在: {self.vastdata_path}")
             return False
 
-        _, stderr, code = self._run_as_user(f'vb_probackup init -B "{self.backup_dir}"')
+        _, stderr, code = self.dbuser_ssh.execute(f'vb_probackup init -B "{self.backup_dir}"')
         if code != 0:
             self.logger.error(f"初始化备份目录失败: {stderr}")
             return False
 
-        _, stderr, code = self._run_as_user(
+        _, stderr, code = self.dbuser_ssh.execute(
             f'vb_probackup add-instance -B "{self.backup_dir}" -D "{self.vastdata_path}" --instance "{self.instance_name}"'
         )
         if code != 0:
@@ -264,7 +272,7 @@ class ConfigureBackup:
                 f'vb_guc reload {node_flag} -c "archive_dest = \'{archive_dest}\'"',
                 f'vb_guc reload {node_flag} -c "enable_cbm_tracking = on"',
             ]:
-                _, stderr, code = self._run_as_user(f"source ~/.Vastbase && {guc_cmd}", timeout=120)
+                _, stderr, code = self.dbuser_ssh.execute(f"source ~/.Vastbase && {guc_cmd}", timeout=120)
                 if code != 0:
                     self.logger.error(f"vb_guc 命令失败: {guc_cmd} -> {stderr}")
                     return False
@@ -297,7 +305,7 @@ class ConfigureBackup:
             self.logger.warning("vb_probackup 未找到，跳过备份验证")
             return True
 
-        _, stderr, code = self._run_as_user(
+        _, stderr, code = self.dbuser_ssh.execute(
             f'vb_probackup backup -B "{self.backup_dir}" --instance "{self.instance_name}" '
             f'-d vastbase -p {self.pgport} -b full -j {self.job_num}',
             timeout=600,
@@ -306,7 +314,7 @@ class ConfigureBackup:
             self.logger.error(f"全备验证失败: {stderr}")
             return False
 
-        _, stderr, code = self._run_as_user(
+        _, stderr, code = self.dbuser_ssh.execute(
             f'vb_probackup backup -B "{self.backup_dir}" --instance "{self.instance_name}" '
             f'-d vastbase -p {self.pgport} -b ptrack -j {self.job_num}',
             timeout=600,
@@ -341,8 +349,8 @@ class ConfigureBackup:
 
         script_path = f"{self.backup_log_path}/vb_backup.sh"
         upload_cmd = f"cat > {script_path} << 'VB_BACKUP_EOF'\n{script}\nVB_BACKUP_EOF"
-        self._run_as_user(upload_cmd)
-        self._run_as_user(f"chmod +x {script_path}")
+        self.dbuser_ssh.execute(upload_cmd)
+        self.dbuser_ssh.execute(f"chmod +x {script_path}")
 
         self.logger.info(f"备份脚本已生成: {script_path}")
         return True
@@ -353,25 +361,25 @@ class ConfigureBackup:
         script_path = f"{self.backup_log_path}/vb_backup.sh"
         crontab_entry = f"0 1 * * * sh {script_path} >> {self.crontab_log} 2>&1"
 
-        stdout, _, _ = self._run_as_user("crontab -l 2>/dev/null")
+        stdout, _, _ = self.dbuser_ssh.execute("crontab -l 2>/dev/null")
         if "vb_backup.sh" in stdout:
             self.logger.info("备份 crontab 已存在，跳过")
             return True
 
-        self._run_as_user(f"(crontab -l 2>/dev/null; echo '{crontab_entry}') | crontab -")
+        self.dbuser_ssh.execute(f"(crontab -l 2>/dev/null; echo '{crontab_entry}') | crontab -")
         self.logger.info("备份 crontab 已添加 (每天 01:00)")
         return True
 
     def show_backup_result(self) -> bool:
         if self._check_command("vb_probackup"):
             self.logger.info("当前备份信息:")
-            stdout, _, _ = self._run_as_user(
+            stdout, _, _ = self.dbuser_ssh.execute(
                 f'vb_probackup show -B "{self.backup_dir}" --instance "{self.instance_name}"'
             )
             for line in stdout.strip().splitlines():
                 self.logger.info(f"  {line}")
 
-        stdout, _, _ = self._run_as_user("crontab -l 2>/dev/null")
+        stdout, _, _ = self.dbuser_ssh.execute("crontab -l 2>/dev/null")
         self.logger.info("当前 crontab:")
         for line in stdout.strip().splitlines():
             self.logger.info(f"  {line}")

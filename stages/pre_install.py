@@ -13,11 +13,18 @@ from utils.logger import get_logger
 
 class PreInstall:
     """装前系统配置"""
-    
+
+    # OS 发行版补丁注册表：os_id 子串 -> 补丁方法名
+    # 后续针对特定 OS 的兼容性修补在此扩展
+    OS_PATCHES = {
+        # "kylin": "_patch_kylin",
+        # "openeuler": "_patch_openeuler",
+    }
+
     def __init__(self, ssh_executor, config: dict):
         """
         初始化装前配置
-        
+
         Args:
             ssh_executor: SSH 执行器实例
             config: 配置字典
@@ -27,7 +34,7 @@ class PreInstall:
         self.cmd = CommandRunner(ssh_executor)
         self.file_transfer = FileTransfer(ssh_executor, config.get('_PROJECT_ROOT', ''))
         self.logger = get_logger()
-        
+
         # 结果字典
         self.results: Dict[str, bool] = {
             'firewalld': False,
@@ -342,7 +349,39 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
         self.logger.info("Python 3 环境检查通过")
         self.results['python3'] = True
         return True
-    
+
+    def patch_os_distribution(self) -> bool:
+        """检测 OS 发行版并执行已注册的兼容性补丁"""
+        if not self.OS_PATCHES:
+            return True
+
+        stdout, _, code = self.ssh.execute(
+            "if [ -f /etc/os-release ]; then . /etc/os-release; echo \"$ID\"; fi"
+        )
+        os_id = stdout.strip().lower() if code == 0 else ""
+        if not os_id:
+            self.logger.info("无法检测 OS 发行版，跳过 OS 补丁")
+            return True
+
+        matched = [(k, v) for k, v in self.OS_PATCHES.items() if k in os_id]
+        if not matched:
+            self.logger.info(f"OS '{os_id}' 无需补丁")
+            return True
+
+        for key, method_name in matched:
+            method = getattr(self, method_name, None)
+            if not method or not callable(method):
+                self.logger.warning(f"OS 补丁方法 {method_name} 不存在，跳过")
+                continue
+            self.logger.info(f"执行 OS 补丁 [{key}]: {method_name}")
+            try:
+                if not method():
+                    self.logger.warning(f"OS 补丁 {method_name} 执行失败")
+            except Exception as e:
+                self.logger.error(f"OS 补丁 {method_name} 异常: {e}")
+
+        return True
+
     def print_results(self):
         """打印配置结果"""
         self.logger.info("=" * 50)
@@ -378,6 +417,7 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
         self.logger.info("=" * 60)
         
         # 执行各个配置步骤
+        self.patch_os_distribution()
         self.install_dependencies()
         self.check_python3()
         self.disable_firewalld()
