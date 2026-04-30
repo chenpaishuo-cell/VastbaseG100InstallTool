@@ -305,6 +305,12 @@ def main():
                     post = PostInstall(ssh, config)
                     if not post.configure_database_params():
                         logger.warning("数据库参数配置失败")
+
+                # vbadmin 密码仅在主节点配置
+                logger.info(f"\n阶段 3: 配置 vbadmin 密码 [主节点 {cluster_ips[0]}]")
+                post = PostInstall(ssh, config)
+                if not post.configure_vbadmin_password():
+                    logger.warning("vbadmin 密码配置失败")
             else:
                 logger.info("跳过装后配置")
 

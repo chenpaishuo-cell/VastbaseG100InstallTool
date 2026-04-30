@@ -12,6 +12,7 @@ function SecureAccess(){
 }
 
 function WAL(){
+    vb_guc set -I all -N all -c "enable_cbm_tracking=on"
     vb_guc set -I all -N all -c "wal_level=hot_standby"
     vb_guc set -I all -N all -c "full_page_writes=off"
     vb_guc set -I all -N all -c "wal_log_hints=on"
