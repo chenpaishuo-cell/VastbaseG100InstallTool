@@ -14,9 +14,12 @@
         <p class="eyebrow mb-1 font-bold text-brand">Vastbase Installer</p>
         <h1 class="m-0 text-3xl font-bold tracking-normal">数据库自动化安装</h1>
       </div>
-      <div class="flex items-center gap-2.5">
-        <button class="ghost inline-flex min-h-[38px] items-center justify-center rounded-md border border-line bg-white px-4 py-2 font-bold text-ink disabled:cursor-not-allowed disabled:opacity-60" id="configBtn" type="button">生成配置</button>
-        <button class="primary inline-flex min-h-[38px] items-center justify-center rounded-md bg-brand px-4 py-2 font-bold text-white hover:bg-brandStrong disabled:cursor-not-allowed disabled:opacity-60" id="submitBtn" type="button">执行安装</button>
+      <div class="flex flex-col items-end gap-1.5">
+        <div class="flex items-center gap-2.5">
+          <button class="ghost inline-flex min-h-[38px] items-center justify-center rounded-md border border-line bg-white px-4 py-2 font-bold text-ink disabled:cursor-not-allowed disabled:opacity-60" id="configBtn" type="button">生成配置</button>
+          <button class="primary inline-flex min-h-[38px] items-center justify-center rounded-md bg-brand px-4 py-2 font-bold text-white hover:bg-brandStrong disabled:cursor-not-allowed disabled:opacity-60" id="submitBtn" type="button">执行安装</button>
+        </div>
+        <p class="os-warn mb-0 hidden text-right text-sm font-semibold text-red-600" id="osWarn"></p>
       </div>
     </header>
 

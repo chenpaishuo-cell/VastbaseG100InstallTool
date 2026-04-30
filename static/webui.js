@@ -240,6 +240,7 @@ async function connectMachine(card) {
     result.textContent = `连接成功：${data.hostname}`;
     result.classList.add("ok");
     updatePackageFields();
+    checkOsConsistency();
     scheduleSaveDraft();
   } catch (error) {
     result.textContent = error.message;
@@ -334,6 +335,33 @@ function updateTopologyControls() {
   vipInput.disabled = item.dn <= 1;
   cmPort.disabled = item.cm <= 0;
   systemdOption.classList.toggle("hidden", mode !== "1dn");
+}
+
+function checkOsConsistency() {
+  const cards = [...document.querySelectorAll(".machine-card")];
+  const connected = cards.filter(card => card.dataset.os);
+  const osWarn = document.querySelector("#osWarn");
+
+  if (connected.length <= 1) {
+    osWarn.classList.add("hidden");
+    submitBtn.disabled = false;
+    return;
+  }
+
+  const first = connected[0];
+  const ref = { os: first.dataset.os, version: first.dataset.version };
+  const mismatch = connected.slice(1).some(card =>
+    card.dataset.os !== ref.os || card.dataset.version !== ref.version
+  );
+
+  if (mismatch) {
+    osWarn.textContent = "⚠ 集群安装要求架构与操作系统一致！";
+    osWarn.classList.remove("hidden");
+    submitBtn.disabled = true;
+  } else {
+    osWarn.classList.add("hidden");
+    submitBtn.disabled = false;
+  }
 }
 
 function updatePackageFields() {
@@ -442,3 +470,4 @@ renderMachines();
 updateTopologyControls();
 postFlow.classList.toggle("hidden", !flowPostinstall.checked);
 updatePackageFields();
+checkOsConsistency();
