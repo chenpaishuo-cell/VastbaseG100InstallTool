@@ -290,6 +290,29 @@ class ConfigureBackup:
         self.logger.info("数据库备份参数配置完成")
         return True
 
+    def restart_database(self) -> bool:
+        """重启数据库使 enable_cbm_tracking 生效（POSTMASTER 级参数需要重启）"""
+        from utils.xml_generator import parse_topology
+        _, dn_count = parse_topology(self.config.get('MODE', '1dn'))
+
+        self.logger.info("重启数据库使 CBM 追踪参数生效...")
+        if dn_count > 1:
+            _, stderr, code = self._run_as_user(
+                "source ~/.Vastbase && gs_om -t restart", timeout=300
+            )
+        else:
+            _, stderr, code = self._run_as_user(
+                "source ~/.Vastbase && vb_ctl restart", timeout=300
+            )
+        if code != 0:
+            self.logger.error(f"数据库重启失败: {stderr}")
+            return False
+
+        self.logger.info("数据库重启完成，等待就绪...")
+        import time
+        time.sleep(10)
+        return True
+
     def validate_backup(self) -> bool:
         self.logger.info("验证备份功能（全备 + 增备）...")
 
@@ -388,6 +411,7 @@ class ConfigureBackup:
             ("清理旧备份状态", self.cleanup_old_state),
             ("初始化备份目录", self.init_backup),
             ("配置数据库备份参数", self.modify_db_params),
+            ("重启数据库", self.restart_database),
             ("验证备份功能", self.validate_backup),
             ("生成定时备份脚本", self.create_backup_script),
             ("配置 crontab 定时任务", self.setup_crontab),
