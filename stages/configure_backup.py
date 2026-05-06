@@ -154,7 +154,7 @@ class ConfigureBackup:
         from utils.xml_generator import parse_topology
         self.cm_count, self.dn_count = parse_topology(config.get('MODE', '1dn'))
 
-        backup_cfg = config.get('_BACKUP', {})
+        backup_cfg = config.get('BACKUP', {})
         self.backup_root = config.get('BACKUP_DIR', '/backup')
         self.backup_dir = f"{self.backup_root}/backup"
         self.vastdata_path = f"{self.data_dir}/vastdata"

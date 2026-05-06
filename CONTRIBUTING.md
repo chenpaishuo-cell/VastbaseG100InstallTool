@@ -139,7 +139,7 @@ WebUI 通过复选框控制，CLI 通过 `--skip-*` 参数控制。
 
 ### 备份配置参数
 
-`config['_BACKUP']` 字典控制备份行为：
+`config['BACKUP']` 字典控制备份行为：
 
 ```json
 {

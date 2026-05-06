@@ -322,6 +322,25 @@ WEBUI_PORT=8080 python web_app.py
 7. **执行安装** — 点击「执行安装」，页面跳转到实时日志页面，支持 SSE 流式输出
 8. **查看结果** — 安装成功或失败后，失败时可下载远程日志归档
 
+### 异步 root 密码
+
+集群部署时若各节点 root 密码不同，勾选「异步密码」可为每台节点单独设置密码。工具会自动创建 root 用户互信，并在预安装环节跳过 `gs_preinstall` 内置的 root 互信创建。
+
+> 此功能仅支持 WebUI。CLI 模式下所有节点共用 `ROOT_PASSWORD`，要求密码一致。
+> 如需在 CLI 中使用不同密码，可在 JSON 配置中手动设置：
+>
+> ```json
+> {
+>   "CLUSTER_IP": ["192.168.1.100", "192.168.1.101"],
+>   "ROOT_PASSWORD": "密码A",
+>   "_ASYNC_ROOT_PASSWORD": true,
+>   "_WEB_NODES": [
+>     {"ip": "192.168.1.100", "rootPassword": "密码A"},
+>     {"ip": "192.168.1.101", "rootPassword": "密码B"}
+>   ]
+> }
+> ```
+
 ### 生成配置文件
 
 点击「生成配置」可下载当前表单生成的 `install_config.json`，用于 CLI 执行或存档。

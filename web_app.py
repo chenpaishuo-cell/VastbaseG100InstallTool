@@ -230,7 +230,7 @@ def build_runtime_config(save_uploads: bool = True):
             "_ASYNC_ROOT_PASSWORD": bool_value("asyncPassword"),
             "_WEB_NODES": machines,
             "VBADMIN_PASSWORD": request.form.get("vbadminPassword", ""),
-            "_BACKUP": {
+            "BACKUP": {
                 "instance": request.form.get("backupInstance", "BACKUP"),
                 "logDir": request.form.get("backupLogDir", f"/home/{username}/vbbackup"),
                 "parallel": request.form.get("backupParallel", "4"),

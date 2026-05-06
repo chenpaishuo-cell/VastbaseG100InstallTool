@@ -29,5 +29,16 @@
   "LICENSE_FILE": "packages/Vastbase_G100_license_20260531",
   "YUM_REPO": "",
 
-  "IF_CHROND": "0"
+  "IF_CHROND": "0",
+
+  "BACKUP": {
+    "instance": "BACKUP",
+    "logDir": "/home/vastbase/vbbackup",
+    "parallel": "4",
+    "retentionDays": "7",
+    "fullCopies": "2",
+    "archiveDays": "3",
+    "compress": "zlib",
+    "compressLevel": "5"
+  }
 }
