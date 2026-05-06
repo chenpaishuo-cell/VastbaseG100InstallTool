@@ -206,9 +206,16 @@ def main():
             """创建到指定节点的 SSH 连接，复用主连接"""
             if ip == ssh.host:
                 return ssh
+            # 异步密码模式：按 IP 查找对应密码
+            node_password = ssh_password
+            if config.get('_ASYNC_ROOT_PASSWORD'):
+                for m in config.get('_WEB_NODES', []):
+                    if m.get('ip', '').strip() == ip and m.get('rootPassword'):
+                        node_password = m['rootPassword']
+                        break
             node_ssh = SSHExecutor(
                 host=ip, port=args.port,
-                username=args.user, password=ssh_password
+                username=args.user, password=node_password
             )
             if not node_ssh.connect():
                 logger.error(f"SSH 连接失败: {ip}")
@@ -253,6 +260,82 @@ def main():
             if not installer.configure_hostname():
                 logger.error("主机名配置失败")
                 sys.exit(1)
+
+            # --- Phase 0.5: 异步密码模式下手动建立 root 互信 ---
+            if config.get('_ASYNC_ROOT_PASSWORD') and len(cluster_ips) >= 2:
+                logger.info("\n阶段 0.5: 异步 root 密码模式，手动建立 root 互信")
+                hostnames = config.get('NODE_NAMES', [])
+
+                # 1. 所有节点生成 root SSH 密钥
+                for ip in cluster_ips:
+                    node_ssh = connect_node(ip)
+                    if not node_ssh:
+                        sys.exit(1)
+                    try:
+                        node_ssh.execute_sudo(
+                            "mkdir -p /root/.ssh && chmod 700 /root/.ssh"
+                        )
+                        node_ssh.execute_sudo(
+                            "test -f /root/.ssh/id_rsa || "
+                            "ssh-keygen -t rsa -N '' -f /root/.ssh/id_rsa -q"
+                        )
+                    finally:
+                        release_node(node_ssh)
+                logger.info("所有节点 root SSH 密钥已就绪")
+
+                # 2. 收集所有公钥
+                all_keys = ""
+                for ip in cluster_ips:
+                    node_ssh = connect_node(ip)
+                    if not node_ssh:
+                        sys.exit(1)
+                    try:
+                        stdout, _, code = node_ssh.execute_sudo("cat /root/.ssh/id_rsa.pub")
+                        if code == 0 and stdout.strip():
+                            all_keys += stdout.strip() + "\n"
+                    finally:
+                        release_node(node_ssh)
+
+                if not all_keys.strip():
+                    logger.error("未收集到任何 root 公钥")
+                    sys.exit(1)
+
+                # 3. 分发 authorized_keys 到所有节点
+                for ip in cluster_ips:
+                    node_ssh = connect_node(ip)
+                    if not node_ssh:
+                        sys.exit(1)
+                    try:
+                        node_ssh.execute_sudo("mkdir -p /root/.ssh && chmod 700 /root/.ssh")
+                        node_ssh.execute_sudo(
+                            f"grep -qF '{all_keys.splitlines()[0]}' /root/.ssh/authorized_keys 2>/dev/null || "
+                            f"(cat >> /root/.ssh/authorized_keys << 'EOF'\n{all_keys}EOF)"
+                        )
+                        node_ssh.execute_sudo("chmod 600 /root/.ssh/authorized_keys")
+                    finally:
+                        release_node(node_ssh)
+                logger.info("root authorized_keys 已分发到所有节点")
+
+                # 4. Host key 验证：从 node[0] SSH 到所有节点 IP + hostname
+                primary = connect_node(cluster_ips[0])
+                if not primary:
+                    sys.exit(1)
+                try:
+                    for i, ip in enumerate(cluster_ips):
+                        primary.execute(
+                            f"ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 "
+                            f"root@{ip} 'hostname' 2>/dev/null || true",
+                            timeout=10
+                        )
+                        if hostnames and i < len(hostnames):
+                            primary.execute(
+                                f"ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 "
+                                f"root@{hostnames[i]} 'hostname' 2>/dev/null || true",
+                                timeout=10
+                            )
+                finally:
+                    release_node(primary)
+                logger.info("root host key 验证完成（IP + hostname）")
 
             # --- Phase 1: 装前系统配置 (all nodes) ---
             if not args.skip_preinstall:

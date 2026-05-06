@@ -227,6 +227,7 @@ def build_runtime_config(save_uploads: bool = True):
             "DATA_DIR": data_dir,
             "BACKUP_DIR": request.form.get("backupDir", "/backup").strip() or "/backup",
             "IF_CHROND": "1" if bool_value("localClock") else "0",
+            "_ASYNC_ROOT_PASSWORD": bool_value("asyncPassword"),
             "_WEB_NODES": machines,
             "VBADMIN_PASSWORD": request.form.get("vbadminPassword", ""),
             "_BACKUP": {

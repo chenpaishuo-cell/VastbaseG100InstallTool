@@ -403,6 +403,7 @@ REF_PREFIX="{ref_prefix}"
             root_password=self.config.get('ROOT_PASSWORD', ''),
             os_password=self.config.get('OS_PASSWORD', ''),
             is_cluster=(self.dn_count > 1),
+            skip_root_trust=bool(self.config.get('_ASYNC_ROOT_PASSWORD')),
             timeout=600
         )
 

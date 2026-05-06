@@ -25,9 +25,10 @@ class ExpectHandler:
         root_password="",
         os_password="",
         is_cluster=False,
+        skip_root_trust=False,
         timeout=600,
     ):
-        # type: (str,str,str,str,str,str,str,str,bool,int) -> Tuple[str, str, int]
+        # type: (str,str,str,str,str,str,str,str,bool,bool,int) -> Tuple[str, str, int]
         """gs_preinstall 交互（纯 Python，实时输出）
 
         单机模式: 只需回答 create user + Password
@@ -39,6 +40,8 @@ class ExpectHandler:
             " --sep-env-file={e} -l {l}"
         ).format(d=script_dir, u=username, g=groupname, x=xml_path, e=env_file, l=log_path)
 
+        root_trust_answer = "no" if skip_root_trust else "yes"
+
         if is_cluster:
             def _password_selector(buf):
                 # "Please enter password for current user[root]" → root
@@ -49,7 +52,7 @@ class ExpectHandler:
                 return root_password
 
             prompts = [
-                ("Are you sure you want to create trust for root", "yes"),
+                ("Are you sure you want to create trust for root", root_trust_answer),
                 ("Are you sure you want to create the user", "yes"),
                 ("Password:", _password_selector),
             ]
