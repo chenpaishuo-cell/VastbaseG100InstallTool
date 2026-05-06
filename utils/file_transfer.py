@@ -94,17 +94,17 @@ class FileTransfer:
             last_log = [0.0]
             logged = [False]
 
-            def _cb(sent, total):
+            def _cb(sent, _total):
                 transferred[0] = sent
                 elapsed = time.time() - start_time[0]
                 if progress_callback:
-                    progress_callback(sent, total)
+                    progress_callback(sent, local_size)
                 if elapsed >= 3 and time.time() - last_log[0] >= 1:
-                    pct = sent * 100 / total if total else 0
+                    pct = sent * 100 / local_size if local_size else 0
                     speed = sent / elapsed if elapsed > 0 else 0
                     logger.info(
                         f"  {filename}: {pct:.0f}% "
-                        f"({self._fmt_size(sent)}/{self._fmt_size(total)}) "
+                        f"({self._fmt_size(sent)}/{self._fmt_size(local_size)}) "
                         f"{self._fmt_size(speed)}/s"
                     )
                     last_log[0] = time.time()
