@@ -65,11 +65,21 @@ class Installer:
         """获取到指定节点的 SSH 连接（复用主连接或创建临时连接）"""
         if ip == self.ssh.host:
             return self.ssh
+        # ROOT_PASSWORD 为 list 时按 CLUSTER_IP 索引取对应密码
+        password = self.ssh.password
+        root_pw = self.config.get('ROOT_PASSWORD', '')
+        if isinstance(root_pw, list):
+            cluster_ips = self.config.get('CLUSTER_IP', [])
+            try:
+                idx = cluster_ips.index(ip)
+                password = root_pw[idx]
+            except (ValueError, IndexError):
+                pass
         ssh = SSHExecutor(
             host=ip,
             port=self.ssh.port,
             username=self.ssh.username,
-            password=self.ssh.password
+            password=password
         )
         if not ssh.connect():
             self.logger.error(f"SSH 连接失败: {ip}")
