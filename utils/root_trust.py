@@ -59,20 +59,40 @@ def build_root_trust(cluster_ips, hostnames, connect_node, release_node):
         return False
 
     # 3. 分发 authorized_keys 到所有节点
-    for ip in cluster_ips:
-        node_ssh = connect_node(ip)
-        if not node_ssh:
-            return False
-        try:
-            node_ssh.execute_sudo("mkdir -p /root/.ssh && chmod 700 /root/.ssh")
-            node_ssh.execute_sudo(
-                "grep -qF '{}' /root/.ssh/authorized_keys 2>/dev/null || "
-                "(cat >> /root/.ssh/authorized_keys << 'EOF'\n{}EOF)"
-                .format(all_keys.splitlines()[0], all_keys)
-            )
-            node_ssh.execute_sudo("chmod 600 /root/.ssh/authorized_keys")
-        finally:
-            release_node(node_ssh)
+    import tempfile
+    import os
+    keys_content = all_keys.encode("utf-8")
+    tmp_path = "/tmp/.root_authorized_keys.tmp"
+    # 写本地临时文件
+    tmp_local = tempfile.NamedTemporaryFile(delete=False, suffix=".pub")
+    tmp_local.write(keys_content)
+    tmp_local.close()
+    try:
+        for ip in cluster_ips:
+            node_ssh = connect_node(ip)
+            if not node_ssh:
+                return False
+            try:
+                node_ssh.execute_sudo("mkdir -p /root/.ssh && chmod 700 /root/.ssh")
+                # 通过 SFTP 上传公钥文件，避免 shell 转义问题
+                node_ssh.upload_file(tmp_local.name, tmp_path)
+                # 追加到 authorized_keys
+                node_ssh.execute_sudo(
+                    "touch /root/.ssh/authorized_keys && "
+                    "cat {} >> /root/.ssh/authorized_keys && "
+                    "rm -f {}".format(tmp_path, tmp_path)
+                )
+                # 去重（保留顺序）
+                node_ssh.execute_sudo(
+                    "awk '!seen[$0]++' /root/.ssh/authorized_keys "
+                    "> /root/.ssh/authorized_keys.tmp && "
+                    "mv /root/.ssh/authorized_keys.tmp /root/.ssh/authorized_keys"
+                )
+                node_ssh.execute_sudo("chmod 600 /root/.ssh/authorized_keys")
+            finally:
+                release_node(node_ssh)
+    finally:
+        os.unlink(tmp_local.name)
     logger.info("root authorized_keys 已分发到所有节点")
 
     # 4. Host key 验证：从 node[0] SSH 到所有节点 IP + hostname
