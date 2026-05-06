@@ -367,4 +367,5 @@ WEBUI_PORT=8080 python web_app.py
 |-|-|
 |CentOS 7.9.2009|x86_64|
 |CentOS 8.5.2111|x86_64|
-|Kylin Server V10SP3 2403|x86_64|
+|Kylin V10SP3 2403|x86_64|
+|Rocky Linux 9.7 Aliyun|x86_64|

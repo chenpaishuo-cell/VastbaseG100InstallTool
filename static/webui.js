@@ -139,7 +139,13 @@ function renderMachines() {
     multi.checked = Boolean(old.multiNic);
     nicFields.classList.toggle("hidden", !multi.checked);
     multi.addEventListener("change", () => {
-      nicFields.classList.toggle("hidden", !multi.checked);
+      const checked = multi.checked;
+      document.querySelectorAll(".machine-multi").forEach(cb => {
+        cb.checked = checked;
+      });
+      document.querySelectorAll(".nic-fields").forEach(f => {
+        f.classList.toggle("hidden", !checked);
+      });
       scheduleSaveDraft();
     });
 
