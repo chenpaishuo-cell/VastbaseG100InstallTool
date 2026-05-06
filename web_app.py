@@ -285,7 +285,8 @@ def run_install_job(job_id, config, skip_flags):
 
     port = int(config.get("SSH_PORT") or 22)
     host = config.get("CLUSTER_IP", [""])[0] if config.get("CLUSTER_IP") else ""
-    password = config.get("ROOT_PASSWORD", "")
+    root_pw = config.get("ROOT_PASSWORD", "")
+    password = root_pw[0] if isinstance(root_pw, list) else root_pw
     cmd = [
         sys.executable,
         "-u",
