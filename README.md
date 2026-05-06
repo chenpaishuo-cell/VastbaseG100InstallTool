@@ -360,3 +360,11 @@ WEBUI_PORT=8080 python web_app.py
 - CLI 模式：日志输出到控制台和 `logs/install.log`（DEBUG 级别记录所有命令输出）
 - 安装失败时自动收集远程 OM 日志并打包到本地 `logs/` 目录
 - WebUI 模式：实时日志流式展示，失败时可下载日志归档
+
+## 已测试通过OS
+
+|操作系统|架构|
+|-|-|
+|CentOS 7.9.2009|x86_64|
+|CentOS 8.5.2111|x86_64|
+|Kylin Server V10SP3 2403|x86_64|

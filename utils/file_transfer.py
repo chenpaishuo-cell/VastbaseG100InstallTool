@@ -6,8 +6,11 @@
 """
 
 import os
+import time
 from typing import Optional, Tuple
 from pathlib import Path
+
+from utils.logger import get_logger
 
 
 class FileTransfer:
@@ -47,45 +50,86 @@ class FileTransfer:
             self._sftp = transport.open_sftp_client()
         return self._sftp
     
-    def upload(self, local_path: str, remote_path: str, 
+    @staticmethod
+    def _fmt_size(n):
+        for unit in ('B', 'KB', 'MB', 'GB'):
+            if n < 1024:
+                return f"{n:.1f} {unit}"
+            n /= 1024
+        return f"{n:.1f} TB"
+
+    def upload(self, local_path: str, remote_path: str,
                progress_callback=None) -> Tuple[bool, str]:
         """
-        上传文件到远程主机
-        
+        上传文件到远程主机，超过 3 秒后每秒打印进度
+
         Args:
-            local_path: 本地文件路径
+            local_path: 本地文件路径（相对于 project_root 或绝对路径）
             remote_path: 远程目标路径
             progress_callback: 进度回调函数 (transferred, total)
-            
+
         Returns:
             Tuple[bool, str]: (成功与否, 错误信息或成功消息)
         """
-        # 检查本地文件是否存在
-        if not os.path.exists(local_path):
-            return False, f"本地文件不存在: {local_path}"
-        
-        # 获取本地文件大小
-        local_size = os.path.getsize(local_path)
-        
+        full_path = os.path.join(self.project_root, local_path) \
+            if not os.path.isabs(local_path) else local_path
+
+        if not os.path.exists(full_path):
+            return False, f"本地文件不存在: {full_path}"
+
+        local_size = os.path.getsize(full_path)
+        logger = get_logger()
+
         try:
             # 确保远程目录存在
             remote_dir = os.path.dirname(remote_path)
             try:
                 self.sftp.stat(remote_dir)
             except FileNotFoundError:
-                # 目录不存在，需要创建（通过 SSH 命令）
                 self.ssh.execute_sudo(f"mkdir -p {remote_dir}")
-            
-            # 上传文件
-            self.sftp.put(local_path, remote_path)
-            
+
+            filename = os.path.basename(full_path)
+            transferred = [0]
+            start_time = [time.time()]
+            last_log = [0.0]
+            logged = [False]
+
+            def _cb(sent, total):
+                transferred[0] = sent
+                elapsed = time.time() - start_time[0]
+                if progress_callback:
+                    progress_callback(sent, total)
+                if elapsed >= 3 and time.time() - last_log[0] >= 1:
+                    pct = sent * 100 / total if total else 0
+                    speed = sent / elapsed if elapsed > 0 else 0
+                    logger.info(
+                        f"  {filename}: {pct:.0f}% "
+                        f"({self._fmt_size(sent)}/{self._fmt_size(total)}) "
+                        f"{self._fmt_size(speed)}/s"
+                    )
+                    last_log[0] = time.time()
+                    logged[0] = True
+
+            with open(full_path, 'rb') as f:
+                self.sftp.putfo(f, remote_path, callback=_cb)
+
+            elapsed = time.time() - start_time[0]
+            if logged[0]:
+                speed = local_size / elapsed if elapsed > 0 else 0
+                logger.info(
+                    f"  {filename}: 完成 "
+                    f"({self._fmt_size(local_size)}, "
+                    f"{elapsed:.1f}s, "
+                    f"{self._fmt_size(speed)}/s)"
+                )
+
             # 验证上传
             remote_stat = self.sftp.stat(remote_path)
             if remote_stat.st_size != local_size:
                 return False, f"文件大小不匹配: 本地 {local_size}, 远程 {remote_stat.st_size}"
-            
-            return True, f"上传成功: {local_path} -> {remote_path}"
-            
+
+            return True, f"上传成功: {full_path} -> {remote_path}"
+
         except Exception as e:
             return False, f"上传失败: {e}"
     
