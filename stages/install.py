@@ -15,6 +15,12 @@ from utils.file_transfer import FileTransfer
 from utils.xml_generator import generate_xml
 
 
+def _first_root_pw(config):
+    """取 ROOT_PASSWORD 的字符串值（list 时取第一个）"""
+    pw = config.get('ROOT_PASSWORD', '')
+    return pw[0] if isinstance(pw, list) else pw
+
+
 class Installer:
     """核心安装流程"""
     
@@ -400,10 +406,10 @@ REF_PREFIX="{ref_prefix}"
             xml_path=xml_path,
             log_path=log_path,
             env_file=env_file,
-            root_password=self.config.get('ROOT_PASSWORD', ''),
+            root_password=_first_root_pw(self.config),
             os_password=self.config.get('OS_PASSWORD', ''),
             is_cluster=(self.dn_count > 1),
-            skip_root_trust=bool(self.config.get('_ASYNC_ROOT_PASSWORD')),
+            skip_root_trust=isinstance(self.config.get('ROOT_PASSWORD', ''), list),
             timeout=600
         )
 

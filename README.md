@@ -220,7 +220,7 @@ pip download \
 |------|------|--------|
 | `CLUSTER_IP` | 集群节点 IP 列表（单机填一个） | `["127.0.0.1"]` |
 | `NODE_NAMES` | 各节点 hostname，空则自动获取 | `[]` |
-| `ROOT_PASSWORD` | root SSH 密码 | - |
+| `ROOT_PASSWORD` | root SSH 密码（字符串或列表，见下文） | - |
 | `USERNAME` / `GROUPNAME` | 数据库操作系统用户 | `vastbase` |
 | `OS_PASSWORD` | 数据库用户 SSH 密码 | - |
 | `DB_PASSWORD` | 数据库超级用户密码 | - |
@@ -324,22 +324,19 @@ WEBUI_PORT=8080 python web_app.py
 
 ### 异步 root 密码
 
-集群部署时若各节点 root 密码不同，勾选「异步密码」可为每台节点单独设置密码。工具会自动创建 root 用户互信，并在预安装环节跳过 `gs_preinstall` 内置的 root 互信创建。
+`ROOT_PASSWORD` 支持两种类型：
 
-> 此功能仅支持 WebUI。CLI 模式下所有节点共用 `ROOT_PASSWORD`，要求密码一致。
-> 如需在 CLI 中使用不同密码，可在 JSON 配置中手动设置：
->
-> ```json
-> {
->   "CLUSTER_IP": ["192.168.1.100", "192.168.1.101"],
->   "ROOT_PASSWORD": "密码A",
->   "_ASYNC_ROOT_PASSWORD": true,
->   "_WEB_NODES": [
->     {"ip": "192.168.1.100", "rootPassword": "密码A"},
->     {"ip": "192.168.1.101", "rootPassword": "密码B"}
->   ]
-> }
-> ```
+- **字符串**：所有节点共用同一密码（默认）
+  ```json
+  "ROOT_PASSWORD": "Vast@2026"
+  ```
+- **列表**：各节点使用独立密码，长度须与 `CLUSTER_IP` 一致。工具会自动创建 root 用户互信，并在预安装环节跳过 `gs_preinstall` 内置的 root 互信创建。
+  ```json
+  "CLUSTER_IP": ["192.168.1.100", "192.168.1.101"],
+  "ROOT_PASSWORD": ["密码A", "密码B"]
+  ```
+
+WebUI 中勾选「异步密码」会自动将 `ROOT_PASSWORD` 输出为列表格式。
 
 ### 生成配置文件
 
@@ -369,3 +366,4 @@ WEBUI_PORT=8080 python web_app.py
 |CentOS 8.5.2111|x86_64|
 |Kylin V10SP3 2403|x86_64|
 |Rocky Linux 9.7 Aliyun|x86_64|
+|CentOS Stream 9 Aliyun|x86_64|

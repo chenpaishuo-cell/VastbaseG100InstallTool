@@ -209,7 +209,7 @@ def build_runtime_config(save_uploads: bool = True):
             "SSH_PORT": first_non_empty(ports),
             "SSH_IP_LIST": ssh_ip_list,
             "DATA_LISTEN_IPS": data_listen_ips,
-            "ROOT_PASSWORD": first_non_empty(passwords, request.form.get("rootPassword", "")),
+            "ROOT_PASSWORD": passwords if bool_value("asyncPassword") else first_non_empty(passwords, request.form.get("rootPassword", "")),
             "USERNAME": username,
             "GROUPNAME": request.form.get("groupname", "vastbase").strip() or "vastbase",
             "OS_PASSWORD": request.form.get("dbPassword", ""),
@@ -227,7 +227,6 @@ def build_runtime_config(save_uploads: bool = True):
             "DATA_DIR": data_dir,
             "BACKUP_DIR": request.form.get("backupDir", "/backup").strip() or "/backup",
             "IF_CHROND": "1" if bool_value("localClock") else "0",
-            "_ASYNC_ROOT_PASSWORD": bool_value("asyncPassword"),
             "_WEB_NODES": machines,
             "VBADMIN_PASSWORD": request.form.get("vbadminPassword", ""),
             "BACKUP": {

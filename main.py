@@ -154,7 +154,11 @@ def main():
     config['_PROJECT_ROOT'] = project_root
     cluster_ip = config.get('CLUSTER_IP', ['127.0.0.1'])
     ssh_host = args.host or (cluster_ip[0] if isinstance(cluster_ip, list) else cluster_ip)
-    ssh_password = args.password or config.get('ROOT_PASSWORD', '')
+    root_pw = config.get('ROOT_PASSWORD', '')
+    if isinstance(root_pw, list):
+        ssh_password = args.password or (root_pw[0] if root_pw else '')
+    else:
+        ssh_password = args.password or root_pw
     
     logger.info("=" * 60)
     logger.info("配置加载成功")
@@ -206,13 +210,14 @@ def main():
             """创建到指定节点的 SSH 连接，复用主连接"""
             if ip == ssh.host:
                 return ssh
-            # 异步密码模式：按 IP 查找对应密码
+            # ROOT_PASSWORD 为 list 时按 CLUSTER_IP 索引取对应密码
             node_password = ssh_password
-            if config.get('_ASYNC_ROOT_PASSWORD'):
-                for m in config.get('_WEB_NODES', []):
-                    if m.get('ip', '').strip() == ip and m.get('rootPassword'):
-                        node_password = m['rootPassword']
-                        break
+            if isinstance(root_pw, list):
+                try:
+                    idx = cluster_ips.index(ip)
+                    node_password = root_pw[idx]
+                except (ValueError, IndexError):
+                    pass
             node_ssh = SSHExecutor(
                 host=ip, port=args.port,
                 username=args.user, password=node_password
@@ -260,7 +265,7 @@ def main():
                 raise RuntimeError("主机名配置失败")
 
             # --- Phase 0.5: 异步密码模式下手动建立 root 互信 ---
-            if config.get('_ASYNC_ROOT_PASSWORD') and len(cluster_ips) >= 2:
+            if isinstance(root_pw, list) and len(cluster_ips) >= 2:
                 logger.info("\n阶段 0.5: 异步 root 密码模式，手动建立 root 互信")
                 from utils.root_trust import build_root_trust
                 if not build_root_trust(
