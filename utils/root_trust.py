@@ -10,7 +10,7 @@ gs_preinstall 无法自动创建 root 互信，需在装前手动完成。
 from utils.logger import get_logger
 
 
-def build_root_trust(cluster_ips, hostnames, connect_node, release_node):
+def build_root_trust(cluster_ips, hostnames, connect_node, release_node, extra_ips=None):
     """在所有节点之间建立 root SSH 互信
 
     Args:
@@ -18,6 +18,7 @@ def build_root_trust(cluster_ips, hostnames, connect_node, release_node):
         hostnames: 节点 hostname 列表（可为空）
         connect_node: callable(ip) -> SSHExecutor，获取节点 SSH 连接
         release_node: callable(SSHExecutor)，释放非主节点的连接
+        extra_ips: 额外需要 host key 验证的 IP 列表（如内网 IP）
 
     Returns:
         bool: 成功返回 True
@@ -95,25 +96,29 @@ def build_root_trust(cluster_ips, hostnames, connect_node, release_node):
         os.unlink(tmp_local.name)
     logger.info("root authorized_keys 已分发到所有节点")
 
-    # 4. Host key 验证：从 node[0] SSH 到所有节点 IP + hostname
+    # 4. Host key 验证：从 node[0] SSH 到所有地址（公网 IP + 内网 IP + hostname）
+    all_targets = list(cluster_ips)
+    if extra_ips:
+        for ip in extra_ips:
+            if ip not in all_targets:
+                all_targets.append(ip)
+    for h in hostnames:
+        if h not in all_targets:
+            all_targets.append(h)
     primary = connect_node(cluster_ips[0])
     if not primary:
         return False
     try:
-        for i, ip in enumerate(cluster_ips):
-            primary.execute(
+        for target in all_targets:
+            stdout, _, code = primary.execute(
                 "ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 "
-                "root@{} 'hostname' 2>/dev/null || true".format(ip),
+                "root@{} 'hostname' 2>&1".format(target),
                 timeout=10
             )
-            if hostnames and i < len(hostnames):
-                primary.execute(
-                    "ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 "
-                    "root@{} 'hostname' 2>/dev/null || true".format(hostnames[i]),
-                    timeout=10
-                )
+            status = "ok" if code == 0 else "fail"
+            logger.debug("host key verify root@{} -> {}".format(target, status))
     finally:
         release_node(primary)
-    logger.info("root host key 验证完成（IP + hostname）")
+    logger.info("root host key 验证完成（{} 个地址）".format(len(all_targets)))
 
     return True

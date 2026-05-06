@@ -273,6 +273,7 @@ def main():
                     config.get('NODE_NAMES', []),
                     connect_node,
                     release_node,
+                    extra_ips=config.get('DATA_LISTEN_IPS', []),
                 ):
                     raise RuntimeError("root 互信建立失败")
 
