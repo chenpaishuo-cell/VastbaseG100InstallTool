@@ -139,6 +139,22 @@ class TestGenerateXML:
         xml = generate_xml(config, '3cm3dn')
         _assert_xml_matches(xml, REF_DIR / '3cm3dn.xml', '3cm3dn')
 
+    def test_3cm3dn_cloud(self):
+        config = _base_config(
+            CLUSTER_IP=['8.163.57.169', '8.134.67.227', '8.163.23.59'],
+            NODE_NAMES=[
+                'i-7xvebejb4pj5ysyxfxvu.cn-guangzhou.ecs.internal',
+                'i-7xvebejb4pj5ysyxfxvt.cn-guangzhou.ecs.internal',
+                'i-7xvebejb4pj5ysyxfxvs.cn-guangzhou.ecs.internal',
+            ],
+            SSH_PORT='22',
+            SSH_IP_LIST=['8.163.57.169', '8.134.67.227', '8.163.23.59'],
+            DATA_LISTEN_IPS=['172.29.153.16', '172.29.153.15', '172.29.153.17'],
+            CM_SERVER_PORT='15000',
+        )
+        xml = generate_xml(config, '3cm3dn')
+        _assert_xml_matches(xml, REF_DIR / '3cm3dn_cloud.xml', '3cm3dn_cloud')
+
 
 # ---------- 错误处理 ----------
 

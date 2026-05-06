@@ -81,6 +81,12 @@ def generate_xml(config: dict, mode: str) -> str:
     ssh_ip_list = config.get('SSH_IP_LIST', [])
     data_listen_ips = config.get('DATA_LISTEN_IPS', [])
 
+    # 多网卡：backIp 用 internalIp，sshIp 用 serviceIp
+    # 单网卡：backIp 用 CLUSTER_IP，不设 sshIp
+    multi_nic = bool(ssh_ip_list)
+    back_ips = data_listen_ips[:node_count] if multi_nic else ips[:node_count]
+    ssh_ips = ssh_ip_list[:node_count] if multi_nic else []
+
     # ===== 构建树 =====
     root = ET.Element('ROOT')
 
@@ -93,7 +99,7 @@ def generate_xml(config: dict, mode: str) -> str:
     _param(cluster, 'tmpMppdbPath', f'{data}/tmp')
     _param(cluster, 'gaussdbToolPath', tool)
     _param(cluster, 'corePath', f'{backup}/core_pattern')
-    _param(cluster, 'backIp1s', ','.join(ips[:node_count]))
+    _param(cluster, 'backIp1s', ','.join(back_ips))
     if vip:
         _param(cluster, 'floatIp1', vip)
 
@@ -105,15 +111,15 @@ def generate_xml(config: dict, mode: str) -> str:
     _param(primary, 'name', hostnames[0])
     _param(primary, 'azName', 'AZ1')
     _param(primary, 'azPriority', '1')
-    _param(primary, 'backIp1', ips[0])
-    if ssh_ip_list:
-        _param(primary, 'sshIp1', ssh_ip_list[0])
+    _param(primary, 'backIp1', back_ips[0])
+    if ssh_ips:
+        _param(primary, 'sshIp1', ssh_ips[0])
 
     # CM 主
     if cm_count > 0:
         if ssh_port:
             _param(primary, 'sshPort', ssh_port)
-        cm_ips = ','.join(ips[:cm_count])
+        cm_ips = ','.join(back_ips[:cm_count])
         cm_hosts = ','.join(hostnames[:cm_count])
         _param(primary, 'cmsNum', '1')
         _param(primary, 'cmServerPortBase', cm_server_port)
@@ -135,7 +141,7 @@ def generate_xml(config: dict, mode: str) -> str:
     if dn_count >= 2:
         _param(primary, 'dataNode1_syncNum', '1')
         if vip:
-            listen_ips = data_listen_ips[:dn_count] if data_listen_ips else ips[:dn_count]
+            listen_ips = data_listen_ips[:dn_count] if data_listen_ips else back_ips[:dn_count]
             _param(primary, 'dataListenIp1', ','.join(listen_ips))
             _param(primary, 'floatIpMap1', ','.join(['floatIp1'] * dn_count))
 
@@ -145,9 +151,9 @@ def generate_xml(config: dict, mode: str) -> str:
         _param(standby, 'name', hostnames[i])
         _param(standby, 'azName', 'AZ1')
         _param(standby, 'azPriority', '1')
-        _param(standby, 'backIp1', ips[i])
-        if ssh_ip_list:
-            _param(standby, 'sshIp1', ssh_ip_list[i])
+        _param(standby, 'backIp1', back_ips[i])
+        if ssh_ips:
+            _param(standby, 'sshIp1', ssh_ips[i])
         if i < cm_count:
             if ssh_port:
                 _param(standby, 'sshPort', ssh_port)

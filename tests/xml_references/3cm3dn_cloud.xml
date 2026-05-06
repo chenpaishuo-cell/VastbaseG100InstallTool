@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ROOT>
+  <CLUSTER>
+    <PARAM name="clusterName" value="vastbase"/>
+    <PARAM name="nodeNames" value="i-7xvebejb4pj5ysyxfxvu.cn-guangzhou.ecs.internal,i-7xvebejb4pj5ysyxfxvt.cn-guangzhou.ecs.internal,i-7xvebejb4pj5ysyxfxvs.cn-guangzhou.ecs.internal"/>
+    <PARAM name="gaussdbAppPath" value="/home/vastbase/vasthome"/>
+    <PARAM name="gaussdbLogPath" value="/data/vblogs"/>
+    <PARAM name="tmpMppdbPath" value="/data/tmp"/>
+    <PARAM name="gaussdbToolPath" value="/home/vastbase/tool"/>
+    <PARAM name="corePath" value="/backup/core_pattern"/>
+    <PARAM name="backIp1s" value="172.29.153.16,172.29.153.15,172.29.153.17"/>
+  </CLUSTER>
+  <DEVICELIST>
+    <DEVICE sn="i-7xvebejb4pj5ysyxfxvu.cn-guangzhou.ecs.internal">
+      <PARAM name="name" value="i-7xvebejb4pj5ysyxfxvu.cn-guangzhou.ecs.internal"/>
+      <PARAM name="azName" value="AZ1"/>
+      <PARAM name="azPriority" value="1"/>
+      <PARAM name="backIp1" value="172.29.153.16"/>
+      <PARAM name="sshIp1" value="8.163.57.169"/>
+      <PARAM name="sshPort" value="22"/>
+      <PARAM name="cmsNum" value="1"/>
+      <PARAM name="cmServerPortBase" value="15000"/>
+      <PARAM name="cmServerListenIp1" value="172.29.153.16,172.29.153.15,172.29.153.17"/>
+      <PARAM name="cmServerHaIp1" value="172.29.153.16,172.29.153.15,172.29.153.17"/>
+      <PARAM name="cmServerlevel" value="1"/>
+      <PARAM name="cmServerRelation" value="i-7xvebejb4pj5ysyxfxvu.cn-guangzhou.ecs.internal,i-7xvebejb4pj5ysyxfxvt.cn-guangzhou.ecs.internal,i-7xvebejb4pj5ysyxfxvs.cn-guangzhou.ecs.internal"/>
+      <PARAM name="cmDir" value="/home/vastbase/has"/>
+      <PARAM name="dataNum" value="1"/>
+      <PARAM name="dataPortBase" value="5432"/>
+      <PARAM name="dataNode1" value="/data/vastdata,i-7xvebejb4pj5ysyxfxvt.cn-guangzhou.ecs.internal,/data/vastdata,i-7xvebejb4pj5ysyxfxvs.cn-guangzhou.ecs.internal,/data/vastdata"/>
+      <PARAM name="dataNode1_syncNum" value="1"/>
+    </DEVICE>
+    <DEVICE sn="i-7xvebejb4pj5ysyxfxvt.cn-guangzhou.ecs.internal">
+      <PARAM name="name" value="i-7xvebejb4pj5ysyxfxvt.cn-guangzhou.ecs.internal"/>
+      <PARAM name="azName" value="AZ1"/>
+      <PARAM name="azPriority" value="1"/>
+      <PARAM name="backIp1" value="172.29.153.15"/>
+      <PARAM name="sshIp1" value="8.134.67.227"/>
+      <PARAM name="sshPort" value="22"/>
+      <PARAM name="cmServerPortStandby" value="15000"/>
+      <PARAM name="cmDir" value="/home/vastbase/has"/>
+    </DEVICE>
+    <DEVICE sn="i-7xvebejb4pj5ysyxfxvs.cn-guangzhou.ecs.internal">
+      <PARAM name="name" value="i-7xvebejb4pj5ysyxfxvs.cn-guangzhou.ecs.internal"/>
+      <PARAM name="azName" value="AZ1"/>
+      <PARAM name="azPriority" value="1"/>
+      <PARAM name="backIp1" value="172.29.153.17"/>
+      <PARAM name="sshIp1" value="8.163.23.59"/>
+      <PARAM name="sshPort" value="22"/>
+      <PARAM name="cmServerPortStandby" value="15000"/>
+      <PARAM name="cmDir" value="/home/vastbase/has"/>
+    </DEVICE>
+  </DEVICELIST>
+</ROOT>
