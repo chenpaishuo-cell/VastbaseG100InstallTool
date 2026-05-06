@@ -172,6 +172,7 @@ def main():
     # 初始化 SSH 连接
     logger.info("初始化 SSH 连接...")
     
+    ssh = None
     try:
         ssh = SSHExecutor(
             host=ssh_host,
@@ -179,19 +180,16 @@ def main():
             username=args.user,
             password=ssh_password
         )
-        
-        # 测试连接
+
         if not ssh.connect():
-            logger.error("SSH 连接失败")
-            sys.exit(1)
-        
+            raise RuntimeError("SSH 连接失败")
+
         stdout, stderr, exit_code = ssh.execute("echo 'SSH 连接测试成功'")
         if exit_code == 0:
             logger.info(stdout.strip())
         else:
-            logger.error(f"SSH 连接测试失败: {stderr}")
-            sys.exit(1)
-        
+            raise RuntimeError(f"SSH 连接测试失败: {stderr}")
+
         # 根据模式执行
         cluster_ips = config.get('CLUSTER_IP', ['127.0.0.1'])
         if isinstance(cluster_ips, str):
@@ -237,12 +235,11 @@ def main():
                 logger.info(f"卸载节点: {ip}")
                 node_ssh = connect_node(ip)
                 if not node_ssh:
-                    sys.exit(1)
+                    raise RuntimeError(f"卸载时 SSH 连接失败: {ip}")
                 try:
                     inst = Installer(node_ssh, config, project_root=project_root)
                     if not inst.cleanup_old_installation():
-                        logger.error(f"卸载失败: {ip}")
-                        sys.exit(1)
+                        raise RuntimeError(f"卸载失败: {ip}")
                 finally:
                     release_node(node_ssh)
 
@@ -258,8 +255,7 @@ def main():
             # --- Phase 0: 配置 hostname (all nodes) ---
             logger.info("\n阶段 0: 配置主机名")
             if not installer.configure_hostname():
-                logger.error("主机名配置失败")
-                sys.exit(1)
+                raise RuntimeError("主机名配置失败")
 
             # --- Phase 0.5: 异步密码模式下手动建立 root 互信 ---
             if config.get('_ASYNC_ROOT_PASSWORD') and len(cluster_ips) >= 2:
@@ -271,8 +267,7 @@ def main():
                     connect_node,
                     release_node,
                 ):
-                    logger.error("root 互信建立失败")
-                    sys.exit(1)
+                    raise RuntimeError("root 互信建立失败")
 
             # --- Phase 1: 装前系统配置 (all nodes) ---
             if not args.skip_preinstall:
@@ -287,15 +282,14 @@ def main():
                     logger.info(f"\n阶段 1: 装前系统配置 [{ip}] ({i+1}/{len(cluster_ips)})")
                     node_ssh = connect_node(ip)
                     if not node_ssh:
-                        sys.exit(1)
+                        raise RuntimeError(f"装前配置 SSH 连接失败: {ip}")
                     try:
                         node_inst = Installer(node_ssh, config)
                         node_inst.cleanup_old_installation()
                         node_inst.create_user_and_directories()
                         pre = PreInstall(node_ssh, config)
                         if not pre.run():
-                            logger.error(f"装前配置失败: {ip}")
-                            sys.exit(1)
+                            raise RuntimeError(f"装前配置失败: {ip}")
                     finally:
                         release_node(node_ssh)
             else:
@@ -307,7 +301,7 @@ def main():
                 if not installer.run():
                     logger.error("核心安装失败")
                     collect_failed_logs(ssh, config, project_root)
-                    sys.exit(1)
+                    raise RuntimeError("核心安装失败")
             else:
                 logger.info("跳过核心安装")
 
@@ -318,7 +312,7 @@ def main():
                     logger.info(f"\n阶段 3: 配置环境变量 [{ip}] ({i+1}/{len(cluster_ips)})")
                     node_ssh = connect_node(ip)
                     if not node_ssh:
-                        sys.exit(1)
+                        raise RuntimeError(f"装后环境变量 SSH 连接失败: {ip}")
                     try:
                         node_inst = Installer(node_ssh, config)
                         node_inst.add_bashrc()
@@ -330,7 +324,7 @@ def main():
                     logger.info(f"\n阶段 3: 装后配置 [{ip}] ({i+1}/{len(dn_ips)})")
                     node_ssh = connect_node(ip)
                     if not node_ssh:
-                        sys.exit(1)
+                        raise RuntimeError(f"装后配置 SSH 连接失败: {ip}")
                     try:
                         post = PostInstall(node_ssh, config)
                         try:
@@ -404,13 +398,13 @@ def main():
             logger.info("=" * 60)
             logger.info(f"安装完成 (模式: {args.mode})")
             logger.info("=" * 60)
-        
-        # 关闭连接
-        ssh.disconnect()
-        
+
     except Exception as e:
         logger.error(f"执行失败: {e}")
         sys.exit(1)
+    finally:
+        if ssh:
+            ssh.disconnect()
 
 
 if __name__ == '__main__':
