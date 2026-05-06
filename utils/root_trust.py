@@ -96,7 +96,28 @@ def build_root_trust(cluster_ips, hostnames, connect_node, release_node, extra_i
         os.unlink(tmp_local.name)
     logger.info("root authorized_keys 已分发到所有节点")
 
-    # 4. Host key 验证：从 node[0] SSH 到所有地址（公网 IP + 内网 IP + hostname）
+    # 4. 分发 /etc/hosts 条目（确保 hostname 可解析）
+    if hostnames:
+        # 多网卡用内网 IP，单网卡用公网 IP
+        host_ips = extra_ips if extra_ips and len(extra_ips) >= len(hostnames) else cluster_ips
+        for ip in cluster_ips:
+            node_ssh = connect_node(ip)
+            if not node_ssh:
+                return False
+            try:
+                for i, h in enumerate(hostnames):
+                    if i < len(host_ips):
+                        node_ssh.execute_sudo(
+                            "grep -qF '{hostname}' /etc/hosts || "
+                            "echo '{host_ip} {hostname}' >> /etc/hosts".format(
+                                host_ip=host_ips[i], hostname=h
+                            )
+                        )
+            finally:
+                release_node(node_ssh)
+        logger.info("root /etc/hosts 条目已添加到所有节点")
+
+    # 5. Host key 验证：从 node[0] SSH 到所有地址（公网 IP + 内网 IP + hostname）
     all_targets = list(cluster_ips)
     if extra_ips:
         for ip in extra_ips:
@@ -108,6 +129,7 @@ def build_root_trust(cluster_ips, hostnames, connect_node, release_node, extra_i
     primary = connect_node(cluster_ips[0])
     if not primary:
         return False
+    all_ok = True
     try:
         for target in all_targets:
             stdout, _, code = primary.execute(
@@ -115,10 +137,11 @@ def build_root_trust(cluster_ips, hostnames, connect_node, release_node, extra_i
                 "root@{} 'hostname' 2>&1".format(target),
                 timeout=10
             )
-            status = "ok" if code == 0 else "fail"
-            logger.debug("host key verify root@{} -> {}".format(target, status))
+            if code != 0:
+                logger.error("host key 验证失败: root@{} (rc={})".format(target, code))
+                all_ok = False
     finally:
         release_node(primary)
     logger.info("root host key 验证完成（{} 个地址）".format(len(all_targets)))
 
-    return True
+    return all_ok
