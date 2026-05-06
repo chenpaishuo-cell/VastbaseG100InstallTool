@@ -27,10 +27,12 @@ def collect_failed_logs(ssh, config, project_root):
     timestamp = int(time.time())
     remote_archive = f"/tmp/install_logs_{timestamp}.tar.gz"
 
+    xml_path = f"{soft_site}/vastbase-installer/cluster_config.xml"
+
     logger.info("正在收集远程安装日志...")
     ssh.execute(
         f"cd / && tar -czf {remote_archive} --ignore-failed-read "
-        f"{data_dir}/vblogs {soft_site}/install.log 2>/dev/null || true",
+        f"{data_dir}/vblogs {soft_site}/install.log {xml_path} 2>/dev/null || true",
         timeout=120
     )
 
