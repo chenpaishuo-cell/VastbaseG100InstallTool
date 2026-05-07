@@ -1,0 +1,74 @@
+name: Build Windows Standalone
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install nuitka paramiko Flask
+          pip install ordered-set zstandard
+
+      - name: Patch web_app.py for compiled mode
+        shell: pwsh
+        run: |
+          $file = "web_app.py"
+          $content = Get-Content $file -Raw
+          $content = $content -replace (
+            'cmd = \[\r?\n\s+sys\.executable,\r?\n\s+"-u",\r?\n\s+str\(BASE_DIR / "main\.py"\),',
+            "cmd = [`n        str(BASE_DIR / `"main.exe`"),"
+          )
+          Set-Content $file $content -NoNewline
+
+      - name: Build main.exe
+        run: |
+          python -m nuitka --standalone --follow-imports --assume-yes-for-downloads --include-package=paramiko --mingw64 --lto=yes main.py
+
+      - name: Build web_app.exe
+        run: |
+          python -m nuitka --standalone --follow-imports --assume-yes-for-downloads --include-package=flask --include-package-data=flask --include-package=paramiko --include-package=jinja2 --include-package-data=jinja2 --include-data-dir=templates=templates --include-data-dir=static=static --include-data-dir=config=config --mingw64 --lto=yes --product-name="Vastbase Auto Install" web_app.py
+
+      - name: Assemble distribution
+        shell: pwsh
+        run: |
+          # Copy main.exe into web_app.dist
+          Copy-Item main.dist/main.exe web_app.dist/
+
+          # Copy runtime files
+          $runtimeItems = @(
+            "packages",
+            "dependencies",
+            "install.sh",
+            "release.sh",
+            "download_deps.sh",
+            "config/vb_guc_conf.sh"
+          )
+          foreach ($item in $runtimeItems) {
+            if (Test-Path $item) {
+              Copy-Item -Recurse $item web_app.dist/ -Force
+            }
+          }
+
+      - name: Create archive
+        shell: pwsh
+        run: |
+          Compress-Archive -Path web_app.dist/* -DestinationPath vastbase-auto-install-win64.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vastbase-auto-install-win64
+          path: vastbase-auto-install-win64.zip
