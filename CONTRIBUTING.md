@@ -65,6 +65,18 @@ finally:
 
 `web_app.py` 是独立进程，通过 `subprocess.Popen` 调用 `main.py`，用 `Queue` + SSE 实现实时日志流。配置文件序列化为 JSON 写入 `config/runtime/`，由 CLI 加载。
 
+### 若功能影响 WebUI，建议的开发模式
+
+当新增功能会影响 WebUI 时，建议按“CLI 能力先落地，WebUI 只做编排和表单映射”的模式开发：
+
+1. 先在 `main.py` / `stages/` / `utils/` 完成核心能力，确保脱离 WebUI 也能通过 CLI 和配置文件执行
+2. 再在 `web_app.py` 中补齐表单字段到配置项的映射，必要时更新 `config/runtime/` 的序列化内容
+3. 如涉及前端交互，再同步修改 `templates/index.html` 和 `static/webui.js`，保持表单项、动态显示逻辑、默认值一致
+4. 若是安装流程开关或子步骤开关，确保 WebUI、`config['_INSTALL_FLOW']`、CLI `--skip-*` 语义一致，不要只改其中一侧
+5. 提交前至少验证两条链路：WebUI 生成配置是否正确，CLI 直接加载该配置是否仍能执行
+
+避免把业务逻辑直接堆进前端模板或浏览器脚本。WebUI 负责收集参数、展示状态和启动任务，安装规则、节点范围、补丁判断、备份行为等仍应收敛到 Python 代码中。
+
 ## 已实现的通用模块
 
 ### core/ssh_executor.py
@@ -150,21 +162,6 @@ OS_PATCHES = {
 ```
 
 `stages/pre_install.py` 中 `patch_os_distribution()` 检测 `/etc/os-release` 的 `ID` 字段，匹配 `OS_PATCHES` 键名，逐个实例化补丁类并调用 `apply_patch()`。任何补丁失败（返回 `False`）则中止安装。
-
-#### UOS 版本检测
-
-UOS 的版本信息在 `/etc/os-version`（INI 格式）而非 `/etc/os-release`：
-
-```ini
-[Version]
-SystemName=UOS Server
-EditionName=e
-MajorVersion=20
-MinorVersion=1070
-```
-
-- `UOS1070ePingPermissionFix`：拼接 `MinorVersion + EditionName`（如 `1070e`）与 `affected_versions` 精确匹配
-- `UOSKernelCompatibilityCheck`：通过 `EditionName`（`e` / `a`）选择对应的内核不兼容范围，用 `uname -r` 获取内核版本，按 `.` 和 `-` 拆分为整数元组做范围比较
 
 #### 新增 OS 补丁
 

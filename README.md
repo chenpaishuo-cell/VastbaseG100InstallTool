@@ -18,6 +18,7 @@ Vastbase G100 数据库自动化安装工具，支持单机和集群拓扑，提
 auto-install-python/
 ├── main.py              # CLI 入口
 ├── web_app.py           # WebUI 入口
+├── VERSION              # 版本号源文件
 ├── install.sh           # 离线环境初始化脚本
 ├── release.sh           # 发布包打包脚本
 ├── download_deps.sh     # Python 离线依赖下载脚本
@@ -193,6 +194,10 @@ pip download \
 {
   "CLUSTER_IP": ["192.168.1.100"],
   "NODE_NAMES": [],
+  "VIP": "",
+  "SSH_PORT": "",
+  "SSH_IP_LIST": [],
+  "DATA_LISTEN_IPS": [],
   "ROOT_PASSWORD": "Vast@2026",
   "USERNAME": "vastbase",
   "GROUPNAME": "vastbase",
@@ -204,13 +209,26 @@ pip download \
   "HOME_SITE": "/home/vastbase/vasthome",
   "TOOL_SITE": "/home/vastbase/tool",
   "SOFT_SITE": "/data/soft",
+  "HAS_SITE": "/home/vastbase/has",
   "DATA_DIR": "/data",
   "BACKUP_DIR": "/data/backup",
+  "SERVICE_FILE": "/usr/lib/systemd/system/vastbase.service",
   "PACKAGE_NORMAL": "packages/Vastbase-G100-xxx.tar.gz",
   "PACKAGE_HAS": "packages/HAS-G100-xxx.tar.gz",
   "PACKAGE_OSWBB": "packages/oswbb840_v4.3.tar",
   "LICENSE_FILE": "packages/Vastbase_G100_license_xxx",
-  "IF_CHROND": "0"
+  "YUM_REPO": "",
+  "IF_CHROND": "0",
+  "BACKUP": {
+    "instance": "BACKUP",
+    "logDir": "/home/vastbase/vbbackup",
+    "parallel": "4",
+    "retentionDays": "7",
+    "fullCopies": "2",
+    "archiveDays": "3",
+    "compress": "zlib",
+    "compressLevel": "5"
+  }
 }
 ```
 
@@ -220,6 +238,10 @@ pip download \
 |------|------|--------|
 | `CLUSTER_IP` | 集群节点 IP 列表（单机填一个） | `["127.0.0.1"]` |
 | `NODE_NAMES` | 各节点 hostname，空则自动获取 | `[]` |
+| `VIP` | 集群浮动 IP，多 DN 架构可用 | `""` |
+| `SSH_PORT` | 写入 XML 的节点 SSH 端口 | `""` |
+| `SSH_IP_LIST` | 多网卡场景的 SSH/业务 IP 列表 | `[]` |
+| `DATA_LISTEN_IPS` | 多网卡场景的内部通信 IP 列表 | `[]` |
 | `ROOT_PASSWORD` | root SSH 密码（字符串或列表，见下文） | - |
 | `USERNAME` / `GROUPNAME` | 数据库操作系统用户 | `vastbase` |
 | `OS_PASSWORD` | 数据库用户 SSH 密码 | - |
@@ -227,11 +249,44 @@ pip download \
 | `VBADMIN_PASSWORD` | vbadmin 用户密码（空则跳过） | - |
 | `DB_COMPATIBILITY` | 兼容模式：`A`(Oracle) / `B`(MySQL) / `PG` / `MSSQL` | `PG` |
 | `PGPORT` | 数据库端口 | `5432` |
+| `HAS_SITE` | HAS 安装目录 | `/home/vastbase/has` |
 | `DATA_DIR` | 数据目录 | `/data` |
+| `BACKUP_DIR` | 备份根目录 | `/data/backup` |
 | `PACKAGE_NORMAL` | Vastbase 安装包路径（相对项目根目录） | - |
 | `PACKAGE_HAS` | HAS 安装包路径 | - |
+| `PACKAGE_OSWBB` | OSWatcher 安装包路径 | - |
 | `LICENSE_FILE` | 许可证文件路径（空则使用临时许可证） | - |
+| `YUM_REPO` | 离线 YUM 源文件路径，供 WebUI 上传/生成配置 | `""` |
 | `IF_CHROND` | 是否使用本地时钟：`1`=是，`0`=否 | `0` |
+
+### 多网卡配置
+
+当节点同时存在业务网和内部通信网时，可开启多网卡模式：
+
+- `CLUSTER_IP`：节点主连接 IP，仍用于工具侧连接和节点列表顺序
+- `SSH_IP_LIST`：写入 XML 的 `sshIp1`，通常填写业务/管理 IP
+- `DATA_LISTEN_IPS`：写入 XML 的 `backIp1`，通常填写内部通信 IP
+
+要求：
+
+- `SSH_IP_LIST`、`DATA_LISTEN_IPS` 长度应与当前拓扑的节点数一致
+- WebUI 中任一节点勾选“多网卡架构”后，会同步到全部节点
+- 多节点安装时，root 互信与 `/etc/hosts` 清理也会把 `DATA_LISTEN_IPS` 作为附加地址参与校验
+
+### BACKUP 子配置
+
+`BACKUP_DIR` 是备份根目录，自动备份实际会在其下创建 `backup/`、`wal/`、`core_pattern/` 等目录。更细的备份策略由 `BACKUP` 子对象控制：
+
+| 字段 | 说明 | 默认值 |
+|------|------|--------|
+| `BACKUP.instance` | `vb_probackup` 实例名 | `BACKUP` |
+| `BACKUP.logDir` | 备份脚本和日志目录 | `/home/vastbase/vbbackup` |
+| `BACKUP.parallel` | 备份并发数 | `4` |
+| `BACKUP.retentionDays` | 备份保留天数 | `7` |
+| `BACKUP.fullCopies` | 全量备份保留份数 | `2` |
+| `BACKUP.archiveDays` | WAL 保留深度/天数 | `3` |
+| `BACKUP.compress` | 压缩算法：`zlib`/`pglz`/`lz4`/`zstd`/`none` | `zlib` |
+| `BACKUP.compressLevel` | 压缩等级 | `5` |
 
 ## CLI 使用方法
 
@@ -316,9 +371,9 @@ WEBUI_PORT=8080 python web_app.py
 1. **选择安装架构** — 在顶部选择拓扑模式（1dn / 1cm1dn / 2cm2dn / 3cm2dn / 3cm3dn）
 2. **填写机器信息** — 为每台节点输入 IP、SSH 端口、root 密码；勾选「异步密码」可为每台节点设置不同密码
 3. **连通性检查** — 点击「测试连接」，自动回填 hostname、操作系统、内核版本、CPU/内存/磁盘信息；集群模式下会校验各节点 OS 一致性
-4. **配置数据库参数** — 填写数据库端口、兼容模式、用户密码、目录路径等
-5. **上传安装包** — 上传 Vastbase 包、HAS 包、许可证文件（或填写 packages/ 中已有文件名）
-6. **选择安装流程** — 勾选需要执行的阶段（装前配置/核心安装/装后配置/备份配置等）
+4. **配置数据库参数** — 填写数据库端口、兼容模式、用户密码、目录路径等；用户名变化会自动联动默认安装目录
+5. **上传安装包** — 上传 Vastbase 包、HAS 包、许可证文件、OSWatcher，以及按需上传离线 YUM 源
+6. **选择安装流程** — 勾选需要执行的阶段（装前配置/核心安装/装后配置/备份配置等）；已识别 OS 时会动态显示可用 OS Patch
 7. **执行安装** — 点击「执行安装」，页面跳转到实时日志页面，支持 SSE 流式输出
 8. **查看结果** — 安装成功或失败后，失败时可下载远程日志归档
 
@@ -338,6 +393,23 @@ WEBUI_PORT=8080 python web_app.py
 
 WebUI 中勾选「异步密码」会自动将 `ROOT_PASSWORD` 输出为列表格式。
 
+### WebUI 额外行为
+
+- WebUI 会把当前表单草稿保存在浏览器本地存储，刷新页面后可恢复
+- 「生成配置」会导出与当前表单一致的 `install_config.json`
+- 页面底部版本号来自 `.version` 文件；源码仓库中的 `VERSION` 会在发布流程中写入该文件
+- 多节点场景下，如果已连接节点的操作系统或内核版本不一致，WebUI 会阻止提交安装任务
+
+### OS Patch
+
+装前阶段会根据目标 OS 自动发现并执行已注册的补丁，WebUI 默认勾选这些补丁项。当前内置补丁包括：
+
+- UOS 1070e `ping` 权限修复，解决非 root 用户无法使用 `ping` 导致 HAS 误判的问题
+- UOS 部分内核版本兼容性检查，命中已知问题范围时直接阻止继续安装
+- Ubuntu 20.04 / 22.04 / 24.04 默认 `dash` shell 切换为 `bash`
+
+这些补丁实际由代码内注册表统一管理，README 只列出当前内置项；后续新增补丁会自动出现在 WebUI。
+
 ### 生成配置文件
 
 点击「生成配置」可下载当前表单生成的 `install_config.json`，用于 CLI 执行或存档。
@@ -347,15 +419,17 @@ WebUI 中勾选「异步密码」会自动将 `ROOT_PASSWORD` 输出为列表格
 | 阶段 | 说明 | 执行范围 |
 |------|------|----------|
 | Phase 0 | 配置各节点 hostname | 所有节点 |
-| Phase 1 | 装前系统配置（关闭防火墙、设置内核参数、安装依赖包、创建用户和目录） | 所有节点 |
+| Phase 0.5 | 异步 root 密码模式下手动建立 root 互信，并补齐 host key / `/etc/hosts` | 多节点且 `ROOT_PASSWORD` 为列表 |
+| Phase 0.6 | 清理各节点 `/etc/hosts` 中旧的 hostname 冲突条目 | 多节点且 `ROOT_PASSWORD` 为字符串 |
+| Phase 1 | 装前系统配置（关闭防火墙、设置内核参数、安装依赖包、创建用户和目录、执行 OS Patch） | 所有节点 |
 | Phase 2 | 核心安装（上传解压安装包、生成 XML、gs_preinstall、gs_install） | 主节点 |
 | Phase 3 | 装后配置（环境变量、stats tmpfs、OSWatch、systemd、数据库参数、vbadmin 密码） | 所有节点 + DN 节点 |
-| Phase 4 | 备份配置（vb_probackup 初始化、定时全备/增备脚本、crontab） | DN 节点（可选） |
+| Phase 4 | 备份配置（`vb_probackup` 初始化、验证、备份脚本、crontab） | 主 DN 节点，可选；其余 DN 节点同步部署脚本 |
 
 ## 日志
 
 - CLI 模式：日志输出到控制台和 `logs/install.log`（DEBUG 级别记录所有命令输出）
-- 安装失败时自动收集远程 OM 日志并打包到本地 `logs/` 目录
+- 安装失败时自动收集远程 `vblogs`、`install.log`、相关 `*.log`、`cluster_config.xml`，并把本次配置文件一并打包到本地 `logs/` 目录
 - WebUI 模式：实时日志流式展示，失败时可下载日志归档
 
 ## 已测试通过OS
