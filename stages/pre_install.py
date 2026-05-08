@@ -364,7 +364,11 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
             self.logger.info("OS '{}' 无需补丁".format(os_id))
             return True
 
+        selected = self.config.get('_INSTALL_FLOW', {}).get('osPatches', [])
         for cls in patches:
+            if selected and cls.__name__ not in selected:
+                self.logger.info("跳过未选中的补丁: {}".format(cls.METADATA.get("name", "")))
+                continue
             patch = cls(self.ssh, self.logger)
             if not patch.apply_patch():
                 return False

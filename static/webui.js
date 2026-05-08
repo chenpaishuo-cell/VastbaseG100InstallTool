@@ -40,7 +40,9 @@ const clockRow = document.querySelector("#clockRow");
 const vipInput = document.querySelector("#vipInput");
 const cmPort = document.querySelector("#cmPort");
 const flowPostinstall = document.querySelector("#flowPostinstall");
+const flowPreinstall = document.querySelector("input[name='flowPreinstall']");
 const postFlow = document.querySelector("#postFlow");
+const osPatchFlow = document.querySelector("#osPatchFlow");
 const systemdOption = document.querySelector("#systemdOption");
 const configBtn = document.querySelector("#configBtn");
 const submitBtn = document.querySelector("#submitBtn");
@@ -71,6 +73,7 @@ function requireElement(element, selector) {
   ["#cmPort", cmPort],
   ["#flowPostinstall", flowPostinstall],
   ["#postFlow", postFlow],
+  ["#osPatchFlow", osPatchFlow],
   ["#systemdOption", systemdOption],
   ["#configBtn", configBtn],
   ["#submitBtn", submitBtn],
@@ -246,6 +249,7 @@ async function connectMachine(card) {
     result.textContent = `连接成功：${data.hostname}`;
     result.classList.add("ok");
     updatePackageFields();
+    fetchOsPatches(card);
     checkOsConsistency();
     scheduleSaveDraft();
   } catch (error) {
@@ -404,6 +408,58 @@ backupLogDir.addEventListener("input", () => userDirTouched.backupLog = true);
 flowPostinstall.addEventListener("change", () => {
   postFlow.classList.toggle("hidden", !flowPostinstall.checked);
 });
+
+flowPreinstall.addEventListener("change", () => {
+  if (!flowPreinstall.checked) osPatchFlow.classList.add("hidden");
+  else if (osPatchFlow.children.length) osPatchFlow.classList.remove("hidden");
+});
+
+// OS Patch 动态渲染
+const _osPatchCache = {};
+
+async function fetchOsPatches(card) {
+  const os = (card.dataset.os || "").toLowerCase();
+  if (!os) return;
+  if (_osPatchCache[os]) return;
+  try {
+    const resp = await fetch("/api/os-patches", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ os }),
+    });
+    const data = await resp.json();
+    if (data.ok && data.patches.length) {
+      _osPatchCache[os] = data.patches;
+      refreshOsPatchUI();
+    }
+  } catch (_) {}
+}
+
+function refreshOsPatchUI() {
+  const patchMap = new Map();
+  for (const patches of Object.values(_osPatchCache)) {
+    for (const p of patches) {
+      if (!patchMap.has(p.id)) patchMap.set(p.id, p);
+    }
+  }
+  osPatchFlow.innerHTML = "";
+  if (!patchMap.size) {
+    osPatchFlow.classList.add("hidden");
+    return;
+  }
+  for (const [id, p] of patchMap) {
+    const label = document.createElement("label");
+    label.title = p.description;
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.name = "osPatches";
+    cb.value = id;
+    cb.checked = true;
+    label.append(cb, document.createTextNode("OS Patch: " + p.name));
+    osPatchFlow.appendChild(label);
+  }
+  if (flowPreinstall.checked) osPatchFlow.classList.remove("hidden");
+}
 
 form.addEventListener("input", scheduleSaveDraft);
 form.addEventListener("change", scheduleSaveDraft);

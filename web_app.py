@@ -18,6 +18,7 @@ from flask import Flask, Response, jsonify, render_template, request, stream_wit
 from werkzeug.utils import secure_filename
 
 from core.ssh_executor import SSHExecutor
+from utils.os_patches import OS_PATCHES
 
 
 BASE_DIR = Path(__file__).parent.resolve()
@@ -99,6 +100,10 @@ def list_value(name: str):
         return value if isinstance(value, list) else []
     except json.JSONDecodeError:
         return []
+
+
+def form_list(name: str):
+    return request.form.getlist(name)
 
 
 def first_non_empty(values, default=""):
@@ -248,6 +253,7 @@ def build_runtime_config(save_uploads: bool = True):
                 "oswatch": bool_value("postOswatch"),
                 "systemd": bool_value("postSystemd"),
                 "backup": bool_value("flowBackup"),
+                "osPatches": form_list("osPatches"),
             },
         }
     )
@@ -397,7 +403,20 @@ def api_connect():
         ssh.disconnect()
 
 
-@app.route("/api/install", methods=["POST"])
+@app.route("/api/os-patches", methods=["POST"])
+def api_os_patches():
+    data = request.get_json(force=True)
+    os_name = data.get("os", "").lower()
+    patches = []
+    for key, classes in OS_PATCHES.items():
+        if key in os_name:
+            for cls in classes:
+                patches.append({
+                    "id": cls.__name__,
+                    "name": cls.METADATA.get("name", ""),
+                    "description": cls.METADATA.get("description", ""),
+                })
+    return jsonify({"ok": True, "patches": patches})@app.route("/api/install", methods=["POST"])
 def api_install():
     config = build_runtime_config()
     if not config.get("CLUSTER_IP"):
