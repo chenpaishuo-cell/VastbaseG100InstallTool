@@ -1,8 +1,6 @@
 # Vastbase G100 自动化安装工具
 
-## 快速开始
-
-### JSON 配置
+## JSON 配置项
 
 编辑 `config/install_config.json`：
 
@@ -11,26 +9,123 @@
   "CLUSTER_IP": ["192.168.1.10"],
   "ROOT_PASSWORD": "your_password",
   "USERNAME": "vastbase",
+  "GROUPNAME": "vastbase",
   "DB_PASSWORD": "your_db_password",
+  "VBADMIN_PASSWORD": "your_vbadmin_password",
   "DB_COMPATIBILITY": "A",
   "PGPORT": "5432",
+  "NODE_NAMES": [],
+  "VIP": "",
+  "SSH_PORT": "",
+  "SSH_IP_LIST": [],
+  "DATA_LISTEN_IPS": [],
   "HOME_SITE": "/home/vastbase/vasthome",
   "TOOL_SITE": "/home/vastbase/tool",
   "SOFT_SITE": "/data/soft",
+  "HAS_SITE": "/home/vastbase/has",
   "DATA_DIR": "/data",
+  "BACKUP_DIR": "/backup",
+  "IF_CHROND": "0",
   "PACKAGE_NORMAL": "packages/Vastbase-G100-xxx.tar.gz",
   "PACKAGE_HAS": "packages/HAS-G100-xxx.tar.gz",
   "LICENSE_FILE": "packages/license_file"
 }
 ```
 
-将数据库安装包放入 `packages/` 目录。
+| 键 | 必选 | 默认值 | 说明 |
+|---|---|---|---|
+| `CLUSTER_IP` | 是 | — | 集群节点 IP 列表，`["192.168.1.10"]` 单机 |
+| `ROOT_PASSWORD` | 是 | — | root 密码。字符串=所有节点相同；列表=按节点分别指定（异步模式），数量须与 `CLUSTER_IP` 一致 |
+| `USERNAME` | 否 | `vastbase` | 数据库操作系统用户名 |
+| `GROUPNAME` | 否 | `vastbase` | 数据库操作系统组名 |
+| `DB_PASSWORD` | 否 | — | 数据库用户密码 |
+| `OS_PASSWORD` | 否 | — | Linux 用户的操作系统密码 |
+| `VBADMIN_PASSWORD` | 否 | — | vbadmin 管理员密码 |
+| `DB_COMPATIBILITY` | 否 | `A` | 兼容模式：`A`=Oracle, `B`=MySQL, `PG`=PostgreSQL, `MSSQL`=SQL Server |
+| `PGPORT` | 否 | `5432` | 数据库端口 |
+| `CM_SERVER_PORT` | 否 | `15000` | CM 服务端口 |
+| `NODE_NAMES` | 否 | `[]` | 各节点 hostname 列表，数量须与 `CLUSTER_IP` 一致，为空时自动获取 |
+| `VIP` | 否 | — | 虚拟 IP（HA 模式） |
+| `SSH_PORT` | 否 | `22` | SSH 端口 |
+| `SSH_IP_LIST` | 否 | `[]` | 服务 IP 列表（多网卡场景），数量须与 `CLUSTER_IP` 一致 |
+| `DATA_LISTEN_IPS` | 否 | `[]` | 内部通信 IP 列表（多网卡场景），数量须与 `CLUSTER_IP` 一致 |
+| `HOME_SITE` | 否 | `/home/vastbase/vasthome` | 数据库 Home 目录 |
+| `TOOL_SITE` | 否 | `/home/vastbase/tool` | 工具目录 |
+| `SOFT_SITE` | 否 | `/data/soft` | 软件包目录 |
+| `HAS_SITE` | 否 | `/home/vastbase/has` | HAS 目录 |
+| `DATA_DIR` | 否 | `/data` | 数据目录 |
+| `BACKUP_DIR` | 否 | `/backup` | 备份目录 |
+| `IF_CHROND` | 否 | `0` | 是否启用时间同步：`1`=启用, `0`=禁用 |
+| `PACKAGE_NORMAL` | 是 | — | 数据库主包路径（相对 `packages/`） |
+| `PACKAGE_HAS` | 否 | — | HAS 包路径 |
+| `PACKAGE_OSWBB` | 否 | — | OSWatcher 包路径 |
+| `LICENSE_FILE` | 否 | — | License 文件路径 |
+| `YUM_REPO` | 否 | — | 本地 yum 源包路径（tar.gz） |
+
+### 安装流程控制（`_INSTALL_FLOW`）
+
+由 WebUI 表单自动生成，CLI 不直接使用。
+
+| 键 | 默认值 | 说明 |
+|---|---|---|
+| `preinstall` | `true` | 是否执行装前系统配置 |
+| `install` | `true` | 是否执行核心安装 |
+| `postinstall` | `true` | 是否执行装后配置 |
+| `standardParams` | `true` | 刷入标准化数据库参数 |
+| `statsDir` | `true` | 配置统计数据目录 |
+| `oswatch` | `true` | 部署 OSWatcher |
+| `systemd` | `false` | 配置 systemd 服务 |
+| `backup` | `false` | 配置自动备份 |
+| `osPatches` | `[]` | 要运行的 OS 补丁类名列表，为空则运行所有匹配补丁 |
+
+### 备份参数（`BACKUP`）
+
+| 键 | 默认值 | 说明 |
+|---|---|---|
+| `instance` | `BACKUP` | 备份实例名 |
+| `logDir` | `/home/vastbase/vbbackup` | 备份日志目录 |
+| `parallel` | `4` | 并行线程数 |
+| `retentionDays` | `7` | 全量备份保留天数 |
+| `fullCopies` | `2` | 全量备份保留份数 |
+| `archiveDays` | `3` | 归档日志保留天数 |
+| `compress` | `zlib` | 压缩算法：`zlib` / `lz4` / `zstd` / `none` |
+| `compressLevel` | `5` | 压缩级别 |
+
+### WebUI 隐藏字段
+
+以下由 WebUI 自动生成，不在 JSON 配置文件中：
+
+| 键 | 说明 |
+|---|---|
+| `_WEB_NODES` | WebUI 表单中每台机器的完整信息（IP/密码/多网卡等） |
+| `_DB_COMPATIBILITY_LABEL` | 兼容模式显示名（`Oracle` / `MySQL` / `PostgreSQL` / `SQL Server`） |
+| `_NTP_SERVER_IP` | NTP 服务器 IP（多节点时取最后一个节点） |
+| `_PROJECT_ROOT` | 项目根目录绝对路径 |
+
+## CLI 参数
+
+| 参数 | 必选 | 默认值 | 说明 |
+|---|---|---|---|
+| `--mode, -m` | 否 | `1dn` | 安装模式：`1dn` / `1cm1dn` / `2cm2dn` / `3cm2dn` / `3cm3dn` / `uninstall` |
+| `--config, -c` | 否 | `config/install_config.json` | 配置文件路径 |
+| `--host, -H` | 否* | 取配置首个 IP | SSH 主机地址 |
+| `--port, -P` | 否 | `22` | SSH 端口 |
+| `--user, -u` | 否 | `root` | SSH 用户名 |
+| `--password, -p` | 否* | 取配置 ROOT_PASSWORD | SSH 密码 |
+| `--skip-preinstall` | 否 | — | 跳过装前系统配置 |
+| `--skip-install` | 否 | — | 跳过核心安装 |
+| `--skip-postinstall` | 否 | — | 跳过装后配置 |
+| `--log-level` | 否 | `INFO` | 日志级别：`DEBUG` / `INFO` / `WARN` / `ERROR` |
+
+\* `--host` 和 `--password` 在使用配置文件时可省略，CLI 独立运行时通常需要指定。
+
+## 启动方式
 
 ### 在线安装（已有 Python 3.6+）
 
 ```bash
 pip install -r requirements.txt
-python main.py --config config/install_config.json --mode 1dn --password your_password
+python main.py --mode 1dn
 ```
 
 ### WebUI 模式
@@ -45,45 +140,17 @@ python web_app.py
 ### 离线部署（无外网环境）
 
 ```bash
-# 1. 准备离线依赖包（在有网机器执行）
-bash download_deps.sh
+# 1. 上传 release 包到目标机器
+scp auto-install-python-release.tar.gz root@target:/opt/
 
-# 2. 将整个 release 包上传到目标机器
-scp release.tar.gz root@target:/opt/
-
-# 3. 解压并安装离线依赖
-tar xzf release.tar.gz
+# 2. 解压并安装离线依赖
+tar xzf auto-install-python-release.tar.gz
 bash install.sh
 source venv/bin/activate
 
-# 4. 启动安装
-python main.py --config config/install_config.json --mode 1dn --password your_password
+# 3. 启动安装
+python main.py --mode 3cm3dn
 
 # 或启动 WebUI
 python web_app.py
-```
-
-### 安装模式
-
-| 模式 | 说明 |
-|------|------|
-| `1dn` | 单机 |
-| `1cm1dn` | 1 CM + 1 DN |
-| `2cm2dn` | 2 CM + 2 DN |
-| `3cm2dn` | 3 CM + 2 DN |
-| `3cm3dn` | 3 CM + 3 DN |
-
-### CLI 参数
-
-```
---config, -c    配置文件路径 (默认: config/install_config.json)
---host, -H      SSH 主机地址
---port, -P      SSH 端口 (默认: 22)
---user, -u      SSH 用户名 (默认: root)
---password, -p  SSH 密码
---mode, -m      安装模式
---skip-preinstall    跳过装前配置
---skip-install       跳过核心安装
---skip-postinstall   跳过装后配置
---log-level          日志级别 (DEBUG/INFO/WARN/ERROR)
 ```
