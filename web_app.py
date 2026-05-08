@@ -349,7 +349,11 @@ def run_install_job(job_id, config, skip_flags):
 
 @app.route("/")
 def index():
-    return render_template("index.html", base_config=load_base_config())
+    version_file = BASE_DIR / ".version"
+    version_text = ""
+    if version_file.exists():
+        version_text = version_file.read_text(encoding="utf-8").strip()
+    return render_template("index.html", base_config=load_base_config(), version_text=version_text)
 
 
 @app.route("/api/connect", methods=["POST"])

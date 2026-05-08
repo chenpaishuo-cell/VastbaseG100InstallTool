@@ -194,6 +194,10 @@
     </article>
   </template>
 
+  {% if version_text %}
+  <footer class="text-center text-gray-400 text-xs py-4 select-none">{{ version_text }}</footer>
+  {% endif %}
+
   <script>
     window.BASE_CONFIG = {{ base_config | tojson }};
   </script>

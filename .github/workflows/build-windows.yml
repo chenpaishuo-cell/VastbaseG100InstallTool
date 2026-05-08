@@ -22,6 +22,13 @@ jobs:
           pip install nuitka paramiko Flask
           pip install ordered-set zstandard
 
+      - name: Generate .version file
+        shell: pwsh
+        run: |
+          $version = (Get-Content VERSION).Trim()
+          $gitHash = "${{ github.sha }}".Substring(0, 7)
+          "Vastbase Auto Install Python by ChowDPa02K - v${version} - $gitHash" | Set-Content .version -NoNewline
+
       - name: Patch web_app.py for compiled mode
         shell: pwsh
         run: |
@@ -34,12 +41,16 @@ jobs:
           Set-Content $file $content -NoNewline
 
       - name: Build main.exe
+        shell: pwsh
         run: |
-          python -m nuitka --standalone --follow-imports --assume-yes-for-downloads --include-package=paramiko --mingw64 --lto=yes --file-version=1.0.0 main.py
+          $version = (Get-Content VERSION).Trim()
+          python -m nuitka --standalone --follow-imports --assume-yes-for-downloads --include-package=paramiko --mingw64 --lto=yes "--file-version=$version" main.py
 
       - name: Build web_app.exe
+        shell: pwsh
         run: |
-          python -m nuitka --standalone --follow-imports --assume-yes-for-downloads --include-package=flask --include-package-data=flask --include-package=paramiko --include-package=jinja2 --include-package-data=jinja2 --include-data-dir=templates=templates --include-data-dir=static=static --include-data-dir=config=config --mingw64 --lto=yes --file-version=1.0.0 --product-version=1.0.0 --product-name="Vastbase Auto Install" web_app.py
+          $version = (Get-Content VERSION).Trim()
+          python -m nuitka --standalone --follow-imports --assume-yes-for-downloads --include-package=flask --include-package-data=flask --include-package=paramiko --include-package=jinja2 --include-package-data=jinja2 --include-data-dir=templates=templates --include-data-dir=static=static --include-data-dir=config=config --mingw64 --lto=yes "--file-version=$version" "--product-version=$version" --product-name="Vastbase Auto Install" web_app.py
 
       - name: Assemble distribution
         shell: pwsh
@@ -54,7 +65,8 @@ jobs:
             "install.sh",
             "release.sh",
             "download_deps.sh",
-            "config/vb_guc_conf.sh"
+            "config/vb_guc_conf.sh",
+            ".version"
           )
           foreach ($item in $runtimeItems) {
             if (Test-Path $item) {

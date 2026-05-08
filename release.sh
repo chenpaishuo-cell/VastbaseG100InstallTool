@@ -119,6 +119,13 @@ cleanup_staging
 chmod +x "$STAGING_DIR/install.sh" 2>/dev/null || true
 chmod +x "$STAGING_DIR/main.py" "$STAGING_DIR/web_app.py" 2>/dev/null || true
 
+# Write .version with git short hash
+VERSION=$(cat "$SCRIPT_DIR/VERSION" | tr -d '[:space:]')
+GIT_HASH=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+echo "Vastbase Auto Install Python by ChowDPa02K - v${VERSION} - ${GIT_HASH}" \
+  > "$STAGING_DIR/.version"
+info "Written .version: v${VERSION} - ${GIT_HASH}"
+
 info "Creating archive: $ARCHIVE_PATH"
 tar -C "$DIST_DIR" -czf "$ARCHIVE_PATH" "$RELEASE_NAME"
 
