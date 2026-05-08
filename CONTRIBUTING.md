@@ -20,6 +20,7 @@ web_app.py         WebUI 入口（Flask），表单 → 配置 → 子进程调�
 └── utils/         通用工具
     ├── xml_generator.py   拓扑解析 + 集群 XML 生成
     ├── file_transfer.py   SFTP 文件上传
+    ├── os_patches.py      OS 发行版兼容性补丁（类注册表）
     └── logger.py          日志（控制台 + 文件，单例）
 ```
 
@@ -101,22 +102,74 @@ finally:
 
 ### OS 发行版补丁
 
-`PreInstall.OS_PATCHES` 字典注册特定 OS 的兼容性补丁：
+`utils/os_patches.py` 实现基于类的补丁系统，每个补丁继承 `OSPatchManager`，实现三个方法：
+
+| 方法 | 职责 |
+|------|------|
+| `_get_version()` | 通过 SSH 获取当前系统版本号 |
+| `check_version_affected()` | 判断当前版本是否在受影响列表中 |
+| `function()` | 具体补丁逻辑，失败时 raise |
+
+基类 `apply_patch()` 统一处理日志、版本判断、异常捕获，返回 `True`（成功或无需补丁）/ `False`（失败）。
 
 ```python
-class PreInstall:
-    OS_PATCHES = {
-        "kylin": "_patch_kylin",
-        "openeuler": "_patch_openeuler",
-    }
+# utils/os_patches.py
 
-    def _patch_kylin(self) -> bool:
-        """Kylin V10 特殊处理"""
-        ...
-        return True
+class OSPatchManager:
+    METADATA = {}  # name, description, affected_versions
+
+    def apply_patch(self): ...   # 统一流程，子类不需重写
+    def _get_version(self): ...  # 子类实现
+    def check_version_affected(self): ...  # 子类实现
+    def function(self): ...      # 子类实现，失败时 raise
+
+class UOS1070ePingPermissionFix(OSPatchManager):
+    METADATA = {
+        "name": "UOS 1070e ping权限修复",
+        "affected_versions": ["1070e"],
+    }
+    ...
+
+class UOSKernelCompatibilityCheck(OSPatchManager):
+    METADATA = { ... }
+    _E_RANGES = [...]  # e 版不兼容内核范围 (start, end)
+    _A_RANGES = [...]  # a 版不兼容内核范围 (start, end)
+    ...
+
+class UbuntuDefaultShellFix(OSPatchManager):
+    METADATA = {
+        "affected_versions": ["20.04", "22.04", "24.04"],
+    }
+    ...
+
+# 注册表：OS ID 子串 -> 补丁类列表
+OS_PATCHES = {
+    "uos": [UOS1070ePingPermissionFix, UOSKernelCompatibilityCheck],
+    "ubuntu": [UbuntuDefaultShellFix],
+}
 ```
 
-`patch_os_distribution()` 在 `run()` 最先执行，自动匹配 `os_id` 子串并调用对应方法。
+`stages/pre_install.py` 中 `patch_os_distribution()` 检测 `/etc/os-release` 的 `ID` 字段，匹配 `OS_PATCHES` 键名，逐个实例化补丁类并调用 `apply_patch()`。任何补丁失败（返回 `False`）则中止安装。
+
+#### UOS 版本检测
+
+UOS 的版本信息在 `/etc/os-version`（INI 格式）而非 `/etc/os-release`：
+
+```ini
+[Version]
+SystemName=UOS Server
+EditionName=e
+MajorVersion=20
+MinorVersion=1070
+```
+
+- `UOS1070ePingPermissionFix`：拼接 `MinorVersion + EditionName`（如 `1070e`）与 `affected_versions` 精确匹配
+- `UOSKernelCompatibilityCheck`：通过 `EditionName`（`e` / `a`）选择对应的内核不兼容范围，用 `uname -r` 获取内核版本，按 `.` 和 `-` 拆分为整数元组做范围比较
+
+#### 新增 OS 补丁
+
+1. 在 `utils/os_patches.py` 中新建类，继承 `OSPatchManager`，填写 `METADATA`，实现三个方法
+2. 将类注册到 `OS_PATCHES` 字典（键为 `/etc/os-release` 中 `ID` 的子串）
 
 ### 安装流程开关
 

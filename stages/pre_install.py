@@ -14,13 +14,6 @@ from utils.logger import get_logger
 class PreInstall:
     """装前系统配置"""
 
-    # OS 发行版补丁注册表：os_id 子串 -> 补丁方法名
-    # 后续针对特定 OS 的兼容性修补在此扩展
-    OS_PATCHES = {
-        # "kylin": "_patch_kylin",
-        # "openeuler": "_patch_openeuler",
-    }
-
     def __init__(self, ssh_executor, config: dict):
         """
         初始化装前配置
@@ -351,9 +344,8 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
         return True
 
     def patch_os_distribution(self) -> bool:
-        """检测 OS 发行版并执行已注册的兼容性补丁"""
-        if not self.OS_PATCHES:
-            return True
+        """检测 OS 发行版并执行已注册的兼容性补丁，任何补丁失败则中止"""
+        from utils.os_patches import OS_PATCHES
 
         stdout, _, code = self.ssh.execute(
             "if [ -f /etc/os-release ]; then . /etc/os-release; echo \"$ID\"; fi"
@@ -363,22 +355,19 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
             self.logger.info("无法检测 OS 发行版，跳过 OS 补丁")
             return True
 
-        matched = [(k, v) for k, v in self.OS_PATCHES.items() if k in os_id]
-        if not matched:
-            self.logger.info(f"OS '{os_id}' 无需补丁")
+        patches = []
+        for key, classes in OS_PATCHES.items():
+            if key in os_id:
+                patches.extend(classes)
+
+        if not patches:
+            self.logger.info("OS '{}' 无需补丁".format(os_id))
             return True
 
-        for key, method_name in matched:
-            method = getattr(self, method_name, None)
-            if not method or not callable(method):
-                self.logger.warning(f"OS 补丁方法 {method_name} 不存在，跳过")
-                continue
-            self.logger.info(f"执行 OS 补丁 [{key}]: {method_name}")
-            try:
-                if not method():
-                    self.logger.warning(f"OS 补丁 {method_name} 执行失败")
-            except Exception as e:
-                self.logger.error(f"OS 补丁 {method_name} 异常: {e}")
+        for cls in patches:
+            patch = cls(self.ssh, self.logger)
+            if not patch.apply_patch():
+                return False
 
         return True
 
@@ -508,7 +497,8 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
         self.logger.info("=" * 60)
 
         # 执行各个配置步骤
-        self.patch_os_distribution()
+        if not self.patch_os_distribution():
+            return False
         self.install_dependencies()
         self.check_python3()
         self.disable_firewalld()
