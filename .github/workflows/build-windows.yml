@@ -35,11 +35,11 @@ jobs:
 
       - name: Build main.exe
         run: |
-          python -m nuitka --standalone --follow-imports --assume-yes-for-downloads --include-package=paramiko --mingw64 --lto=yes main.py
+          python -m nuitka --standalone --follow-imports --assume-yes-for-downloads --include-package=paramiko --mingw64 --lto=yes --file-version=1.0.0 main.py
 
       - name: Build web_app.exe
         run: |
-          python -m nuitka --standalone --follow-imports --assume-yes-for-downloads --include-package=flask --include-package-data=flask --include-package=paramiko --include-package=jinja2 --include-package-data=jinja2 --include-data-dir=templates=templates --include-data-dir=static=static --include-data-dir=config=config --mingw64 --lto=yes --product-name="Vastbase Auto Install" web_app.py
+          python -m nuitka --standalone --follow-imports --assume-yes-for-downloads --include-package=flask --include-package-data=flask --include-package=paramiko --include-package=jinja2 --include-package-data=jinja2 --include-data-dir=templates=templates --include-data-dir=static=static --include-data-dir=config=config --mingw64 --lto=yes --file-version=1.0.0 --product-version=1.0.0 --product-name="Vastbase Auto Install" web_app.py
 
       - name: Assemble distribution
         shell: pwsh
