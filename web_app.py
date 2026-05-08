@@ -416,7 +416,10 @@ def api_os_patches():
                     "name": cls.METADATA.get("name", ""),
                     "description": cls.METADATA.get("description", ""),
                 })
-    return jsonify({"ok": True, "patches": patches})@app.route("/api/install", methods=["POST"])
+    return jsonify({"ok": True, "patches": patches})
+
+
+@app.route("/api/install", methods=["POST"])
 def api_install():
     config = build_runtime_config()
     if not config.get("CLUSTER_IP"):
