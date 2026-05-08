@@ -7,6 +7,7 @@ auto-install-python 主入口
 import argparse
 import json
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -19,7 +20,7 @@ from stages.configure_backup import ConfigureBackup
 from utils.logger import get_logger
 
 
-def collect_failed_logs(ssh, config, project_root):
+def collect_failed_logs(ssh, config, project_root, config_path=None):
     """安装失败时收集远程 OM 日志并下载到本地"""
     logger = get_logger()
     data_dir = config.get('DATA_DIR', '/data')
@@ -32,9 +33,17 @@ def collect_failed_logs(ssh, config, project_root):
     logger.info("正在收集远程安装日志...")
     ssh.execute(
         f"cd / && tar -czf {remote_archive} --ignore-failed-read "
-        f"{data_dir}/vblogs {soft_site}/install.log {xml_path} 2>/dev/null || true",
+        f"{data_dir}/vblogs {soft_site}/install.log {soft_site}/*.log {xml_path} "
+        f"2>/dev/null || true",
         timeout=120
     )
+
+    # 将本次任务的 JSON 配置也追加到归档
+    if config_path and os.path.isfile(config_path):
+        local_dir = str(Path(project_root) / 'logs')
+        Path(local_dir).mkdir(parents=True, exist_ok=True)
+        local_config = os.path.join(local_dir, f'install_config_{timestamp}.json')
+        shutil.copy2(config_path, local_config)
 
     stdout, _, code = ssh.execute(f"stat -c %s {remote_archive} 2>/dev/null || echo 0")
     if stdout.strip() == "0" or code != 0:
@@ -277,6 +286,19 @@ def main():
                 ):
                     raise RuntimeError("root 互信建立失败")
 
+            # --- Phase 0.6: 非异步多节点模式清理 /etc/hosts ---
+            elif len(cluster_ips) >= 2 and config.get('NODE_NAMES', []):
+                logger.info("\n阶段 0.6: 清理 /etc/hosts 冲突条目")
+                from utils.root_trust import sanitize_etc_hosts
+                sanitize_etc_hosts(
+                    cluster_ips,
+                    config.get('NODE_NAMES', []),
+                    connect_node,
+                    release_node,
+                    extra_ips=config.get('DATA_LISTEN_IPS', []),
+                    add_entries=False,
+                )
+
             # --- Phase 1: 装前系统配置 (all nodes) ---
             if not args.skip_preinstall:
                 # 时间同步：节点数>=2 时用最后一个节点作为 NTP server
@@ -308,7 +330,7 @@ def main():
                 logger.info(f"\n阶段 2: 核心安装流程 [主节点 {cluster_ips[0]}]")
                 if not installer.run():
                     logger.error("核心安装失败")
-                    collect_failed_logs(ssh, config, project_root)
+                    collect_failed_logs(ssh, config, project_root, config_path=args.config)
                     raise RuntimeError("核心安装失败")
             else:
                 logger.info("跳过核心安装")

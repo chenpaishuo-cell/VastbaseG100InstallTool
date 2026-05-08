@@ -10,6 +10,49 @@ gs_preinstall 无法自动创建 root 互信，需在装前手动完成。
 from utils.logger import get_logger
 
 
+def sanitize_etc_hosts(cluster_ips, hostnames, connect_node, release_node,
+                       extra_ips=None, add_entries=True):
+    """清理 /etc/hosts 中与目标 hostname 冲突的旧条目，可选添加正确映射
+
+    多节点安装前，将 /etc/hosts 中已存在的同 hostname 行注释掉，
+    避免旧条目导致 gs_preinstall pssh 解析到错误地址。
+
+    Args:
+        add_entries: True 时同时写入正确映射（异步密码模式）；
+                     False 时仅清理，由 gs_sshexkey 自动写入（同步密码模式）。
+    """
+    if not hostnames:
+        return
+
+    logger = get_logger()
+    host_ips = extra_ips if extra_ips and len(extra_ips) >= len(hostnames) else cluster_ips
+
+    for ip in cluster_ips:
+        node_ssh = connect_node(ip)
+        if not node_ssh:
+            continue
+        try:
+            for i, h in enumerate(hostnames):
+                if i >= len(host_ips):
+                    break
+                # 注释掉所有包含该 hostname 的未注释行
+                node_ssh.execute_sudo(
+                    "sed -i '/{h}/s/^\\([^#]\\)/#\\1/' /etc/hosts".format(h=h)
+                )
+                if add_entries:
+                    target_ip = host_ips[i]
+                    node_ssh.execute_sudo(
+                        "echo '{target_ip} {h}' >> /etc/hosts".format(
+                            target_ip=target_ip, h=h
+                        )
+                    )
+        finally:
+            release_node(node_ssh)
+
+    action = "清理并写入" if add_entries else "清理"
+    logger.info("/etc/hosts 已{}冲突条目（{}个节点）".format(action, len(cluster_ips)))
+
+
 def build_root_trust(cluster_ips, hostnames, connect_node, release_node, extra_ips=None):
     """在所有节点之间建立 root SSH 互信
 
@@ -96,26 +139,9 @@ def build_root_trust(cluster_ips, hostnames, connect_node, release_node, extra_i
         os.unlink(tmp_local.name)
     logger.info("root authorized_keys 已分发到所有节点")
 
-    # 4. 分发 /etc/hosts 条目（确保 hostname 可解析）
+    # 4. 分发 /etc/hosts 条目（清理旧冲突 + 添加正确映射）
     if hostnames:
-        # 多网卡用内网 IP，单网卡用公网 IP
-        host_ips = extra_ips if extra_ips and len(extra_ips) >= len(hostnames) else cluster_ips
-        for ip in cluster_ips:
-            node_ssh = connect_node(ip)
-            if not node_ssh:
-                return False
-            try:
-                for i, h in enumerate(hostnames):
-                    if i < len(host_ips):
-                        node_ssh.execute_sudo(
-                            "grep -qF '{hostname}' /etc/hosts || "
-                            "echo '{host_ip} {hostname}' >> /etc/hosts".format(
-                                host_ip=host_ips[i], hostname=h
-                            )
-                        )
-            finally:
-                release_node(node_ssh)
-        logger.info("root /etc/hosts 条目已添加到所有节点")
+        sanitize_etc_hosts(cluster_ips, hostnames, connect_node, release_node, extra_ips)
 
     # 5. Host key 验证：从 node[0] SSH 到所有地址（公网 IP + 内网 IP + hostname）
     all_targets = list(cluster_ips)
