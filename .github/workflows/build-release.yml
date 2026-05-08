@@ -1,0 +1,24 @@
+name: Build Linux Release
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Make release.sh executable
+        run: chmod +x release.sh
+
+      - name: Build release archive
+        run: bash release.sh
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vastbase-auto-install-linux
+          path: dist/*.tar.gz

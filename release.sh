@@ -30,6 +30,7 @@ INCLUDE_PATHS=(
   "web_app.py"
   "install.sh"
   "requirements.txt"
+  "README_RELEASE.md"
 )
 
 EXCLUDE_NAMES=(
