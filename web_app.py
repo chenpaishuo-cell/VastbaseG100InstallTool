@@ -310,6 +310,10 @@ def run_install_job(job_id, config, skip_flags):
     enqueue(job_id, f"[WebUI] 已生成运行配置: {config_file}\n")
     enqueue(job_id, f"[WebUI] 开始执行安装任务: {job_id}\n")
 
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
+
     try:
         process = subprocess.Popen(
             cmd,
@@ -320,6 +324,7 @@ def run_install_job(job_id, config, skip_flags):
             encoding="utf-8",
             errors="replace",
             bufsize=1,
+            env=env,
         )
         with jobs_lock:
             jobs[job_id]["process"] = process
