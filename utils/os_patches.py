@@ -89,7 +89,7 @@ class UOS1070ePingPermissionFix(OSPatchManager):
         return self.os_version in self.affected_versions
 
     def function(self):
-        stdout, _, code = self.ssh.execute("which ping 2>/dev/null")
+        stdout, _, code = self.ssh.execute("readlink -f $(which ping) 2>/dev/null")
         if code != 0 or not stdout.strip():
             raise RuntimeError("找不到 ping 二进制文件")
         ping_path = stdout.strip()
