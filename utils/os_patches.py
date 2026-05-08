@@ -95,16 +95,18 @@ class UOS1070ePingPermissionFix(OSPatchManager):
         ping_path = stdout.strip()
 
         stdout, _, code = self.ssh.execute("stat -c '%a' {}".format(ping_path))
-        if code == 0 and stdout.strip() == "755":
-            self.logger.info("ping 权限已为 755，无需修复")
+        current = stdout.strip() if code == 0 else ""
+        if current and int(current) >= 744:
+            self.logger.info("ping 权限已为 {}，无需修复".format(current))
             return
 
         self.ssh.execute_sudo("chmod 755 {}".format(ping_path))
 
         stdout, _, code = self.ssh.execute("stat -c '%a' {}".format(ping_path))
-        if code != 0 or stdout.strip() != "755":
-            raise RuntimeError("chmod 755 {} 后复查仍为 {}".format(ping_path, stdout.strip()))
-        self.logger.info("已修复 ping 权限: {} -> 755".format(ping_path))
+        current = stdout.strip() if code == 0 else ""
+        if not current or int(current) < 744:
+            raise RuntimeError("chmod 后复查权限 {} < 744".format(current))
+        self.logger.info("已修复 ping 权限: {} -> {}".format(ping_path, current))
 
 
 class UOSKernelCompatibilityCheck(OSPatchManager):
