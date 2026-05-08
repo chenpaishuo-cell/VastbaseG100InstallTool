@@ -275,7 +275,7 @@ WantedBy=multi-user.target
                                 )
                             lines.append("rm locks/lock.file")
                             private_net = '\n'.join(lines) + '\n'
-                            cmd = f"cat > {oswbb_home}/private.net << 'EOF'\n{private_net}EOF"
+                            cmd = f"cat > {oswbb_home}/private.net << 'EOF'\n{private_net}\nEOF"
                             self.ssh.execute_sudo(cmd)
                             self.ssh.execute_sudo(
                                 f"chmod +x {oswbb_home}/private.net && "

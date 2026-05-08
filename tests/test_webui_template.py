@@ -64,3 +64,52 @@ def test_resource_parsers_handle_online_cpu_and_meminfo():
     assert parse_cpu_online("0-3,8,10-11") == 7
     assert parse_cpu_online("4") == 1
     assert parse_memory_gb("MemTotal:       32878656 kB\n") == 31
+
+
+def test_config_download_preserves_hostname_slots_for_partial_changes():
+    payload = {
+        "mode": "2cm2dn",
+        "machines": (
+            '[{"ip":"192.0.2.10","port":"22","rootPassword":"a","hostname":"node1","changeHostname":true},'
+            '{"ip":"192.0.2.11","port":"22","rootPassword":"a","hostname":"node2","changeHostname":false}]'
+        ),
+        "username": "vastbase",
+        "groupname": "vastbase",
+        "dbPassword": "secret",
+        "compatibility": "PostgreSQL",
+    }
+
+    response = app.test_client().post(
+        "/api/config/download",
+        data=payload,
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 200
+    config = response.get_json()
+    assert config["NODE_NAMES"] == ["node1", ""]
+
+
+def test_config_download_preserves_multi_nic_slots_for_all_nodes():
+    payload = {
+        "mode": "2cm2dn",
+        "machines": (
+            '[{"ip":"192.0.2.10","port":"22","rootPassword":"a","multiNic":true,"serviceIp":"10.0.0.10","internalIp":"172.16.0.10"},'
+            '{"ip":"192.0.2.11","port":"22","rootPassword":"a","multiNic":true,"serviceIp":"","internalIp":""}]'
+        ),
+        "username": "vastbase",
+        "groupname": "vastbase",
+        "dbPassword": "secret",
+        "compatibility": "PostgreSQL",
+    }
+
+    response = app.test_client().post(
+        "/api/config/download",
+        data=payload,
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 200
+    config = response.get_json()
+    assert config["SSH_IP_LIST"] == ["10.0.0.10", ""]
+    assert config["DATA_LISTEN_IPS"] == ["172.16.0.10", ""]

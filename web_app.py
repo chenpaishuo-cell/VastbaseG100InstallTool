@@ -113,6 +113,31 @@ def first_non_empty(values, default=""):
     return default
 
 
+def normalized_hostname_list(machines):
+    hostnames = []
+    changed = False
+    for machine in machines:
+        hostname = machine.get("hostname", "").strip()
+        if machine.get("changeHostname") and hostname:
+            changed = True
+            hostnames.append(hostname)
+        else:
+            hostnames.append("")
+    return hostnames if changed else []
+
+
+def normalized_multi_nic_list(machines, key):
+    values = []
+    any_multi = False
+    for machine in machines:
+        if machine.get("multiNic"):
+            any_multi = True
+            values.append(machine.get(key, "").strip())
+        else:
+            values.append("")
+    return values if any_multi else []
+
+
 def parse_cpu_online(raw: str) -> int:
     """Parse Linux /sys/devices/system/cpu/online format, e.g. 0-3,8."""
     total = 0
@@ -185,21 +210,9 @@ def build_runtime_config(save_uploads: bool = True):
     ips = [m.get("ip", "").strip() for m in machines if m.get("ip", "").strip()]
     ports = [m.get("port", "").strip() for m in machines if m.get("port", "").strip()]
     passwords = [m.get("rootPassword", "") for m in machines if m.get("rootPassword")]
-    hostnames = [
-        m.get("hostname", "").strip()
-        for m in machines
-        if m.get("changeHostname") and m.get("hostname", "").strip()
-    ]
-    ssh_ip_list = [
-        m.get("serviceIp", "").strip()
-        for m in machines
-        if m.get("multiNic") and m.get("serviceIp", "").strip()
-    ]
-    data_listen_ips = [
-        m.get("internalIp", "").strip()
-        for m in machines
-        if m.get("multiNic") and m.get("internalIp", "").strip()
-    ]
+    hostnames = normalized_hostname_list(machines)
+    ssh_ip_list = normalized_multi_nic_list(machines, "serviceIp")
+    data_listen_ips = normalized_multi_nic_list(machines, "internalIp")
 
     username = request.form.get("username", "vastbase").strip() or "vastbase"
     data_dir = request.form.get("dataDir", "/data").strip() or "/data"
@@ -513,7 +526,11 @@ def download_logs(job_id):
     path = job["log_archive"]
     if not os.path.exists(path):
         return "日志文件已清理", 404
-    return send_file(path, as_attachment=True, download_name=os.path.basename(path))
+    return send_file(
+        path,
+        as_attachment=True,
+        attachment_filename=os.path.basename(path),
+    )
 
 
 if __name__ == "__main__":

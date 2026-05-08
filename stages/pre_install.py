@@ -261,7 +261,7 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
                         "enabled=1\n"
                         "gpgcheck=0\n"
                     )
-                    cmd = f"cat > /etc/yum.repos.d/vastbase.repo << 'EOF'\n{repo_content}EOF"
+                    cmd = f"cat > /etc/yum.repos.d/vastbase.repo << 'EOF'\n{repo_content}\nEOF"
                     self.ssh.execute_sudo(cmd)
                     self.ssh.execute_sudo("yum clean all")
                     self.logger.info(f"本地 yum 源已配置 ({os_id} {arch})")
@@ -475,7 +475,7 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
                 "logdir /var/log/chrony\n"
             )
 
-        cmd = f"cat > {chrony_conf} << 'EOF'\n{content}EOF"
+        cmd = f"cat > {chrony_conf} << 'EOF'\n{content}\nEOF"
         self.ssh.execute_sudo(cmd)
 
         self.ssh.execute_sudo("systemctl enable chronyd")
