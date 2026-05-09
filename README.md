@@ -448,3 +448,4 @@ WebUI 中勾选「异步密码」会自动将 `ROOT_PASSWORD` 输出为列表格
 |Rocky Linux 9.7 Aliyun|x86_64|
 |CentOS Stream 9 Aliyun|x86_64|
 |Ubuntu 26.04|x86_64|
+|UOS Server V20 1070e|x86_64|
