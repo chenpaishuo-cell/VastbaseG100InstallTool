@@ -136,6 +136,7 @@ function renderMachines() {
     card.dataset.os = old.os || "";
     card.dataset.version = old.version || "";
     card.dataset.packageManager = old.packageManager || "";
+    card.dataset.pkgEcosystem = old.pkgEcosystem || "";
 
     const multi = node.querySelector(".machine-multi");
     const nicFields = node.querySelector(".nic-fields");
@@ -194,6 +195,7 @@ function collectMachines() {
     os: card.dataset.os || "",
     version: card.dataset.version || "",
     packageManager: card.dataset.packageManager || "",
+    pkgEcosystem: card.dataset.pkgEcosystem || "",
     cpuCores: card.dataset.cpuCores || "",
     memoryGb: card.dataset.memoryGb || "",
     diskInfo: parseDatasetJson(card.dataset.diskInfo),
@@ -238,6 +240,7 @@ async function connectMachine(card) {
     card.dataset.os = data.os;
     card.dataset.version = data.version;
     card.dataset.packageManager = data.packageManager;
+    card.dataset.pkgEcosystem = data.pkgEcosystem || "";
     card.dataset.cpuCores = data.cpuCores || "";
     card.dataset.memoryGb = data.memoryGb || "";
     card.dataset.diskInfo = JSON.stringify(data.diskInfo || null);

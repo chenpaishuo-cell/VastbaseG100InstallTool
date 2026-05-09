@@ -226,48 +226,101 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
         return True
     
     def install_dependencies(self) -> bool:
-        """安装依赖包 (yum install)"""
-        self.logger.info("开始安装依赖包...")
+        """安装依赖包（根据 PKG_ECOSYSTEM 选择 yum 或 apt）"""
+        ecosystem = self.config.get('PKG_ECOSYSTEM', '') or self._detect_ecosystem()
+        self.logger.info("开始安装依赖包 (ecosystem={})...".format(ecosystem))
 
-        # 配置本地 yum 源
-        yum_repo = self.config.get('YUM_REPO', '')
-        if yum_repo:
-            self.logger.info("配置本地 yum 源...")
-            local_path = yum_repo
-            remote_pkg = '/tmp/yum_repo.tar.gz'
+        # 配置本地 yum 源（仅 rpm 系）
+        if ecosystem in ('rpm', 'rhel'):
+            self._setup_yum_repo()
 
-            if self.file_transfer.check_local_file(local_path):
-                success, msg = self.file_transfer.upload(local_path, remote_pkg)
-                if not success:
-                    self.logger.warning(f"yum 源包上传失败: {msg}")
+        packages = self._get_package_list(ecosystem)
+        if not packages:
+            self.logger.warning("不支持的包管理体系: {}".format(ecosystem))
+            self.results['dependencies'] = True
+            return True
+
+        install_cmd, check_cmd = self._get_pkg_commands(ecosystem)
+        failed_packages = []
+
+        for package in packages:
+            stdout, stderr, code = self.ssh.execute(check_cmd.format(package))
+            if code != 0:
+                self.logger.info("正在安装依赖包: {}".format(package))
+                stdout, stderr, code = self.ssh.execute_sudo(
+                    install_cmd.format(package), timeout=300
+                )
+                if code != 0:
+                    self.logger.error("依赖包 {} 安装失败".format(package))
+                    failed_packages.append(package)
                 else:
-                    self.ssh.execute_sudo('rm -rf /opt/vastbase.repo')
-                    if local_path.endswith('.tar.gz') or local_path.endswith('.tgz'):
-                        self.ssh.execute_sudo(f'tar -zxf {remote_pkg} -C /opt')
-                    else:
-                        self.ssh.execute_sudo(f'tar -xf {remote_pkg} -C /opt')
-                    self.ssh.execute_sudo(f'rm -f {remote_pkg}')
+                    self.logger.info("依赖包 {} 安装成功".format(package))
+            else:
+                self.logger.debug("依赖包 {} 已安装".format(package))
 
-                    # 检测 OS 和架构
-                    stdout, _, _ = self.ssh.execute("cat /etc/os-release | grep '^ID=' | cut -d= -f2")
-                    os_id = stdout.strip().strip('"') or 'centos'
-                    stdout, _, _ = self.ssh.execute("uname -m")
-                    arch = stdout.strip() or 'x86_64'
+        if failed_packages:
+            self.logger.warning("有 {} 个依赖包安装失败".format(len(failed_packages)))
+            return False
 
-                    repo_content = (
-                        "[vastbase]\n"
-                        f"name=Vastbase G100 for {os_id} {arch}\n"
-                        "baseurl=file:///opt/vastbase.repo\n"
-                        "enabled=1\n"
-                        "gpgcheck=0\n"
-                    )
-                    cmd = f"cat > /etc/yum.repos.d/vastbase.repo << 'EOF'\n{repo_content}\nEOF"
-                    self.ssh.execute_sudo(cmd)
-                    self.ssh.execute_sudo("yum clean all")
-                    self.logger.info(f"本地 yum 源已配置 ({os_id} {arch})")
+        self.logger.info("依赖包安装完成")
+        self.results['dependencies'] = True
+        return True
 
-        # 基础依赖包列表
-        packages = [
+    def _detect_ecosystem(self):
+        """自动检测包管理体系"""
+        stdout, _, code = self.ssh.execute("command -v apt-get")
+        if code == 0:
+            return "deb"
+        stdout, _, code = self.ssh.execute("command -v dnf")
+        if code == 0:
+            return "rhel"
+        stdout, _, code = self.ssh.execute("command -v yum")
+        if code == 0:
+            return "rpm"
+        return "rpm"
+
+    def _setup_yum_repo(self):
+        """配置本地 yum 源（rpm 系专用）"""
+        yum_repo = self.config.get('YUM_REPO', '')
+        if not yum_repo:
+            return
+        self.logger.info("配置本地 yum 源...")
+        local_path = yum_repo
+        remote_pkg = '/tmp/yum_repo.tar.gz'
+
+        if self.file_transfer.check_local_file(local_path):
+            success, msg = self.file_transfer.upload(local_path, remote_pkg)
+            if not success:
+                self.logger.warning("yum 源包上传失败: {}".format(msg))
+            else:
+                self.ssh.execute_sudo('rm -rf /opt/vastbase.repo')
+                if local_path.endswith('.tar.gz') or local_path.endswith('.tgz'):
+                    self.ssh.execute_sudo('tar -zxf {} -C /opt'.format(remote_pkg))
+                else:
+                    self.ssh.execute_sudo('tar -xf {} -C /opt'.format(remote_pkg))
+                self.ssh.execute_sudo('rm -f {}'.format(remote_pkg))
+
+                stdout, _, _ = self.ssh.execute("cat /etc/os-release | grep '^ID=' | cut -d= -f2")
+                os_id = stdout.strip().strip('"') or 'centos'
+                stdout, _, _ = self.ssh.execute("uname -m")
+                arch = stdout.strip() or 'x86_64'
+
+                repo_content = (
+                    "[vastbase]\n"
+                    "name=Vastbase G100 for {} {}\n"
+                    "baseurl=file:///opt/vastbase.repo\n"
+                    "enabled=1\n"
+                    "gpgcheck=0\n"
+                ).format(os_id, arch)
+                cmd = "cat > /etc/yum.repos.d/vastbase.repo << 'EOF'\n{}\nEOF".format(repo_content)
+                self.ssh.execute_sudo(cmd)
+                self.ssh.execute_sudo("yum clean all")
+                self.logger.info("本地 yum 源已配置 ({} {})".format(os_id, arch))
+
+    @staticmethod
+    def _get_package_list(ecosystem):
+        """返回对应生态的依赖包列表"""
+        RPM_PACKAGES = [
             "python3", "policycoreutils", "bc",
             "zlib-devel", "libaio", "libuuid", "krb5-libs", "libicu",
             "libxslt", "tcl", "perl", "openldap", "pam", "openssl-devel",
@@ -276,33 +329,33 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
             "gcc", "net-tools", "gdb", "fio", "perf", "iotop", "sysstat",
             "procps-ng", "iproute", "lsof", "dmidecode", "traceroute",
         ]
-        
-        failed_packages = []
-        
-        for package in packages:
-            # 检查是否已安装
-            stdout, stderr, code = self.ssh.execute(f"yum list installed {package}")
-            
-            if code != 0:
-                # 安装包
-                self.logger.info(f"正在安装依赖包: {package}")
-                stdout, stderr, code = self.ssh.execute_sudo(f"yum install -y {package}", timeout=300)
-                
-                if code != 0:
-                    self.logger.error(f"依赖包 {package} 安装失败")
-                    failed_packages.append(package)
-                else:
-                    self.logger.info(f"依赖包 {package} 安装成功")
-            else:
-                self.logger.debug(f"依赖包 {package} 已安装")
-        
-        if failed_packages:
-            self.logger.warning(f"有 {len(failed_packages)} 个依赖包安装失败")
-            return False
-        
-        self.logger.info("依赖包安装完成")
-        self.results['dependencies'] = True
-        return True
+        RHEL_EXTRA = ["redhat-lsb-core"]
+        DEB_PACKAGES = [
+            "python3", "policycoreutils", "bc",
+            "zlib1g-dev", "libaio1t64", "libaio-dev",
+            "uuid-dev", "libkrb5-dev", "libicu-dev",
+            "libxslt1-dev", "tcl", "perl",
+            "libldap2-dev", "libpam0g-dev", "libssl-dev",
+            "libxml2-dev", "flex", "bison",
+            "libncurses-dev", "libc6-dev", "patch",
+            "libreadline-dev", "expect", "bzip2",
+            "gcc", "net-tools", "gdb", "fio", "iotop", "sysstat",
+            "procps", "iproute2", "lsof", "dmidecode", "traceroute",
+        ]
+        if ecosystem == 'rpm':
+            return RPM_PACKAGES
+        if ecosystem == 'rhel':
+            return RPM_PACKAGES + RHEL_EXTRA
+        if ecosystem == 'deb':
+            return DEB_PACKAGES
+        return []
+
+    @staticmethod
+    def _get_pkg_commands(ecosystem):
+        """返回 (install_cmd, check_cmd)，用 {} 占位包名"""
+        if ecosystem == 'deb':
+            return "apt-get install -y {}", "dpkg -s {}"
+        return "yum install -y {}", "yum list installed {}"
     
     def check_python3(self) -> bool:
         """检查 Python3 环境"""

@@ -272,6 +272,11 @@ def build_runtime_config(save_uploads: bool = True):
         }
     )
 
+    # Auto-derive PKG_ECOSYSTEM from connected machines
+    ecosystems = [m.get("pkgEcosystem", "") for m in machines if m.get("pkgEcosystem")]
+    if ecosystems:
+        config["PKG_ECOSYSTEM"] = ecosystems[0]
+
     upload_map = {
         "dbPackage": "PACKAGE_NORMAL",
         "hasPackage": "PACKAGE_HAS",
@@ -402,6 +407,11 @@ def api_connect():
         )
         kernel, _, _ = ssh.execute("uname -r")
         pkg, _, _ = ssh.execute("command -v yum >/dev/null 2>&1 && echo yum || (command -v dnf >/dev/null 2>&1 && echo yum || echo other)")
+        ecosystem, _, _ = ssh.execute(
+            "command -v apt-get >/dev/null 2>&1 && echo deb "
+            "|| (command -v yum >/dev/null 2>&1 && echo rpm "
+            "|| (command -v dnf >/dev/null 2>&1 && echo rpm || echo other))"
+        )
         resources = get_host_resources(ssh)
         return jsonify(
             {
@@ -410,6 +420,7 @@ def api_connect():
                 "os": os_info.strip() or "Linux",
                 "version": kernel.strip(),
                 "packageManager": pkg.strip(),
+                "pkgEcosystem": ecosystem.strip(),
                 **resources,
             }
         )

@@ -29,6 +29,7 @@
   "PACKAGE_OSWBB": "packages/oswbb840_v4.3.tar",
   "LICENSE_FILE": "packages/Vastbase_G100_license_20260531",
   "YUM_REPO": "",
+  "PKG_ECOSYSTEM": "",
 
   "IF_CHROND": "0",
 
