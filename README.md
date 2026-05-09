@@ -40,7 +40,7 @@ auto-install-python/
 
 ### 前提条件
 
-- 目标机器：CentOS 7/8、Kylin V10、openEuler、Rocky Linux 等 Linux 发行版
+- 目标机器：CentOS 7/8、Kylin V10、openEuler、Rocky Linux、Ubuntu、Debian、UOS 等 Linux 发行版
 - 已安装 `python3`（3.6 ~ 3.9）和 `tar`
 - 拥有 root 权限
 - 运行本工具的机器需要通过 SSH 连接到所有目标节点
@@ -242,7 +242,7 @@ pip download \
 | `CLUSTER_IP` | 集群节点 IP 列表（单机填一个） | `["127.0.0.1"]` |
 | `NODE_NAMES` | 各节点 hostname，空则自动获取 | `[]` |
 | `VIP` | 集群浮动 IP，多 DN 架构可用 | `""` |
-| `SSH_PORT` | 写入 XML 的节点 SSH 端口 | `""` |
+| `SSH_PORT` | 写入 XML 的节点 SSH 端口，WebUI 同时传递给 CLI `-P` | `""` |
 | `SSH_IP_LIST` | 多网卡场景的 SSH/业务 IP 列表 | `[]` |
 | `DATA_LISTEN_IPS` | 多网卡场景的内部通信 IP 列表 | `[]` |
 | `ROOT_PASSWORD` | root SSH 密码（字符串或列表，见下文） | - |
@@ -411,7 +411,7 @@ WebUI 中勾选「异步密码」会自动将 `ROOT_PASSWORD` 输出为列表格
 
 - UOS 1070e `ping` 权限修复，解决非 root 用户无法使用 `ping` 导致 HAS 误判的问题
 - UOS 部分内核版本兼容性检查，命中已知问题范围时直接阻止继续安装
-- Ubuntu 20.04 / 22.04 / 24.04 默认 `dash` shell 切换为 `bash`
+- Ubuntu 默认 `dash` shell 切换为 `bash`
 - Debian/Ubuntu x86_64 下 HAS `checkaio()` 路径修复，解决 `gs_preinstall` libaio 检查失败
 
 这些补丁实际由代码内注册表统一管理，README 只列出当前内置项；后续新增补丁会自动出现在 WebUI。
@@ -428,6 +428,7 @@ WebUI 中勾选「异步密码」会自动将 `ROOT_PASSWORD` 输出为列表格
 | Phase 0.5 | 手动建立 root 互信，并补齐 host key / `/etc/hosts` | 多节点且 `ROOT_PASSWORD` 为列表，或 `PKG_ECOSYSTEM` 为 `deb` |
 | Phase 0.6 | 清理各节点 `/etc/hosts` 中旧的 hostname 冲突条目 | 多节点且 `ROOT_PASSWORD` 为字符串 |
 | Phase 1 | 装前系统配置（关闭防火墙、设置内核参数、安装依赖包、创建用户和目录、执行 OS Patch） | 所有节点 |
+| Phase 1.5 | 手动建立 dbuser SSH 互信（规避 deb 生态 `gs_sshexkey` 兼容问题） | 集群且 `PKG_ECOSYSTEM` 为 `deb` |
 | Phase 2 | 核心安装（上传解压安装包、生成 XML、gs_preinstall、gs_install） | 主节点 |
 | Phase 3 | 装后配置（环境变量、stats tmpfs、OSWatch、systemd、数据库参数、vbadmin 密码） | 所有节点 + DN 节点 |
 | Phase 4 | 备份配置（`vb_probackup` 初始化、验证、备份脚本、crontab） | 主 DN 节点，可选；其余 DN 节点同步部署脚本 |

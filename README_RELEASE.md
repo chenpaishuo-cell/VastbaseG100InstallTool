@@ -48,7 +48,7 @@
 | `CM_SERVER_PORT` | 否 | `15000` | CM 服务端口 |
 | `NODE_NAMES` | 否 | `[]` | 各节点 hostname 列表，数量须与 `CLUSTER_IP` 一致，为空时自动获取 |
 | `VIP` | 否 | — | 虚拟 IP（HA 模式） |
-| `SSH_PORT` | 否 | `22` | SSH 端口 |
+| `SSH_PORT` | 否 | `22` | SSH 端口，同时写入 XML 和 CLI `-P` |
 | `SSH_IP_LIST` | 否 | `[]` | 服务 IP 列表（多网卡场景），数量须与 `CLUSTER_IP` 一致 |
 | `DATA_LISTEN_IPS` | 否 | `[]` | 内部通信 IP 列表（多网卡场景），数量须与 `CLUSTER_IP` 一致 |
 | `HOME_SITE` | 否 | `/home/vastbase/vasthome` | 数据库 Home 目录 |
@@ -81,6 +81,19 @@
 | `systemd` | `false` | 配置 systemd 服务 |
 | `backup` | `false` | 配置自动备份 |
 | `osPatches` | `[]` | 要运行的 OS 补丁类名列表，为空则运行所有匹配补丁 |
+
+### 安装流程阶段
+
+| 阶段 | 触发条件 | 说明 |
+|---|---|---|
+| Phase 0 | 始终 | 配置各节点 hostname |
+| Phase 0.5 | 多节点 + 异步密码或 deb 生态 | 手动建立 root SSH 互信 |
+| Phase 0.6 | 多节点 + 同步密码 | 清理 `/etc/hosts` 冲突条目 |
+| Phase 1 | 始终 | 装前系统配置（防火墙、内核参数、依赖包、用户、OS Patch） |
+| Phase 1.5 | 集群 + deb 生态 | 手动建立 dbuser SSH 互信（规避 `gs_sshexkey` 兼容问题） |
+| Phase 2 | 始终 | 核心安装（解压、XML、gs_preinstall、gs_install） |
+| Phase 3 | 始终 | 装后配置（环境变量、stats、OSWatch、systemd、数据库参数、vbadmin） |
+| Phase 4 | `_INSTALL_FLOW.backup=true` | 备份配置（`vb_probackup`、crontab） |
 
 ### 备份参数（`BACKUP`）
 
