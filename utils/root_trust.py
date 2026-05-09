@@ -196,7 +196,6 @@ def build_dbuser_trust(cluster_ips, hostnames, connect_node, release_node,
 
     logger = get_logger()
     ssh_dir = "/home/{}/.ssh".format(username)
-    home_dir = "/home/{}".format(username)
 
     # 1. 所有节点生成 dbuser SSH 密钥
     for ip in cluster_ips:

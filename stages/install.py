@@ -423,10 +423,7 @@ REF_PREFIX="{ref_prefix}"
                 isinstance(self.config.get('ROOT_PASSWORD', ''), list)
                 or self.config.get('PKG_ECOSYSTEM') == 'deb'
             ),
-            skip_user_trust=(
-                isinstance(self.config.get('ROOT_PASSWORD', ''), list)
-                or self.config.get('PKG_ECOSYSTEM') == 'deb'
-            ),
+            skip_user_trust=self.config.get('PKG_ECOSYSTEM') == 'deb',
             timeout=600
         )
 
