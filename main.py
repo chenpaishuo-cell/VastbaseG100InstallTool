@@ -273,9 +273,11 @@ def main():
             if not installer.configure_hostname():
                 raise RuntimeError("主机名配置失败")
 
-            # --- Phase 0.5: 异步密码模式下手动建立 root 互信 ---
-            if isinstance(root_pw, list) and len(cluster_ips) >= 2:
-                logger.info("\n阶段 0.5: 异步 root 密码模式，手动建立 root 互信")
+            # --- Phase 0.5: 异步密码模式或 deb 生态系统下手动建立 root 互信 ---
+            _force_manual_trust = isinstance(root_pw, list) or config.get('PKG_ECOSYSTEM') == 'deb'
+            if _force_manual_trust and len(cluster_ips) >= 2:
+                reason = "deb 生态系统" if config.get('PKG_ECOSYSTEM') == 'deb' else "异步 root 密码模式"
+                logger.info("\n阶段 0.5: {}，手动建立 root 互信".format(reason))
                 from utils.root_trust import build_root_trust
                 if not build_root_trust(
                     cluster_ips,

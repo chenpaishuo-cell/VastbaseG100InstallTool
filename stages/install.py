@@ -419,7 +419,10 @@ REF_PREFIX="{ref_prefix}"
             root_password=_first_root_pw(self.config),
             os_password=self.config.get('OS_PASSWORD', ''),
             is_cluster=(self.dn_count > 1),
-            skip_root_trust=isinstance(self.config.get('ROOT_PASSWORD', ''), list),
+            skip_root_trust=(
+                isinstance(self.config.get('ROOT_PASSWORD', ''), list)
+                or self.config.get('PKG_ECOSYSTEM') == 'deb'
+            ),
             timeout=600
         )
 
