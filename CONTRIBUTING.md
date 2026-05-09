@@ -265,3 +265,4 @@ try:
 - **资源释放**：dbuser SSH 会话用 `try/finally close()` 包裹
 - **日志**：使用 `get_logger()` 单例，`self.logger.info/warning/error`
 - **命令执行**：优先用 `CommandRunner` 封装方法，其次用 `ssh.execute_sudo()`，避免裸字符串拼接 sudo
+- **SSH 命令结果捕获与调试日志**：所有 `ssh.execute()` / `ssh.execute_sudo()` 调用必须完整接收 `(stdout, stderr, code)` 三个返回值，不得使用 `_` 丢弃。紧跟调用后使用 `self.logger.debug()` 完整记录命令标签、返回码、stdout 和 stderr，禁止截断。格式示例：`self.logger.debug("[标签] rc={} stdout={} stderr={}".format(code, stdout.strip(), stderr.strip()))`。此规则适用于全平台所有模块，不限于 os_patches

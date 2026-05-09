@@ -41,20 +41,45 @@ class PreInstall:
         }
     
     def disable_firewalld(self) -> bool:
-        """关闭防火墙"""
+        """关闭防火墙（firewalld / ufw）"""
         self.logger.info("开始配置防火墙...")
-        
-        # 检查防火墙状态
-        stdout, stderr, code = self.ssh.execute("systemctl is-active firewalld")
-        
-        if code == 0 and "active" in stdout:
-            # 停止并禁用防火墙
-            self.ssh.execute_sudo("systemctl stop firewalld.service")
-            self.ssh.execute_sudo("systemctl disable firewalld.service")
-            self.logger.info("防火墙已停止并禁用")
-        else:
-            self.logger.info("防火墙未运行，无需操作")
-        
+
+        found = False
+
+        # 检查 firewalld
+        stdout, stderr, code = self.ssh.execute("command -v firewall-cmd")
+        self.logger.debug("[check firewalld] rc={} stdout={} stderr={}".format(
+            code, stdout.strip(), stderr.strip()))
+        if code == 0:
+            found = True
+            stdout, stderr, code = self.ssh.execute("systemctl is-active firewalld")
+            self.logger.debug("[firewalld active] rc={} stdout={} stderr={}".format(
+                code, stdout.strip(), stderr.strip()))
+            if code == 0 and "active" in stdout:
+                self.ssh.execute_sudo("systemctl stop firewalld.service")
+                self.ssh.execute_sudo("systemctl disable firewalld.service")
+                self.logger.info("firewalld 已停止并禁用")
+            else:
+                self.logger.info("firewalld 未运行，无需操作")
+
+        # 检查 ufw
+        stdout, stderr, code = self.ssh.execute("command -v ufw")
+        self.logger.debug("[check ufw] rc={} stdout={} stderr={}".format(
+            code, stdout.strip(), stderr.strip()))
+        if code == 0:
+            found = True
+            stdout, stderr, code = self.ssh.execute("ufw status")
+            self.logger.debug("[ufw status] rc={} stdout={} stderr={}".format(
+                code, stdout.strip(), stderr.strip()))
+            if "active" in stdout.lower():
+                self.ssh.execute_sudo("ufw disable")
+                self.logger.info("ufw 已禁用")
+            else:
+                self.logger.info("ufw 未启用，无需操作")
+
+        if not found:
+            self.logger.warning("未检测到 firewalld 或 ufw，跳过防火墙配置")
+
         self.results['firewalld'] = True
         return True
     
