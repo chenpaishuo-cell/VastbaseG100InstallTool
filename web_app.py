@@ -545,11 +545,18 @@ def download_logs(job_id):
     path = job["log_archive"]
     if not os.path.exists(path):
         return "日志文件已清理", 404
-    return send_file(
-        path,
-        as_attachment=True,
-        attachment_filename=os.path.basename(path),
-    )
+    try:
+        return send_file(
+            path,
+            as_attachment=True,
+            download_name=os.path.basename(path),
+        )
+    except TypeError:
+        return send_file(
+            path,
+            as_attachment=True,
+            attachment_filename=os.path.basename(path),
+        )
 
 
 if __name__ == "__main__":

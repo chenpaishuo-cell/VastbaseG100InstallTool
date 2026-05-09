@@ -178,8 +178,15 @@ class ConfigureBackup:
 
     # ---- helpers ----
 
+    def _dbuser_cmd(self, cmd, timeout=None):
+        """通过 dbuser SSH 执行命令，自动 source 环境变量"""
+        wrapped = "source ~/.Vastbase 2>/dev/null; source ~/.bashrc 2>/dev/null; {}".format(cmd)
+        if timeout:
+            return self.dbuser_ssh.execute(wrapped, timeout=timeout)
+        return self.dbuser_ssh.execute(wrapped)
+
     def _check_command(self, name: str) -> bool:
-        stdout, _, code = self.dbuser_ssh.execute(f"command -v {name}")
+        stdout, _, code = self._dbuser_cmd("command -v {}".format(name))
         return code == 0 and bool(stdout.strip())
 
     # ---- steps ----
@@ -199,12 +206,12 @@ class ConfigureBackup:
 
         # remove old backup instance if vb_probackup is available
         if self._check_command("vb_probackup"):
-            stdout, _, _ = self.dbuser_ssh.execute(
+            stdout, _, _ = self._dbuser_cmd(
                 f'vb_probackup show -B "{self.backup_dir}" --instance "{self.instance_name}"'
             )
             if "does not exist" not in stdout and "ERROR" not in stdout:
                 self.logger.info(f"删除旧备份实例: {self.instance_name}")
-                self.dbuser_ssh.execute(
+                self._dbuser_cmd(
                     f'vb_probackup del-instance -B "{self.backup_dir}" --instance "{self.instance_name}"'
                 )
 
@@ -239,12 +246,12 @@ class ConfigureBackup:
             self.logger.error(f"数据库数据目录不存在: {self.vastdata_path}")
             return False
 
-        _, stderr, code = self.dbuser_ssh.execute(f'vb_probackup init -B "{self.backup_dir}"')
+        _, stderr, code = self._dbuser_cmd(f'vb_probackup init -B "{self.backup_dir}"')
         if code != 0:
             self.logger.error(f"初始化备份目录失败: {stderr}")
             return False
 
-        _, stderr, code = self.dbuser_ssh.execute(
+        _, stderr, code = self._dbuser_cmd(
             f'vb_probackup add-instance -B "{self.backup_dir}" -D "{self.vastdata_path}" --instance "{self.instance_name}"'
         )
         if code != 0:
@@ -267,7 +274,7 @@ class ConfigureBackup:
                 f'vb_guc reload {node_flag} -c "archive_dest = \'{archive_dest}\'"',
                 f'vb_guc reload {node_flag} -c "enable_cbm_tracking = on"',
             ]:
-                _, stderr, code = self.dbuser_ssh.execute(f"source ~/.Vastbase && {guc_cmd}", timeout=120)
+                _, stderr, code = self._dbuser_cmd(guc_cmd, timeout=120)
                 if code != 0:
                     self.logger.error(f"vb_guc 命令失败: {guc_cmd} -> {stderr}")
                     return False
@@ -300,7 +307,7 @@ class ConfigureBackup:
             self.logger.warning("vb_probackup 未找到，跳过备份验证")
             return True
 
-        _, stderr, code = self.dbuser_ssh.execute(
+        _, stderr, code = self._dbuser_cmd(
             f'vb_probackup backup -B "{self.backup_dir}" --instance "{self.instance_name}" '
             f'-d vastbase -p {self.pgport} -b full -j {self.job_num}',
             timeout=600,
@@ -309,7 +316,7 @@ class ConfigureBackup:
             self.logger.error(f"全备验证失败: {stderr}")
             return False
 
-        _, stderr, code = self.dbuser_ssh.execute(
+        _, stderr, code = self._dbuser_cmd(
             f'vb_probackup backup -B "{self.backup_dir}" --instance "{self.instance_name}" '
             f'-d vastbase -p {self.pgport} -b ptrack -j {self.job_num}',
             timeout=600,
@@ -368,7 +375,7 @@ class ConfigureBackup:
     def show_backup_result(self) -> bool:
         if self._check_command("vb_probackup"):
             self.logger.info("当前备份信息:")
-            stdout, _, _ = self.dbuser_ssh.execute(
+            stdout, _, _ = self._dbuser_cmd(
                 f'vb_probackup show -B "{self.backup_dir}" --instance "{self.instance_name}"'
             )
             for line in stdout.strip().splitlines():
