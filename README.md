@@ -260,7 +260,7 @@ pip download \
 | `PACKAGE_HAS` | HAS 安装包路径 | - |
 | `PACKAGE_OSWBB` | OSWatcher 安装包路径 | - |
 | `LICENSE_FILE` | 许可证文件路径（空则使用临时许可证） | - |
-| `YUM_REPO` | 离线 YUM 源文件路径，供 WebUI 上传/生成配置 | `""` |
+| `YUM_REPO` | 离线镜像源包路径（tar.gz），结构见下方 | `""` |
 | `PKG_ECOSYSTEM` | 包管理体系：`rpm`/`rhel`/`deb`，空则自动检测 | `""` |
 | `IF_CHROND` | 是否使用本地时钟：`1`=是，`0`=否 | `0` |
 
@@ -292,6 +292,28 @@ pip download \
 | `BACKUP.archiveDays` | WAL 保留深度/天数 | `3` |
 | `BACKUP.compress` | 压缩算法：`zlib`/`pglz`/`lz4`/`zstd`/`none` | `zlib` |
 | `BACKUP.compressLevel` | 压缩等级 | `5` |
+
+### 离线镜像源包
+
+`YUM_REPO` 指向一个 `.tar` 或 `.tar.gz` 格式的离线镜像源包，装前阶段会自动解压到目标机器并配置本地 yum 源。该包需提前在同架构、同系统版本的联网环境中构建，确保包含 Vastbase 安装所需的全部 RPM 依赖。
+
+目录结构：
+
+```
+*.tar.gz（或 *.tar）
+└── vastbase.repo/
+    ├── packages/
+    │   ├── zlib-devel-*.rpm
+    │   ├── libaio-*.rpm
+    │   └── ...
+    └── repodata/
+        ├── repomd.xml
+        └── *.bz2
+```
+
+> `repodata/` 由 `createrepo` 命令生成，包含仓库元数据。
+
+详细构建方法参考：`db_scripts/为yum包生态的离网环境构建Vastbase安装镜像源.md`
 
 ## CLI 使用方法
 

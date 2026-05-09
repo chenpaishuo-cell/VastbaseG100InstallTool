@@ -64,7 +64,7 @@
 | `PACKAGE_HAS` | 否 | — | HAS 包路径 |
 | `PACKAGE_OSWBB` | 否 | — | OSWatcher 包路径 |
 | `LICENSE_FILE` | 否 | — | License 文件路径 |
-| `YUM_REPO` | 否 | — | 本地 yum 源包路径（tar.gz） |
+| `YUM_REPO` | 否 | — | 离线镜像源包路径（tar.gz），结构见下方 |
 
 ### 安装流程控制（`_INSTALL_FLOW`）
 
@@ -118,6 +118,26 @@
 | `_DB_COMPATIBILITY_LABEL` | 兼容模式显示名（`Oracle` / `MySQL` / `PostgreSQL` / `SQL Server`） |
 | `_NTP_SERVER_IP` | NTP 服务器 IP（多节点时取最后一个节点） |
 | `_PROJECT_ROOT` | 项目根目录绝对路径 |
+
+### 离线镜像源包
+
+`YUM_REPO` 指向一个 `.tar` 或 `.tar.gz` 格式的离线镜像源包，装前阶段会自动解压到目标机器并配置本地 yum 源。
+
+目录结构：
+
+```
+*.tar.gz（或 *.tar）
+└── vastbase.repo/
+    ├── packages/
+    │   ├── zlib-devel-*.rpm
+    │   ├── libaio-*.rpm
+    │   └── ...
+    └── repodata/
+        ├── repomd.xml
+        └── *.bz2
+```
+
+该包需提前在同架构、同系统版本的联网环境中构建，`repodata/` 由 `createrepo` 生成。
 
 ## CLI 参数
 

@@ -194,9 +194,9 @@ class ConfigureBackup:
     def cleanup_old_state(self) -> bool:
         self.logger.info("清理旧备份状态...")
 
-        # remove backup dir only when both backups/ and wal/ subdirs exist
+        # remove backup dir when any vb_probackup subdirectory exists
         stdout, _, code = self.dbuser_ssh.execute(
-            f'[ -d "{self.backup_dir}/backups" ] && [ -d "{self.backup_dir}/wal" ] && echo YES || echo NO'
+            f'[ -d "{self.backup_dir}/backups" ] || [ -d "{self.backup_dir}/wal" ] && echo YES || echo NO'
         )
         if stdout.strip() == "YES":
             self.logger.warning(f"检测到旧备份目录: {self.backup_dir}，清理中...")
