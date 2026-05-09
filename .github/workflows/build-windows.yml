@@ -61,7 +61,6 @@ jobs:
           # Copy runtime files
           $runtimeItems = @(
             "packages",
-            "dependencies",
             "install.sh",
             "release.sh",
             "download_deps.sh",
