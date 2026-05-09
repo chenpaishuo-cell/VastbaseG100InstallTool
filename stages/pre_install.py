@@ -369,7 +369,7 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
             if selected and cls.__name__ not in selected:
                 self.logger.info("跳过未选中的补丁: {}".format(cls.METADATA.get("name", "")))
                 continue
-            patch = cls(self.ssh, self.logger)
+            patch = cls(self.ssh, self.logger, self.config)
             if not patch.apply_patch():
                 return False
 

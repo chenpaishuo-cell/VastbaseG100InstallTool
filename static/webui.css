@@ -85,7 +85,8 @@ button,
 
 input[type="text"],
 input[type="password"],
-input:not([type]) {
+input:not([type]),
+select {
   width: 100%;
   min-height: 38px;
   border: 1px solid var(--line);
