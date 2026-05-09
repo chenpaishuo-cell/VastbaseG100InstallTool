@@ -220,6 +220,7 @@ pip download \
   "PACKAGE_OSWBB": "packages/oswbb840_v4.3.tar",
   "LICENSE_FILE": "packages/Vastbase_G100_license_xxx",
   "YUM_REPO": "",
+  "PKG_ECOSYSTEM": "",
   "IF_CHROND": "0",
   "BACKUP": {
     "instance": "BACKUP",
@@ -260,6 +261,7 @@ pip download \
 | `PACKAGE_OSWBB` | OSWatcher 安装包路径 | - |
 | `LICENSE_FILE` | 许可证文件路径（空则使用临时许可证） | - |
 | `YUM_REPO` | 离线 YUM 源文件路径，供 WebUI 上传/生成配置 | `""` |
+| `PKG_ECOSYSTEM` | 包管理体系：`rpm`/`rhel`/`deb`，空则自动检测 | `""` |
 | `IF_CHROND` | 是否使用本地时钟：`1`=是，`0`=否 | `0` |
 
 ### 多网卡配置
@@ -423,7 +425,7 @@ WebUI 中勾选「异步密码」会自动将 `ROOT_PASSWORD` 输出为列表格
 | 阶段 | 说明 | 执行范围 |
 |------|------|----------|
 | Phase 0 | 配置各节点 hostname | 所有节点 |
-| Phase 0.5 | 异步 root 密码模式下手动建立 root 互信，并补齐 host key / `/etc/hosts` | 多节点且 `ROOT_PASSWORD` 为列表 |
+| Phase 0.5 | 手动建立 root 互信，并补齐 host key / `/etc/hosts` | 多节点且 `ROOT_PASSWORD` 为列表，或 `PKG_ECOSYSTEM` 为 `deb` |
 | Phase 0.6 | 清理各节点 `/etc/hosts` 中旧的 hostname 冲突条目 | 多节点且 `ROOT_PASSWORD` 为字符串 |
 | Phase 1 | 装前系统配置（关闭防火墙、设置内核参数、安装依赖包、创建用户和目录、执行 OS Patch） | 所有节点 |
 | Phase 2 | 核心安装（上传解压安装包、生成 XML、gs_preinstall、gs_install） | 主节点 |

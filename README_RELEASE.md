@@ -26,6 +26,7 @@
   "DATA_DIR": "/data",
   "BACKUP_DIR": "/backup",
   "GUC_CONF": "config/vb_guc_conf.sh",
+  "PKG_ECOSYSTEM": "",
   "IF_CHROND": "0",
   "PACKAGE_NORMAL": "packages/Vastbase-G100-xxx.tar.gz",
   "PACKAGE_HAS": "packages/HAS-G100-xxx.tar.gz",
@@ -57,6 +58,7 @@
 | `DATA_DIR` | 否 | `/data` | 数据目录 |
 | `BACKUP_DIR` | 否 | `/backup` | 备份目录 |
 | `GUC_CONF` | 否 | `config/vb_guc_conf.sh` | 装后刷入的标准化参数脚本路径 |
+| `PKG_ECOSYSTEM` | 否 | `""` | 包管理体系：`rpm`/`rhel`/`deb`，空则自动检测 |
 | `IF_CHROND` | 否 | `0` | 是否启用时间同步：`1`=启用, `0`=禁用 |
 | `PACKAGE_NORMAL` | 是 | — | 数据库主包路径（相对 `packages/`） |
 | `PACKAGE_HAS` | 否 | — | HAS 包路径 |
