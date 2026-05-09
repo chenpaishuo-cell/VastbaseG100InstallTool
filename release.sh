@@ -21,7 +21,6 @@ INCLUDE_PATHS=(
   "utils"
   "stages"
   "config"
-  "db_scripts"
   "packages"
   "dependencies"
   "static"

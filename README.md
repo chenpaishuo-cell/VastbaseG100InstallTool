@@ -313,7 +313,7 @@ pip download \
 
 > `repodata/` 由 `createrepo` 命令生成，包含仓库元数据。
 
-详细构建方法参考：`db_scripts/为yum包生态的离网环境构建Vastbase安装镜像源.md`
+详细构建方法参考：[MAKE_YUM_OFFLINE_PACKAGE.md](MAKE_YUM_OFFLINE_PACKAGE.md)
 
 ## CLI 使用方法
 
