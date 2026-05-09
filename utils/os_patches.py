@@ -231,24 +231,23 @@ class UbuntuDefaultShellFix(OSPatchManager):
         stdout, stderr, code = self.ssh.execute("readlink -f /bin/sh")
         self.logger.debug("[readlink /bin/sh] rc={} stdout={} stderr={}".format(
             code, stdout.strip(), stderr.strip()))
-        if code == 0 and "bash" in stdout:
+
+        if code == 0 and stdout.strip().endswith("/bash"):
             self.logger.info("默认 shell 已是 bash，无需修复")
             return
 
+        # 现代 Ubuntu 上，dash 已不再支持通过 dpkg-reconfigure 切换到 bash
         stdout, stderr, code = self.ssh.execute_sudo(
-            "echo 'dash dash/sh boolean false' | debconf-set-selections"
+            "ln -sfn /bin/bash /bin/sh"
         )
-        self.logger.debug("[debconf] rc={} stdout={} stderr={}".format(
-            code, stdout.strip(), stderr.strip()))
-        stdout, stderr, code = self.ssh.execute_sudo("dpkg-reconfigure -fnoninteractive dash")
-        self.logger.debug("[dpkg-reconfigure] rc={} stdout={} stderr={}".format(
+        self.logger.debug("[ln /bin/sh -> bash] rc={} stdout={} stderr={}".format(
             code, stdout.strip(), stderr.strip()))
 
         stdout, stderr, code = self.ssh.execute("readlink -f /bin/sh")
         self.logger.debug("[readlink /bin/sh verify] rc={} stdout={} stderr={}".format(
             code, stdout.strip(), stderr.strip()))
-        if code != 0 or "bash" not in stdout:
-            raise RuntimeError("/bin/sh 仍指向 dash")
+        if code != 0 or not stdout.strip().endswith("/bash"):
+            raise RuntimeError("/bin/sh 仍未指向 bash")
         self.logger.info("已将默认 shell 从 dash 切换为 bash")
 
 
