@@ -327,6 +327,23 @@ def main():
             else:
                 logger.info("跳过装前配置")
 
+            # --- Phase 1.5: dbuser SSH 互信 (集群 + deb 生态系统) ---
+            _force_dbuser_trust = config.get('PKG_ECOSYSTEM') == 'deb' and len(cluster_ips) >= 2
+            if _force_dbuser_trust:
+                _dbuser = config.get('USERNAME', 'vastbase')
+                logger.info("\n阶段 1.5: 建立 {} 用户 SSH 互信".format(_dbuser))
+                from utils.root_trust import build_dbuser_trust
+                if not build_dbuser_trust(
+                    cluster_ips,
+                    config.get('NODE_NAMES', []),
+                    connect_node,
+                    release_node,
+                    username=_dbuser,
+                    os_password=config.get('OS_PASSWORD', ''),
+                    extra_ips=config.get('DATA_LISTEN_IPS', []),
+                ):
+                    raise RuntimeError("dbuser SSH 互信建立失败")
+
             # --- Phase 2: 核心安装 (primary only) ---
             if not args.skip_install:
                 logger.info(f"\n阶段 2: 核心安装流程 [主节点 {cluster_ips[0]}]")

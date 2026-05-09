@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-异步 root 密码模式下手动建立 root SSH 互信
+SSH 互信建立模块
 
-用于 WebUI 勾选"root 密码异步"时，各节点 root 密码不同，
-gs_preinstall 无法自动创建 root 互信，需在装前手动完成。
+- build_root_trust:  异步 root 密码模式或 deb 生态下手动建立 root SSH 互信
+- build_dbuser_trust: deb 生态集群下手动建立 dbuser SSH 互信（规避 gs_sshexkey 兼容问题）
 """
 
 from utils.logger import get_logger
@@ -169,5 +169,159 @@ def build_root_trust(cluster_ips, hostnames, connect_node, release_node, extra_i
     finally:
         release_node(primary)
     logger.info("root host key 验证完成（{} 个地址）".format(len(all_targets)))
+
+    return all_ok
+
+
+def build_dbuser_trust(cluster_ips, hostnames, connect_node, release_node,
+                       username, os_password, extra_ips=None):
+    """在所有节点之间建立 dbuser SSH 互信
+
+    deb 生态下 gs_preinstall 内置的 gs_sshexkey 因库兼容问题无法创建 dbuser 互信，
+    需在 Phase 1（用户已创建）之后、Phase 2（gs_preinstall）之前手动完成。
+
+    Args:
+        cluster_ips: 节点 IP 列表
+        hostnames: 节点 hostname 列表（可为空）
+        connect_node: callable(ip) -> SSHExecutor，获取节点 root SSH 连接
+        release_node: callable(SSHExecutor)，释放非主节点的连接
+        username: dbuser 用户名
+        os_password: dbuser 密码
+        extra_ips: 额外需要 host key 验证的 IP 列表（如内网 IP）
+
+    Returns:
+        bool: 成功返回 True
+    """
+    from core.ssh_executor import SSHExecutor
+
+    logger = get_logger()
+    ssh_dir = "/home/{}/.ssh".format(username)
+    home_dir = "/home/{}".format(username)
+
+    # 1. 所有节点生成 dbuser SSH 密钥
+    for ip in cluster_ips:
+        node_ssh = connect_node(ip)
+        if not node_ssh:
+            return False
+        try:
+            node_ssh.execute_sudo("mkdir -p {} && chmod 700 {}".format(ssh_dir, ssh_dir))
+            node_ssh.execute_sudo("chown {u}:{u} {d}".format(u=username, d=ssh_dir))
+            node_ssh.execute_sudo(
+                "test -f {d}/id_rsa || "
+                "sudo -u {u} ssh-keygen -t rsa -N '' -f {d}/id_rsa -q".format(
+                    d=ssh_dir, u=username
+                )
+            )
+        finally:
+            release_node(node_ssh)
+    logger.info("所有节点 {} SSH 密钥已就绪".format(username))
+
+    # 2. 收集所有 dbuser 公钥
+    all_keys = ""
+    for ip in cluster_ips:
+        node_ssh = connect_node(ip)
+        if not node_ssh:
+            return False
+        try:
+            stdout, stderr, code = node_ssh.execute_sudo("cat {}/id_rsa.pub".format(ssh_dir))
+            logger.debug("[collect dbuser key {}] rc={} stdout={} stderr={}".format(
+                ip, code, stdout.strip(), stderr.strip()))
+            if code == 0 and stdout.strip():
+                all_keys += stdout.strip() + "\n"
+        finally:
+            release_node(node_ssh)
+
+    if not all_keys.strip():
+        logger.error("未收集到任何 {} 公钥".format(username))
+        return False
+
+    # 3. 分发 authorized_keys 到所有节点
+    import tempfile
+    import os
+    keys_content = all_keys.encode("utf-8")
+    tmp_path = "/tmp/.{}_authorized_keys.tmp".format(username)
+    tmp_local = tempfile.NamedTemporaryFile(delete=False, suffix=".pub")
+    tmp_local.write(keys_content)
+    tmp_local.close()
+    try:
+        for ip in cluster_ips:
+            node_ssh = connect_node(ip)
+            if not node_ssh:
+                return False
+            try:
+                node_ssh.execute_sudo("mkdir -p {} && chmod 700 {}".format(ssh_dir, ssh_dir))
+                node_ssh.upload_file(tmp_local.name, tmp_path)
+                node_ssh.execute_sudo(
+                    "touch {d}/authorized_keys && "
+                    "cat {t} >> {d}/authorized_keys && "
+                    "rm -f {t}".format(d=ssh_dir, t=tmp_path)
+                )
+                node_ssh.execute_sudo(
+                    "awk '!seen[$0]++' {d}/authorized_keys "
+                    "> {d}/authorized_keys.tmp && "
+                    "mv {d}/authorized_keys.tmp {d}/authorized_keys".format(d=ssh_dir)
+                )
+                node_ssh.execute_sudo("chmod 600 {}/authorized_keys".format(ssh_dir))
+                node_ssh.execute_sudo("chown {u}:{u} {d}/authorized_keys".format(
+                    u=username, d=ssh_dir))
+            finally:
+                release_node(node_ssh)
+    finally:
+        os.unlink(tmp_local.name)
+    logger.info("{} authorized_keys 已分发到所有节点".format(username))
+
+    # 4. 汇总所有访问目标
+    all_targets = list(cluster_ips)
+    if extra_ips:
+        for ip in extra_ips:
+            if ip not in all_targets:
+                all_targets.append(ip)
+    for h in hostnames:
+        if h and h not in all_targets:
+            all_targets.append(h)
+
+    # 5. Host key 验证：每个节点 dbuser SSH 到所有目标
+    all_ok = True
+    for src_ip in cluster_ips:
+        # 创建 dbuser SSH 连接
+        node_root = connect_node(src_ip)
+        if not node_root:
+            all_ok = False
+            continue
+        try:
+            node_root.execute_sudo(
+                "faillock --user {} --reset 2>/dev/null || true".format(username)
+            )
+            dbuser_ssh = SSHExecutor(
+                host=node_root.host,
+                port=node_root.port,
+                username=username,
+                password=os_password,
+            )
+            if not dbuser_ssh.connect():
+                logger.error("dbuser SSH 连接失败: {}@{}".format(username, src_ip))
+                all_ok = False
+                continue
+        finally:
+            release_node(node_root)
+
+        try:
+            for target in all_targets:
+                stdout, stderr, code = dbuser_ssh.execute(
+                    "ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 "
+                    "{u}@{t} 'hostname' 2>&1".format(u=username, t=target),
+                    timeout=10
+                )
+                logger.debug("[dbuser trust {}->{}] rc={} stdout={} stderr={}".format(
+                    src_ip, target, code, stdout.strip(), stderr.strip()))
+                if code != 0:
+                    logger.error("dbuser host key 验证失败: {}@{} -> {}@{} (rc={})".format(
+                        username, src_ip, username, target, code))
+                    all_ok = False
+        finally:
+            dbuser_ssh.disconnect()
+
+    logger.info("{} host key 验证完成（{} 个节点 x {} 个地址）".format(
+        username, len(cluster_ips), len(all_targets)))
 
     return all_ok
