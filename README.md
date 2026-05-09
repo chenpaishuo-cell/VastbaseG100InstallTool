@@ -25,7 +25,8 @@ auto-install-python/
 ├── requirements.txt     # 依赖声明
 ├── config/
 │   ├── install_config.json   # 安装配置模板
-│   └── vb_guc_conf.sh        # 数据库参数配置脚本模板
+│   ├── vb_guc_conf.sh        # 数据库参数配置脚本模板（默认）
+│   └── vb_guc_conf_*.sh      # 其他版本参数脚本（可选）
 ├── core/                # SSH 执行、命令运行、交互处理
 ├── stages/              # 安装各阶段模块
 ├── utils/               # XML 生成、文件传输、日志
@@ -213,6 +214,7 @@ pip download \
   "DATA_DIR": "/data",
   "BACKUP_DIR": "/data/backup",
   "SERVICE_FILE": "/usr/lib/systemd/system/vastbase.service",
+  "GUC_CONF": "config/vb_guc_conf.sh",
   "PACKAGE_NORMAL": "packages/Vastbase-G100-xxx.tar.gz",
   "PACKAGE_HAS": "packages/HAS-G100-xxx.tar.gz",
   "PACKAGE_OSWBB": "packages/oswbb840_v4.3.tar",
@@ -252,6 +254,7 @@ pip download \
 | `HAS_SITE` | HAS 安装目录 | `/home/vastbase/has` |
 | `DATA_DIR` | 数据目录 | `/data` |
 | `BACKUP_DIR` | 备份根目录 | `/data/backup` |
+| `GUC_CONF` | 装后刷入的标准化参数脚本（`config/` 下的 `.sh` 文件） | `config/vb_guc_conf.sh` |
 | `PACKAGE_NORMAL` | Vastbase 安装包路径（相对项目根目录） | - |
 | `PACKAGE_HAS` | HAS 安装包路径 | - |
 | `PACKAGE_OSWBB` | OSWatcher 安装包路径 | - |
@@ -407,6 +410,7 @@ WebUI 中勾选「异步密码」会自动将 `ROOT_PASSWORD` 输出为列表格
 - UOS 1070e `ping` 权限修复，解决非 root 用户无法使用 `ping` 导致 HAS 误判的问题
 - UOS 部分内核版本兼容性检查，命中已知问题范围时直接阻止继续安装
 - Ubuntu 20.04 / 22.04 / 24.04 默认 `dash` shell 切换为 `bash`
+- Debian/Ubuntu x86_64 下 HAS `checkaio()` 路径修复，解决 `gs_preinstall` libaio 检查失败
 
 这些补丁实际由代码内注册表统一管理，README 只列出当前内置项；后续新增补丁会自动出现在 WebUI。
 

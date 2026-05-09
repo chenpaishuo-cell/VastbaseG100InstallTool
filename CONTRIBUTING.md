@@ -130,6 +130,7 @@ finally:
 class OSPatchManager:
     METADATA = {}  # name, description, affected_versions
 
+    def __init__(self, ssh, logger, config=None): ...  # config 为安装配置字典
     def apply_patch(self): ...   # 统一流程，子类不需重写
     def _get_version(self): ...  # 子类实现
     def check_version_affected(self): ...  # 子类实现
@@ -157,16 +158,18 @@ class UbuntuDefaultShellFix(OSPatchManager):
 # 注册表：OS ID 子串 -> 补丁类列表
 OS_PATCHES = {
     "uos": [UOS1070ePingPermissionFix, UOSKernelCompatibilityCheck],
-    "ubuntu": [UbuntuDefaultShellFix],
+    "debian": [DebianOMCheckAIOFix],
+    "ubuntu": [UbuntuDefaultShellFix, DebianOMCheckAIOFix],
 }
 ```
 
-`stages/pre_install.py` 中 `patch_os_distribution()` 检测 `/etc/os-release` 的 `ID` 字段，匹配 `OS_PATCHES` 键名，逐个实例化补丁类并调用 `apply_patch()`。任何补丁失败（返回 `False`）则中止安装。
+`stages/pre_install.py` 中 `patch_os_distribution()` 检测 `/etc/os-release` 的 `ID` 字段，匹配 `OS_PATCHES` 键名，逐个实例化补丁类并传入 `(ssh, logger, config)` 调用 `apply_patch()`。任何补丁失败（返回 `False`）则中止安装。
 
 #### 新增 OS 补丁
 
 1. 在 `utils/os_patches.py` 中新建类，继承 `OSPatchManager`，填写 `METADATA`，实现三个方法
 2. 将类注册到 `OS_PATCHES` 字典（键为 `/etc/os-release` 中 `ID` 的子串）
+3. 补丁可通过 `self.config` 访问安装配置（如 `PACKAGE_HAS` 路径等）
 
 ### 安装流程开关
 
