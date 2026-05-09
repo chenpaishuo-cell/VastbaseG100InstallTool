@@ -87,6 +87,11 @@
               <label>数据库业务端口<input name="dbPort" value="5432"></label>
               <label>集群虚拟 IP<input name="vip" id="vipInput" placeholder="仅多 DN 架构启用"></label>
               <label>数据库高可用组件端口<input name="cmPort" id="cmPort" value="15000"></label>
+              <label>标准化参数脚本
+                <select name="gucConf" id="gucConf">
+                  <option value="{{ base_config.get('GUC_CONF', 'config/vb_guc_conf.sh') }}">{{ base_config.get('GUC_CONF', 'config/vb_guc_conf.sh').replace('config/', '', 1) }}</option>
+                </select>
+              </label>
               <div class="field wide">
                 <label>数据库兼容模式</label>
                 <div class="segmented compact">
@@ -196,7 +201,7 @@
   </template>
 
   {% if version_text %}
-  <footer class="mx-auto w-[min(1480px,calc(100vw-40px))] max-[900px]:w-[calc(100vw-24px)] text-center text-gray-300 text-xs py-4 select-none">{{ version_text }}</footer>
+  <footer class="text-center text-xs py-4 select-none text-muted">{{ version_text }}</footer>
   {% endif %}
 
   <script>

@@ -242,6 +242,7 @@ def build_runtime_config(save_uploads: bool = True):
             "TOOL_SITE": request.form.get("toolSite", f"/home/{username}/tool").strip(),
             "SOFT_SITE": request.form.get("softSite", f"{data_dir}/soft").strip(),
             "HAS_SITE": request.form.get("hasSite", f"/home/{username}/has").strip(),
+            "GUC_CONF": request.form.get("gucConf", base.get("GUC_CONF", "config/vb_guc_conf.sh")).strip() or base.get("GUC_CONF", "config/vb_guc_conf.sh"),
             "DATA_DIR": data_dir,
             "BACKUP_DIR": request.form.get("backupDir", "/backup").strip() or "/backup",
             "IF_CHROND": "1" if bool_value("localClock") else "0",
@@ -430,6 +431,13 @@ def api_os_patches():
                     "description": cls.METADATA.get("description", ""),
                 })
     return jsonify({"ok": True, "patches": patches})
+
+
+@app.route("/api/guc-scripts")
+def api_guc_scripts():
+    config_dir = BASE_DIR / "config"
+    scripts = sorted(str(p.relative_to(BASE_DIR)).replace("\\", "/") for p in config_dir.glob("*.sh"))
+    return jsonify({"ok": True, "scripts": scripts})
 
 
 @app.route("/api/install", methods=["POST"])

@@ -74,9 +74,13 @@ class PostInstall:
         self.logger.info("开始配置数据库参数...")
 
         # 从模板文件读取脚本内容
+        guc_conf = self.config.get('GUC_CONF', 'config/vb_guc_conf.sh')
+        if not guc_conf.startswith('config/') or '..' in guc_conf:
+            self.logger.error("GUC_CONF 路径不合法: {}".format(guc_conf))
+            return False
         template_path = os.path.join(
             self.config.get('_PROJECT_ROOT', ''),
-            'config', 'vb_guc_conf.sh'
+            guc_conf
         )
         with open(template_path, 'r', encoding='utf-8') as f:
             script_content = f.read()

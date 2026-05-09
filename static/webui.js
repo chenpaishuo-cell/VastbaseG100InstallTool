@@ -532,3 +532,25 @@ updateTopologyControls();
 postFlow.classList.toggle("hidden", !flowPostinstall.checked);
 updatePackageFields();
 checkOsConsistency();
+
+// GUC 脚本列表加载
+const gucConf = document.querySelector("#gucConf");
+if (gucConf) {
+  const draft = readDraft();
+  const saved = draft?.fields?.gucConf || "";
+  fetch("/api/guc-scripts")
+    .then(resp => resp.json())
+    .then(data => {
+      if (!data.ok || !data.scripts.length) return;
+      gucConf.innerHTML = "";
+      data.scripts.forEach(path => {
+        const opt = document.createElement("option");
+        opt.value = path;
+        opt.textContent = path.replace(/^config\//, "");
+        gucConf.appendChild(opt);
+      });
+      if (saved && [...gucConf.options].some(o => o.value === saved)) {
+        gucConf.value = saved;
+      }
+    });
+}
