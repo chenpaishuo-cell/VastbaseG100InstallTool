@@ -36,17 +36,20 @@ class OSPatchManager:
         raise NotImplementedError
 
     def apply_patch(self):
-        if not self.os_version:
+        if not self.os_version and self.affected_versions != ["all"]:
             self.logger.info("无法获取系统版本，跳过补丁: {}".format(self.name))
             return True
 
         result = False
         self.logger.info("=================================")
         self.logger.info("操作系统补丁： {}".format(self.name))
-        self.logger.info("受影响版本： {}".format(", ".join(str(v) for v in self.affected_versions)))
+        self.logger.info("受影响版本： {}".format(
+            "all" if self.affected_versions == ["all"]
+            else ", ".join(str(v) for v in self.affected_versions)
+        ))
         self.logger.info("详情： {}".format(self.description))
         self.logger.info(" ")
-        if self.check_version_affected():
+        if self.affected_versions == ["all"] or self.check_version_affected():
             self.logger.info("当前版本 {} 在受影响版本列表中，正在应用补丁...".format(self.os_version))
             try:
                 self.function()
@@ -194,7 +197,7 @@ class UbuntuDefaultShellFix(OSPatchManager):
             "Ubuntu默认使用dash作为系统shell，在安装过程中涉及source系统命令会失败，"
             "此补丁将默认shell切换为bash以解决安装问题。"
         ),
-        "affected_versions": ["20.04", "22.04", "24.04"],
+        "affected_versions": ["all"],
     }
 
     def _get_version(self):
