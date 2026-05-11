@@ -40,12 +40,24 @@ auto-install-python/
 
 ### 前提条件
 
-- 目标机器：CentOS 7/8、Kylin V10、openEuler、Rocky Linux、Ubuntu、Debian、UOS 等 Linux 发行版
-- 已安装 `python3`（3.6 ~ 3.9）和 `tar`
-- 拥有 root 权限
-- 运行本工具的机器需要通过 SSH 连接到所有目标节点
+- 运行本工具的机器与目标数据库节点之间网络连通（SSH）
+- Python 3.6+（Linux 离线发布包自带，无需预装）
 
-### 客户环境初始化
+> 支持在 Windows、Linux、macOS 上运行，通过 SSH 远程操控目标节点安装数据库。目标节点需为 Linux 发行版（CentOS 7/8、Kylin V10、openEuler、Rocky Linux、Ubuntu、Debian、UOS 等），且拥有 root 权限。
+
+### Windows
+
+下载 `vastbase-auto-install-win64.zip` 并解压。
+
+**WebUI 模式：** 双击 `web_app.exe`，浏览器访问 `http://localhost:5000`。
+
+**CLI 模式：** 编辑 `config/install_config.json` 后运行：
+
+```cmd
+main.exe -m 1dn
+```
+
+### Linux
 
 **1. 解压离线发布包**
 
@@ -418,15 +430,13 @@ python main.py [选项]
 **单机安装：**
 
 ```bash
-python main.py -c config/install_config.json -m 1dn \
-    --host 192.168.1.100 -p 'root_password'
+python main.py -m 1dn
 ```
 
 **集群安装（3cm2dn）：**
 
 ```bash
-python main.py -c config/install_config.json -m 3cm2dn \
-    --host 192.168.1.100 -p 'root_password'
+python main.py -m 3cm2dn
 ```
 
 > 集群模式下 `CLUSTER_IP` 需按拓扑顺序填写所有节点 IP。
@@ -434,16 +444,13 @@ python main.py -c config/install_config.json -m 3cm2dn \
 **仅执行装后配置：**
 
 ```bash
-python main.py -c config/install_config.json -m 1dn \
-    --skip-preinstall --skip-install \
-    --host 192.168.1.100 -p 'root_password'
+python main.py -m 1dn --skip-preinstall --skip-install
 ```
 
 **卸载：**
 
 ```bash
-python main.py -c config/install_config.json -m uninstall \
-    --host 192.168.1.100 -p 'root_password'
+python main.py -m uninstall
 ```
 
 ## WebUI 使用指南

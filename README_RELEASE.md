@@ -158,6 +158,18 @@
 
 ## 启动方式
 
+### Windows
+
+下载 `vastbase-auto-install-win64.zip` 并解压。
+
+**WebUI 模式：** 双击 `web_app.exe`，浏览器访问 `http://localhost:5000`。
+
+**CLI 模式：** 编辑 `config/install_config.json` 后运行：
+
+```cmd
+main.exe -m 1dn
+```
+
 ### 在线安装（已有 Python 3.6+）
 
 ```bash
