@@ -559,6 +559,50 @@ def download_logs(job_id):
         )
 
 
+def parse_changelog():
+    """解析项目根目录 CHANGELOG 文件，返回版本列表"""
+    changelog_path = BASE_DIR / "CHANGELOG"
+    if not changelog_path.exists():
+        return []
+
+    versions = []
+    current = None
+    with open(changelog_path, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.rstrip("\n")
+            if line.startswith("## "):
+                current = {
+                    "version": line[3:].strip(),
+                    "date": "",
+                    "items": [],
+                }
+                versions.append(current)
+            elif current and line.startswith("date:"):
+                current["date"] = line[len("date:"):].strip()
+            elif current and line.startswith("- "):
+                raw = line[2:]
+                # parse "- type: desc"
+                colon = raw.find(":")
+                if colon > 0 and colon < 12:
+                    item_type = raw[:colon].strip()
+                    desc = raw[colon + 1:].strip()
+                else:
+                    item_type = "note"
+                    desc = raw
+                current["items"].append({"type": item_type, "desc": desc})
+    return versions
+
+
+@app.route("/changelog")
+def changelog():
+    return render_template("changelog.html")
+
+
+@app.route("/api/changelog")
+def api_changelog():
+    return jsonify({"ok": True, "versions": parse_changelog()})
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("WEBUI_PORT", "5000"))
     app.run(host="0.0.0.0", port=port, threaded=True)

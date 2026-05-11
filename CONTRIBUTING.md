@@ -258,6 +258,21 @@ try:
 2. 如需 dbuser 会话，在 `__init__` 中调用 `connect_dbuser()`，在 `close()` 中释放
 3. 在 `main.py` 对应 Phase 中实例化并调用
 
+### 新增版本变更记录
+
+1. 编辑根目录 `CHANGELOG` 文件，在文件头部（第一个 `## ` 之前）插入新版本块：
+
+```
+## X.Y.Z
+date: YYYY-MM-DD
+
+- feat: 面向用户的简要描述
+- fix: 修复了什么问题
+```
+
+2. 条目按 `feat:` / `fix:` / `note:` 分类前缀，每类一条占一行，描述使用面向产品发布的语言（避免技术实现细节）
+3. `web_app.py` 的 `parse_changelog()` 会自动解析该文件，`/changelog` 页面实时展示，无需改动 Python 代码
+
 ### 编码约定
 
 - **Python 3.6 兼容**：目标环境为 CentOS 7，不使用 f-string 内表达式、walrus operator、dataclass 等高版本特性

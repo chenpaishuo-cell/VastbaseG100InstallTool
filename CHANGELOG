@@ -1,0 +1,60 @@
+## 1.0.5
+date: 2025-05-09
+
+- feat: 适配 Ubuntu、Debian 等 deb 生态操作系统，支持 apt 包管理
+- feat: 新增 Ubuntu 默认 shell 修复补丁
+- feat: 新增 Phase 1.5 dbuser SSH 手动互信，规避 Ubuntu 下 gs_sshexkey 兼容性问题
+- feat: 新增 MAKE_YUM_OFFLINE_PACKAGE.md 离线镜像源构建教程
+- fix: 修复备份初始化在部分中断状态下不可重入的问题
+- fix: 修复备份模块 dbuser SSH 会话找不到 vb_probackup 命令
+
+## 1.0.4
+date: 2025-04-30
+
+- feat: 新增多包管理体系支持（rpm/deb/rhel），自动检测操作系统包管理器
+- feat: GUC 配置脚本可配置化，WebUI 支持选择不同版本的标准化参数脚本
+- feat: 新增 Debian/Ubuntu 下 HAS libaio 检查路径修复补丁
+- feat: OS 补丁管理器支持 affected_versions=["all"] 跳过版本检查
+- fix: deb 生态系统下强制手动建立 root 互信，绕过 gs_preinstall 兼容问题
+- fix: 统一所有 SSH 命令执行的 debug 日志输出，禁止截断
+
+## 1.0.3
+date: 2025-04-28
+
+- feat: WebUI OS 补丁动态选择器，根据检测到的操作系统自动推荐可用补丁
+- feat: 新增 UOS Server ping 权限修复补丁，解决非 root 用户 ping 失败导致 HAS 误判
+- feat: 新增 README_RELEASE.md 配置参考文档和 Linux 发布构建流程
+- fix: 修复 OS 补丁 API 路由粘连导致 500 错误
+
+## 1.0.2
+date: 2025-04-24
+
+- feat: 防火墙关闭同时支持 firewalld 和 ufw，未检测到时优雅跳过
+- feat: 安装失败时自动收集远程 OM 日志并触发浏览器下载
+- feat: 多节点 preinstall 前自动清理 /etc/hosts 旧冲突条目
+- feat: 新增 VERSION 版本显示系统，WebUI 底部展示当前版本号
+- fix: 修复 WebUI 实时日志在 Windows 编译版下中文乱码
+
+## 1.0.1
+date: 2025-04-22
+
+- feat: OS 补丁系统重构为类注册表架构，支持按操作系统自动发现并执行补丁
+- feat: WebUI 集群安装时校验各机器 OS 和内核一致性，不一致则阻止安装
+- feat: 多网卡场景 XML IP 分配，支持 SSH_IP_LIST 和 DATA_LISTEN_IPS 配置
+- feat: 异步 root 密码模式，支持为每台节点设置独立的 SSH 密码并自动建立互信
+- feat: SFTP 大文件上传超过 3 秒后每秒打印进度
+- fix: 修复 root 互信过程中公钥分发、host key 验证、/etc/hosts 映射等问题
+
+## 1.0.0
+date: 2025-04-16
+
+- feat: 全新 Python 重构，替代原有 Shell 安装脚本
+- feat: 支持 1dn / 1cm1dn / 2cm2dn / 3cm2dn / 3cm3dn 五种拓扑模式
+- feat: WebUI 可视化安装界面，支持连通性检查、配置表单、实时日志流
+- feat: 新增离线镜像源包自动配置，装前阶段自动解压并设置本地 yum 源
+- feat: 完整的装前/核心/装后三阶段安装流程
+- feat: 装前配置：防火墙、SELinux、透明大页、内核参数、资源限制、依赖包
+- feat: 装后配置：环境变量、统计数据目录、OSWatch 监控、systemd 服务、数据库参数
+- feat: 数据库自动备份配置（vb_probackup 全量 + 增量 + crontab 定时任务）
+- feat: 离线发布包构建和部署，支持 x86_64 / aarch64 双架构
+- feat: 多节点 chrony 时间同步配置

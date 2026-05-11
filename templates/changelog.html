@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>更新日志</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='tailwind.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='webui.css') }}">
+  <style>
+    .timeline { position: relative; padding-left: 32px; }
+    .timeline::before {
+      content: "";
+      position: absolute;
+      left: 11px;
+      top: 8px;
+      bottom: 8px;
+      width: 2px;
+      background: var(--line);
+      border-radius: 1px;
+    }
+    .tl-node { position: relative; margin-bottom: 36px; }
+    .tl-node:last-child { margin-bottom: 0; }
+    .tl-dot {
+      position: absolute;
+      left: -26px;
+      top: 5px;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--brand);
+      border: 2px solid var(--surface);
+      box-shadow: 0 0 0 3px var(--brand);
+      z-index: 1;
+    }
+    .tl-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 20px;
+      box-shadow: var(--shadow);
+    }
+    .tl-head {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+    .tl-version {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 800;
+      color: var(--ink);
+    }
+    .tl-date {
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .tl-items { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+    .tl-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      font-size: 14px;
+      line-height: 1.55;
+      color: var(--ink);
+    }
+    .tl-badge {
+      flex-shrink: 0;
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 20px;
+      white-space: nowrap;
+      margin-top: 1px;
+    }
+    .tl-badge.feat { background: #e6f7f1; color: #157347; }
+    .tl-badge.fix  { background: #fef3ec; color: #b4452c; }
+    .tl-badge.note { background: #eef1f6; color: #475569; }
+    .tl-empty { color: var(--muted); font-style: italic; }
+    @media (max-width: 600px) {
+      .timeline { padding-left: 26px; }
+      .timeline::before { left: 8px; }
+      .tl-dot { left: -21px; top: 5px; width: 10px; height: 10px; }
+      .tl-card { padding: 14px; }
+    }
+  </style>
+</head>
+<body class="bg-page text-ink antialiased">
+  <main class="log-shell mx-auto w-[min(1480px,calc(100vw-40px))] py-6 pb-12 max-[900px]:w-[calc(100vw-24px)]">
+    <header class="topbar mb-[18px] flex items-center justify-between gap-5 max-[900px]:items-start max-[900px]:flex-col">
+      <div>
+        <p class="eyebrow mb-1 font-bold text-brand">Changelog</p>
+        <h1 class="m-0 text-3xl font-bold tracking-normal">更新日志</h1>
+      </div>
+      <a class="ghost link-button inline-flex min-h-[38px] items-center justify-center rounded-md border border-line bg-white px-3.5 py-2 font-bold text-ink" href="/">返回首页</a>
+    </header>
+    <section id="timeline" class="timeline">
+      <p class="tl-empty">正在加载...</p>
+    </section>
+  </main>
+  <script>
+    const TYPE_LABELS = { feat: "新增", fix: "修复", note: "其他" };
+    const TYPE_ORDER  = ["feat", "fix", "note"];
+
+    fetch("/api/changelog")
+      .then(r => r.json())
+      .then(data => {
+        const el = document.getElementById("timeline");
+        if (!data.ok || !data.versions.length) {
+          el.innerHTML = '<p class="tl-empty">暂无更新记录</p>';
+          return;
+        }
+        el.innerHTML = data.versions.map(v => {
+          const items = v.items
+            .sort((a, b) => TYPE_ORDER.indexOf(a.type) - TYPE_ORDER.indexOf(b.type))
+            .map(i => `<li class="tl-item"><span class="tl-badge ${i.type}">${TYPE_LABELS[i.type] || i.type}</span><span>${i.desc}</span></li>`)
+            .join("");
+          return `<div class="tl-node"><span class="tl-dot"></span><div class="tl-card"><div class="tl-head"><h2 class="tl-version">v${v.version}</h2><span class="tl-date">${v.date}</span></div><ul class="tl-items">${items || '<li class="tl-empty">无变更记录</li>'}</ul></div></div>`;
+        }).join("");
+      })
+      .catch(() => {
+        document.getElementById("timeline").innerHTML = '<p class="tl-empty">加载失败</p>';
+      });
+  </script>
+</body>
+</html>
