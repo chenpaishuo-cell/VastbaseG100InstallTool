@@ -78,6 +78,7 @@
     }
     .tl-badge.feat { background: #e6f7f1; color: #157347; }
     .tl-badge.fix  { background: #fef3ec; color: #b4452c; }
+    .tl-badge.docs { background: #eff6ff; color: #1d4ed8; }
     .tl-badge.note { background: #eef1f6; color: #475569; }
     .tl-empty { color: var(--muted); font-style: italic; }
     @media (max-width: 600px) {
@@ -102,8 +103,8 @@
     </section>
   </main>
   <script>
-    const TYPE_LABELS = { feat: "新增", fix: "修复", note: "其他" };
-    const TYPE_ORDER  = ["feat", "fix", "note"];
+    const TYPE_LABELS = { feat: "新增", fix: "修复", docs: "文档", note: "其他" };
+    const TYPE_ORDER  = ["feat", "fix", "docs", "note"];
 
     fetch("/api/changelog")
       .then(r => r.json())
