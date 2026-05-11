@@ -7,6 +7,8 @@ date: 2026-05-11
 - feat: 优化 WebUI 目录结构
 - docs: 同步 README_RELEASE 配置项说明至主 README
 - docs: 整理 README 版本发布章节，统一 Windows 编译打包和 Unix release 流程说明
+- fix: 修复仅修改部分节点 hostname 时未勾选节点获取为空的问题
+- perf: 优化安装依赖时的执行性能
 
 ## 1.0.5
 date: 2025-05-09

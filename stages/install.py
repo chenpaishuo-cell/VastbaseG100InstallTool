@@ -116,26 +116,20 @@ class Installer:
             if not ssh:
                 return False
             try:
-                if node_names:
-                    # 用户指定了 hostname → 设置
-                    target = node_names[i]
-                    stdout, _, _ = ssh.execute("hostname")
-                    current = stdout.strip()
-                    if current != target:
-                        ssh.execute_sudo(f"hostnamectl set-hostname {target}")
-                        self.logger.info(f"[{ip}] hostname: {current} -> {target}")
-                    else:
-                        self.logger.info(f"[{ip}] hostname: {target}")
+                stdout, _, code = ssh.execute("hostname")
+                current = stdout.strip() if code == 0 else ""
+                target = node_names[i] if node_names else ""
+
+                if target and current != target:
+                    ssh.execute_sudo(f"hostnamectl set-hostname {target}")
+                    self.logger.info(f"[{ip}] hostname: {current} -> {target}")
                     hostnames.append(target)
                 else:
-                    # 未指定 → 自动获取
-                    stdout, _, code = ssh.execute("hostname")
-                    if code != 0 or not stdout.strip():
+                    if not current:
                         self.logger.error(f"[{ip}] 无法获取 hostname")
                         return False
-                    hostname = stdout.strip()
-                    self.logger.info(f"[{ip}] hostname: {hostname}")
-                    hostnames.append(hostname)
+                    self.logger.info(f"[{ip}] hostname: {current}")
+                    hostnames.append(current)
             finally:
                 if ssh is not self.ssh:
                     ssh.disconnect()
