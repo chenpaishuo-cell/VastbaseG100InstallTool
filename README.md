@@ -313,7 +313,7 @@ pip download \
 
 > `repodata/` 由 `createrepo` 命令生成，包含仓库元数据。
 
-详细构建方法参考：[MAKE_YUM_OFFLINE_PACKAGE.md](MAKE_YUM_OFFLINE_PACKAGE.md)
+详细构建方法参考：[MAKE_YUM_OFFLINE_PACKAGE.md](MAKE_YUM_OFFLINE_PACKAGE.md)（WebUI 中也可通过 `/docs/make-yum-offline-package` 查看）
 
 ## CLI 使用方法
 

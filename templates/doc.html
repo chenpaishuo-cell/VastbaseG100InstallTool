@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='tailwind.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='webui.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='markdown-vuepress.css') }}">
+  <script src="{{ url_for('static', filename='marked.min.js') }}"></script>
+  <style>
+    .doc-wrap {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 32px 40px;
+      box-shadow: var(--shadow);
+    }
+    @media (max-width: 720px) {
+      .doc-wrap { padding: 20px 16px; }
+    }
+  </style>
+</head>
+<body class="bg-page text-ink antialiased">
+  <main class="log-shell mx-auto w-[min(1480px,calc(100vw-40px))] py-6 pb-12 max-[900px]:w-[calc(100vw-24px)]">
+    <header class="topbar mb-[18px] flex items-center justify-between gap-5 max-[900px]:items-start max-[900px]:flex-col">
+      <div>
+        <p class="eyebrow mb-1 font-bold text-brand">Docs</p>
+        <h1 class="m-0 text-3xl font-bold tracking-normal">{{ title }}</h1>
+      </div>
+      <a class="ghost link-button inline-flex min-h-[38px] items-center justify-center rounded-md border border-line bg-white px-3.5 py-2 font-bold text-ink" href="/">返回首页</a>
+    </header>
+    <div class="doc-wrap">
+      <article id="content" class="markdown-body"></article>
+    </div>
+  </main>
+  <script>
+    document.getElementById("content").innerHTML = marked.parse({{ content | tojson }});
+  </script>
+</body>
+</html>

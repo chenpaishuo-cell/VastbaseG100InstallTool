@@ -593,6 +593,13 @@ def parse_changelog():
     return versions
 
 
+@app.route("/docs/make-yum-offline-package")
+def docs_make_yum_offline_package():
+    md_path = BASE_DIR / "MAKE_YUM_OFFLINE_PACKAGE.md"
+    content = md_path.read_text(encoding="utf-8") if md_path.exists() else ""
+    return render_template("doc.html", title="构建离线镜像源包", content=content)
+
+
 @app.route("/changelog")
 def changelog():
     return render_template("changelog.html")

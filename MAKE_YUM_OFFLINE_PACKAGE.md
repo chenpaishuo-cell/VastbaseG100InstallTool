@@ -6,31 +6,31 @@ yum生态下构建本地镜像源的方法其实已经非常成熟了，在实�
 
 所以想要做aarch64的镜像源，最大的难点就是要找一个arm芯片的机器。目前广州片区的测试资源没有一台鲲鹏机器，我们只能找别的方法。那么现在对消费用户群体保有量最大、且开放生态的aarch64架构芯片——是Apple的M芯片。
 
-因此，想要准备aarch64镜像源的大前提，是**有一台搭载M芯片的苹果电脑**。所幸现在M芯片的开销已经非常低，新发布的[基于M4的mac mini](https://item.jd.com/100171573564.html)在叠加电商平台满减+K12优惠+国补的情况下，最低可以下探到2999，如果借不到同事或者朋友的MacBook，可以考虑直接购入一台，用来当上网机或者homelab也十分合适。
+因此，想要准备aarch64镜像源的大前提，是**有一台搭载M芯片的苹果电脑**。所幸现在M芯片的开销已经非常低，新发布的[基于M4的mac mini](https://www.apple.com.cn/mac-mini/)在叠加电商平台满减+K12优惠+国补的情况下，最低可以下探到2999，如果借不到同事或者朋友的MacBook，可以考虑直接购入一台，用来当上网机或者homelab也十分合适。
 
 > 如果有其它arm64芯片的Linux资源，直接创建虚拟机然后从《操作步骤》开始即可
 
-![Apple-Mac-mini-hero (1)](https://geelao-oss.oss-cn-hangzhou.aliyuncs.com/db/202507031033162.jpg?x-oss-process=style/jpeg)
+![Apple-Mac-mini-hero](/static/docs/apple-mac-mini-hero.jpg)
 
 ## aarch64环境的解决方案
 
 言归正传，在M芯片上跑信创系统会有一些坑，我自己有一台M4 mac mini，所以下面的操作步骤全部以M4 mini为例。
 
-首先第一件事，最富盛名的虚拟机软件**Parallel Desktop存在兼容性问题**，有很大概率出现grub引导失败无法安装系统的毛病（具体表现为在“Install xxx OS”敲回车之后闪一下黑屏立马回到选项菜单，无法继续）。
+首先第一件事，最富盛名的虚拟机软件**Parallel Desktop存在兼容性问题**，有很大概率出现grub引导失败无法安装系统的毛病（具体表现为在”Install xxx OS”敲回车之后闪一下黑屏立马回到选项菜单，无法继续）。原因是旧版本（4.x）Linux aarch64 内核（大多数基于 CentOS 8 的信创 Linux 发行版）的 pagesize 与苹果 hypervisor 不兼容，导致grub无法引导启动系统。
 
 我测试了各种虚拟机软件，最后发现[UTM](https://mac.getutm.app/)（[AppStore安装链接](https://apps.apple.com/us/app/utm-virtual-machines/id1538878817)）的成功概率最高。
 
 1. 安装UTM后，准备好对应系统的ISO。此处以麒麟V10 SP3为例：
 
-   ![clipboard_2025-07-03_10-51](https://geelao-oss.oss-cn-hangzhou.aliyuncs.com/db/202507031052918.png?x-oss-process=style/jpeg)
+   ![clipboard_2025-07-03_10-51](/static/docs/clipboard_2025-07-03_10-51.png)
 
 2. 在UTM主界面中创建一个新虚拟机，并且**虚拟机类型选择“模拟”**：
 
-   ![clipboard_2025-07-03_10-55](https://geelao-oss.oss-cn-hangzhou.aliyuncs.com/db/202507031055961.png?x-oss-process=style/jpeg)
+   ![clipboard_2025-07-03_10-55](/static/docs/clipboard_2025-07-03_10-55.png)
 
 3. 系统类型选择Linux，并加载下载好的ISO：
 
-   ![clipboard_2025-07-03_10-2 (1)](https://geelao-oss.oss-cn-hangzhou.aliyuncs.com/db/202507031059268.png?x-oss-process=style/jpeg)
+   ![clipboard_2025-07-03_10-2](/static/docs/clipboard_2025-07-03_10-2.png)
 
 4. 在硬件配置中，架构选择ARM64(aarch64)，内存有条件给到8G以上（实测过小在安装过程中可能会失败）；
 
@@ -38,7 +38,7 @@ yum生态下构建本地镜像源的方法其实已经非常成熟了，在实�
 
    存储空间32GB以上即可，反正即用即抛：
 
-   ![clipboard_2025-07-03_10-59](https://geelao-oss.oss-cn-hangzhou.aliyuncs.com/db/202507031101029.png?x-oss-process=style/jpeg)
+   ![clipboard_2025-07-03_10-59](/static/docs/clipboard_2025-07-03_10-59.png)
 
 5. 启动虚拟机，并按常规安装流程走完即可，建议语言选择English，并开启网络：
 
@@ -48,19 +48,19 @@ yum生态下构建本地镜像源的方法其实已经非常成熟了，在实�
    >
    > 选择默认的Server with UKUI GUI即可
 
-   ![clipboard_2025-07-03_11-06](https://geelao-oss.oss-cn-hangzhou.aliyuncs.com/db/202507031219888.png?x-oss-process=style/jpeg)
+   ![clipboard_2025-07-03_11-06](/static/docs/clipboard_2025-07-03_11-06.png)
 
-   ![clipboard_2025-07-03_12-2](https://geelao-oss.oss-cn-hangzhou.aliyuncs.com/db/202507031219849.png?x-oss-process=style/jpeg)
+   ![clipboard_2025-07-03_12-2](/static/docs/clipboard_2025-07-03_12-2.png)
 
-   ![clipboard_2025-07-03_12-17](https://geelao-oss.oss-cn-hangzhou.aliyuncs.com/db/202507031220792.png?x-oss-process=style/jpeg)
+   ![clipboard_2025-07-03_12-17](/static/docs/clipboard_2025-07-03_12-17.png)
 
-   ![clipboard_2025-07-03_12-18](https://geelao-oss.oss-cn-hangzhou.aliyuncs.com/db/202507031220975.png?x-oss-process=style/jpeg)
+   ![clipboard_2025-07-03_12-18](/static/docs/clipboard_2025-07-03_12-18.png)
 
 6. 安装成功后，需要在UTM界面把挂载的操作系统ISO清除掉才能正常进入系统（否则会一直引导到安装程序），按照后续步骤继续操作即可。
 
-   ![clipboard_2025-07-03_14-02](https://geelao-oss.oss-cn-hangzhou.aliyuncs.com/db/202507031403458.png?x-oss-process=style/jpeg)
+   ![clipboard_2025-07-03_14-02](/static/docs/clipboard_2025-07-03_14-02.png)
 
-   ![clipboard_2025-07-03_14-05](https://geelao-oss.oss-cn-hangzhou.aliyuncs.com/db/202507031406257.png?x-oss-process=style/jpeg)
+   ![clipboard_2025-07-03_14-05](/static/docs/clipboard_2025-07-03_14-05.png)
 
    由于虚拟机效率较差，直接通过VM操作比较慢，我建议在窗口内ifconfig查到IP后就转ssh连接继续操作。
 
@@ -141,7 +141,7 @@ ssh连接到已经开启的虚拟机
      dnf download --alldeps --resolve zlib-devel libaio libuuid krb5-libs libicu libxslt tcl perl openldap pam openssl-devel libxml2 libaio-devel flex bison ncurses-devel glibc-devel patch readline-devel expect bzip2 gcc net-tools gdb fio perf iotop sysstat procps-ng iproute lsof dmidecode traceroute
      ```
 
-     ![clipboard_2025-11-24_14-33](https://geelao-oss.oss-cn-hangzhou.aliyuncs.com/db/20251124144141164.png)
+     ![clipboard_2025-11-24_14-33](/static/docs/clipboard_2025-11-24_14-33.png)
 
    - 在右侧窗口切到本地源，然后在左侧窗口使用yum install测试安装，**切记不要带-y**
 
@@ -155,7 +155,7 @@ ssh连接到已经开启的虚拟机
      yum install zlib-devel libaio libuuid krb5-libs libicu libxslt tcl perl openldap pam openssl-devel libxml2 libaio-devel flex bison ncurses-devel glibc-devel patch readline-devel expect bzip2 gcc net-tools gdb fio perf iotop sysstat procps-ng iproute lsof dmidecode traceroute
      ```
 
-     ![clipboard_2025-11-24_14-46](https://geelao-oss.oss-cn-hangzhou.aliyuncs.com/db/20251124144635499.png)
+     ![clipboard_2025-11-24_14-46](/static/docs/clipboard_2025-11-24_14-46.png)
 
      此时安装会失败。在错误日志里一般留意开头的`- package xxx requires yyy ...`消息，这个`xxx`或者`yyy`就是我们要补的包。
 
@@ -173,11 +173,11 @@ ssh连接到已经开启的虚拟机
      glibc glibc-devel glibc-help glibc-all-langpacks glibc-common
      ```
 
-     ![clipboard_2025-11-24_15-40](https://geelao-oss.oss-cn-hangzhou.aliyuncs.com/db/20251124154035191.png)
+     ![clipboard_2025-11-24_15-40](/static/docs/clipboard_2025-11-24_15-40.png)
 
    - 反复重试上述两步，直到yum install不再报错，即代表本地镜像源完整：
 
-     ![clipboard_2025-11-24_15-44](https://geelao-oss.oss-cn-hangzhou.aliyuncs.com/db/20251124154435252.png)
+     ![clipboard_2025-11-24_15-44](/static/docs/clipboard_2025-11-24_15-44.png)
 
      > 以麒麟V10 SP1为例，最后下载了这些包
      >
@@ -190,7 +190,7 @@ ssh连接到已经开启的虚拟机
    tar czvf vastbase-repo-ky10sp3-aarch64.tar.gz vastbase.repo/
    ```
 
-   ![clipboard_2025-07-03_17-38](https://geelao-oss.oss-cn-hangzhou.aliyuncs.com/db/202507031738117.png?x-oss-process=style/jpeg)
+   ![clipboard_2025-07-03_17-38](/static/docs/clipboard_2025-07-03_17-38.png)
 
    通过scp直接取回文件：
 
@@ -200,7 +200,7 @@ ssh连接到已经开启的虚拟机
    scp -rp root@192.168.x.x:/root/vastbase-repo-ky10sp3-aarch64.tar.gz ./
    ```
 
-   ![clipboard_2025-07-03_17-45](https://geelao-oss.oss-cn-hangzhou.aliyuncs.com/db/202507031746559.png?x-oss-process=style/jpeg)
+   ![clipboard_2025-07-03_17-45](/static/docs/clipboard_2025-07-03_17-45.png)
 
 至此vm的操作完成，接下来可以将压缩包和安装包一并交付到客户环境中。
 
@@ -230,7 +230,7 @@ enabled=1
 gpgcheck=0
 ```
 
-![clipboard_2025-07-11_16-31](https://geelao-oss.oss-cn-hangzhou.aliyuncs.com/db/202507111632757.png?x-oss-process=style/jpeg)
+![clipboard_2025-07-11_16-31](/static/docs/clipboard_2025-07-11_16-31.png)
 
 保存后，重刷缓存，即可按照正常的yum命令安装。
 
@@ -238,4 +238,4 @@ gpgcheck=0
 yum clean all && yum makecache
 ```
 
-![clipboard_2025-07-11_16-2](https://geelao-oss.oss-cn-hangzhou.aliyuncs.com/db/202507111632441.png?x-oss-process=style/jpeg)
+![clipboard_2025-07-11_16-2](/static/docs/clipboard_2025-07-11_16-2.png)
