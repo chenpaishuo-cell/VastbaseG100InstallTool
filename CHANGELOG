@@ -6,6 +6,8 @@ date: 2026-05-11
 - feat: 新增首页 YUM 离线镜像源跳转教程入口
 - feat: 优化webui目录结构
 - docs: 同步 README_RELEASE 配置项说明至主 README
+- docs: 整理 README 版本发布章节，统一 Windows 编译打包和 Unix release 流程说明
+- docs: 明确默认无需执行 download_deps.sh，仓库内已包含离线依赖
 
 ## 1.0.5
 date: 2025-05-09

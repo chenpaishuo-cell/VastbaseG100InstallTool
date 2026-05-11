@@ -102,7 +102,7 @@ python main.py -c config/install_config.json -m 1dn \
     --host 192.168.1.100 --password 'your_root_password'
 ```
 
-## 离线发布包构建
+## 版本发布
 
 ### 准备安装包
 
@@ -118,7 +118,62 @@ packages/
 
 > aarch64 环境需准备对应架构的安装包。
 
-### 下载 Python 离线依赖
+### Windows 编译打包
+
+Windows 本地编译脚本为 `build-windows.ps1`，流程与 `.github/workflows/build-windows.yml` 保持一致，会执行以下动作：
+
+- 生成 `.version`
+- 临时补丁 `web_app.py`，让编译版 WebUI 调用 `main.exe`
+- 编译 `main.py` 和 `web_app.py`
+- 组装 `web_app.dist`
+- 打包 `vastbase-auto-install-win64.zip`
+
+建议在专用的 `conda` 编译环境中执行，例如：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build-windows.ps1 `
+  -PythonExe 'C:\Users\ChowD\anaconda3\envs\nuitka\python.exe' `
+  -SkipDependencyInstall -Clean
+```
+
+常用参数：
+
+```powershell
+.\build-windows.ps1 -Clean
+.\build-windows.ps1 -SkipDependencyInstall
+.\build-windows.ps1 -OutputZip vastbase-auto-install-win64.zip
+```
+
+Windows 发布包会额外带上以下文档：
+
+- `CHANGELOG`
+- `MAKE_YUM_OFFLINE_PACKAGE.md`
+
+### Unix release 打包
+
+Unix/Linux 发布包使用 `release.sh` 生成 `tar.gz`：
+
+```bash
+bash release.sh [名称]
+# 默认: auto-install-python-release
+# 自定义: bash release.sh vastbase-install-v3.0
+```
+
+产物位于 `dist/<名称>.tar.gz`，默认会包含运行所需代码、`dependencies/`、`packages/`、WebUI 静态资源，以及以下发布文档：
+
+- `README_RELEASE.md`
+- `CHANGELOG`
+- `MAKE_YUM_OFFLINE_PACKAGE.md`
+
+### Python 离线依赖说明
+
+通常不需要执行 `download_deps.sh`。当前代码仓库已经自带 `dependencies/`，可以直接用于 `install.sh` 和 `release.sh`。
+
+只有在以下场景才需要重新执行 `download_deps.sh`：
+
+- 目标环境 Python 版本超出当前仓库已内置的 wheel 集合
+- 需要刷新或重建整套离线依赖
+- 需要补齐新的平台/架构/版本组合
 
 在有网络的开发机上执行：
 
@@ -134,16 +189,6 @@ bash download_deps.sh
 |------|-------------|
 | x86_64 | 3.6, 3.7, 3.8, 3.9 |
 | aarch64 | 3.6, 3.7, 3.8, 3.9 |
-
-### 打包发布
-
-```bash
-bash release.sh [名称]
-# 默认: auto-install-python-release
-# 自定义: bash release.sh vastbase-install-v3.0
-```
-
-产物位于 `dist/<名称>.tar.gz`，包含所有必要文件（排除 `__pycache__`、`venv`、`logs` 等）。
 
 ## Python 离线依赖更新
 

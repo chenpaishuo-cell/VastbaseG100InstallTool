@@ -30,6 +30,8 @@ INCLUDE_PATHS=(
   "install.sh"
   "requirements.txt"
   "README_RELEASE.md"
+  "MAKE_YUM_OFFLINE_PACKAGE.md"
+  "CHANGELOG"
 )
 
 EXCLUDE_NAMES=(
