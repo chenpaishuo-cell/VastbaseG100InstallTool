@@ -65,6 +65,7 @@ jobs:
             "release.sh",
             "download_deps.sh",
             "MAKE_YUM_OFFLINE_PACKAGE.md",
+            "README_RELEASE.md",
             "CHANGELOG",
             "config/vb_guc_conf.sh",
             ".version"

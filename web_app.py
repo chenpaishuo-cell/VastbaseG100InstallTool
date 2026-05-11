@@ -600,6 +600,13 @@ def docs_make_yum_offline_package():
     return render_template("doc.html", title="构建离线镜像源包", content=content)
 
 
+@app.route("/docs/readme")
+def docs_readme():
+    md_path = BASE_DIR / "README_RELEASE.md"
+    content = md_path.read_text(encoding="utf-8") if md_path.exists() else ""
+    return render_template("doc.html", title="使用说明", content=content)
+
+
 @app.route("/changelog")
 def changelog():
     return render_template("changelog.html")
