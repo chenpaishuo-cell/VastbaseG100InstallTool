@@ -1,13 +1,13 @@
 const osLogoMap = {
-  ubuntu: "ubuntu.svg",
-  centos: "centos.svg",
-  rhel: "rhel.svg",
-  "red hat": "rhel.svg",
-  debian: "debian.svg",
-  kylin: "kylin.png",
-  uos: "uos.svg",
-  openeuler: "openeuler.svg",
-  rocky: "rocky.svg",
+  ubuntu: "img/ubuntu.svg",
+  centos: "img/centos.svg",
+  rhel: "img/rhel.svg",
+  "red hat": "img/rhel.svg",
+  debian: "img/debian.svg",
+  kylin: "img/kylin.png",
+  uos: "img/uos.svg",
+  openeuler: "img/openeuler.svg",
+  rocky: "img/rocky.svg",
 };
 
 function osLogo(osName) {
@@ -15,7 +15,7 @@ function osLogo(osName) {
   for (const [key, logo] of Object.entries(osLogoMap)) {
     if (lower.includes(key)) return logo;
   }
-  return "linux.svg";
+  return "img/linux.svg";
 }
 
 const topology = {

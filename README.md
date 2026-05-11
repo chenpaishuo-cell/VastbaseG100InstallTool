@@ -237,32 +237,37 @@ pip download \
 
 ### 关键字段说明
 
-| 字段 | 说明 | 默认值 |
-|------|------|--------|
-| `CLUSTER_IP` | 集群节点 IP 列表（单机填一个） | `["127.0.0.1"]` |
-| `NODE_NAMES` | 各节点 hostname，空则自动获取 | `[]` |
-| `VIP` | 集群浮动 IP，多 DN 架构可用 | `""` |
-| `SSH_PORT` | 写入 XML 的节点 SSH 端口，WebUI 同时传递给 CLI `-P` | `""` |
-| `SSH_IP_LIST` | 多网卡场景的 SSH/业务 IP 列表 | `[]` |
-| `DATA_LISTEN_IPS` | 多网卡场景的内部通信 IP 列表 | `[]` |
-| `ROOT_PASSWORD` | root SSH 密码（字符串或列表，见下文） | - |
-| `USERNAME` / `GROUPNAME` | 数据库操作系统用户 | `vastbase` |
-| `OS_PASSWORD` | 数据库用户 SSH 密码 | - |
-| `DB_PASSWORD` | 数据库超级用户密码 | - |
-| `VBADMIN_PASSWORD` | vbadmin 用户密码（空则跳过） | - |
-| `DB_COMPATIBILITY` | 兼容模式：`A`(Oracle) / `B`(MySQL) / `PG` / `MSSQL` | `PG` |
-| `PGPORT` | 数据库端口 | `5432` |
-| `HAS_SITE` | HAS 安装目录 | `/home/vastbase/has` |
-| `DATA_DIR` | 数据目录 | `/data` |
-| `BACKUP_DIR` | 备份根目录 | `/data/backup` |
-| `GUC_CONF` | 装后刷入的标准化参数脚本（`config/` 下的 `.sh` 文件） | `config/vb_guc_conf.sh` |
-| `PACKAGE_NORMAL` | Vastbase 安装包路径（相对项目根目录） | - |
-| `PACKAGE_HAS` | HAS 安装包路径 | - |
-| `PACKAGE_OSWBB` | OSWatcher 安装包路径 | - |
-| `LICENSE_FILE` | 许可证文件路径（空则使用临时许可证） | - |
-| `YUM_REPO` | 离线镜像源包路径（tar.gz），结构见下方 | `""` |
-| `PKG_ECOSYSTEM` | 包管理体系：`rpm`/`rhel`/`deb`，空则自动检测 | `""` |
-| `IF_CHROND` | 是否使用本地时钟：`1`=是，`0`=否 | `0` |
+| 字段 | 必选 | 默认值 | 说明 |
+|------|------|--------|------|
+| `CLUSTER_IP` | 是 | — | 集群节点 IP 列表，`["192.168.1.10"]` 单机 |
+| `ROOT_PASSWORD` | 是 | — | root 密码。字符串=所有节点相同；列表=按节点分别指定（异步模式），数量须与 `CLUSTER_IP` 一致 |
+| `USERNAME` | 否 | `vastbase` | 数据库操作系统用户名 |
+| `GROUPNAME` | 否 | `vastbase` | 数据库操作系统组名 |
+| `DB_PASSWORD` | 否 | — | 数据库用户密码 |
+| `OS_PASSWORD` | 否 | — | Linux 用户的操作系统密码 |
+| `VBADMIN_PASSWORD` | 否 | — | vbadmin 管理员密码 |
+| `DB_COMPATIBILITY` | 否 | `A` | 兼容模式：`A`=Oracle, `B`=MySQL, `PG`=PostgreSQL, `MSSQL`=SQL Server |
+| `PGPORT` | 否 | `5432` | 数据库端口 |
+| `CM_SERVER_PORT` | 否 | `15000` | CM 服务端口 |
+| `NODE_NAMES` | 否 | `[]` | 各节点 hostname 列表，数量须与 `CLUSTER_IP` 一致，为空时自动获取 |
+| `VIP` | 否 | — | 虚拟 IP（HA 模式） |
+| `SSH_PORT` | 否 | `22` | SSH 端口，同时写入 XML 和 CLI `-P` |
+| `SSH_IP_LIST` | 否 | `[]` | 服务 IP 列表（多网卡场景），数量须与 `CLUSTER_IP` 一致 |
+| `DATA_LISTEN_IPS` | 否 | `[]` | 内部通信 IP 列表（多网卡场景），数量须与 `CLUSTER_IP` 一致 |
+| `HOME_SITE` | 否 | `/home/vastbase/vasthome` | 数据库 Home 目录 |
+| `TOOL_SITE` | 否 | `/home/vastbase/tool` | 工具目录 |
+| `SOFT_SITE` | 否 | `/data/soft` | 软件包目录 |
+| `HAS_SITE` | 否 | `/home/vastbase/has` | HAS 目录 |
+| `DATA_DIR` | 否 | `/data` | 数据目录 |
+| `BACKUP_DIR` | 否 | `/backup` | 备份目录 |
+| `GUC_CONF` | 否 | `config/vb_guc_conf.sh` | 装后刷入的标准化参数脚本路径 |
+| `PKG_ECOSYSTEM` | 否 | `""` | 包管理体系：`rpm`/`rhel`/`deb`，空则自动检测 |
+| `IF_CHROND` | 否 | `0` | 是否启用时间同步：`1`=启用, `0`=禁用 |
+| `PACKAGE_NORMAL` | 是 | — | 数据库主包路径（相对 `packages/`） |
+| `PACKAGE_HAS` | 否 | — | HAS 包路径 |
+| `PACKAGE_OSWBB` | 否 | — | OSWatcher 包路径 |
+| `LICENSE_FILE` | 否 | — | License 文件路径 |
+| `YUM_REPO` | 否 | — | 离线镜像源包路径（tar.gz），结构见下方 |
 
 ### 多网卡配置
 
@@ -277,6 +282,17 @@ pip download \
 - `SSH_IP_LIST`、`DATA_LISTEN_IPS` 长度应与当前拓扑的节点数一致
 - WebUI 中任一节点勾选“多网卡架构”后，会同步到全部节点
 - 多节点安装时，root 互信与 `/etc/hosts` 清理也会把 `DATA_LISTEN_IPS` 作为附加地址参与校验
+
+### WebUI 隐藏字段
+
+以下由 WebUI 自动生成，不在 JSON 配置文件中：
+
+| 键 | 说明 |
+|---|---|
+| `_WEB_NODES` | WebUI 表单中每台机器的完整信息（IP/密码/多网卡等） |
+| `_DB_COMPATIBILITY_LABEL` | 兼容模式显示名（`Oracle` / `MySQL` / `PostgreSQL` / `SQL Server`） |
+| `_NTP_SERVER_IP` | NTP 服务器 IP（多节点时取最后一个节点） |
+| `_PROJECT_ROOT` | 项目根目录绝对路径 |
 
 ### BACKUP 子配置
 
@@ -314,6 +330,22 @@ pip download \
 > `repodata/` 由 `createrepo` 命令生成，包含仓库元数据。
 
 详细构建方法参考：[MAKE_YUM_OFFLINE_PACKAGE.md](MAKE_YUM_OFFLINE_PACKAGE.md)（WebUI 中也可通过 `/docs/make-yum-offline-package` 查看）
+
+### 安装流程控制（`_INSTALL_FLOW`）
+
+由 WebUI 表单自动生成，CLI 不直接使用。
+
+| 键 | 默认值 | 说明 |
+|---|---|---|
+| `preinstall` | `true` | 是否执行装前系统配置 |
+| `install` | `true` | 是否执行核心安装 |
+| `postinstall` | `true` | 是否执行装后配置 |
+| `standardParams` | `true` | 刷入标准化数据库参数 |
+| `statsDir` | `true` | 配置统计数据目录 |
+| `oswatch` | `true` | 部署 OSWatcher |
+| `systemd` | `false` | 配置 systemd 服务 |
+| `backup` | `false` | 配置自动备份 |
+| `osPatches` | `[]` | 要运行的 OS 补丁类名列表，为空则运行所有匹配补丁 |
 
 ## CLI 使用方法
 
