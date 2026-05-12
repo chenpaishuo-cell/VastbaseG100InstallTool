@@ -303,7 +303,7 @@ class Installer:
             return True
 
         stdout, stderr, code = self.ssh.execute_sudo(
-            "if [ -f {rule} ]; then cp -f {rule} {backup}; fi".format(
+            "test -f {rule} && cp -f {rule} {backup} || true".format(
                 rule=shlex.quote(rule_file),
                 backup=shlex.quote(backup_rule)
             )
@@ -391,16 +391,16 @@ class Installer:
         """sudoers 配置失败时恢复现场"""
         if not include_exists:
             self.ssh.execute_sudo(
-                "if [ -f {backup} ]; then cp -f {backup} {target}; fi".format(
+                "test -f {backup} && cp -f {backup} {target} || true".format(
                     backup=shlex.quote(backup_sudoers),
                     target=shlex.quote(sudoers_file)
                 )
             )
         self.ssh.execute_sudo(
             (
-                "if [ -f {backup} ]; then "
-                "cp -f {backup} {target}; chmod 0440 {target}; "
-                "else rm -f {target}; fi"
+                "test -f {backup} "
+                "&& cp -f {backup} {target} && chmod 0440 {target} "
+                "|| rm -f {target}"
             ).format(
                 backup=shlex.quote(backup_rule),
                 target=shlex.quote(rule_file)
