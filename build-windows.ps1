@@ -173,6 +173,7 @@ try {
         "install.sh",
         "release.sh",
         "download_deps.sh",
+        "README.md",
         "MAKE_YUM_OFFLINE_PACKAGE.md",
         "README_RELEASE.md",
         "CHANGELOG",

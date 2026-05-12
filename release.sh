@@ -29,6 +29,7 @@ INCLUDE_PATHS=(
   "web_app.py"
   "install.sh"
   "requirements.txt"
+  "README.md"
   "README_RELEASE.md"
   "MAKE_YUM_OFFLINE_PACKAGE.md"
   "CHANGELOG"

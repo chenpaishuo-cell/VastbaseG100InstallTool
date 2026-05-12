@@ -158,6 +158,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build-windows.ps1 `
 
 Windows 发布包会额外带上以下文档：
 
+- `README.md`
 - `CHANGELOG`
 - `MAKE_YUM_OFFLINE_PACKAGE.md`
 
@@ -173,6 +174,7 @@ bash release.sh [名称]
 
 产物位于 `dist/<名称>.tar.gz`，默认会包含运行所需代码、`dependencies/`、`packages/`、WebUI 静态资源，以及以下发布文档：
 
+- `README.md`
 - `README_RELEASE.md`
 - `CHANGELOG`
 - `MAKE_YUM_OFFLINE_PACKAGE.md`

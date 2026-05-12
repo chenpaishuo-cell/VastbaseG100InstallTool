@@ -603,7 +603,7 @@ def docs_make_yum_offline_package():
 
 @app.route("/docs/readme")
 def docs_readme():
-    md_path = BASE_DIR / "README_RELEASE.md"
+    md_path = BASE_DIR / "README.md"
     content = md_path.read_text(encoding="utf-8") if md_path.exists() else ""
     return render_template("doc.html", title="使用说明", content=content)
 
