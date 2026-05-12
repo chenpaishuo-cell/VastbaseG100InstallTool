@@ -188,6 +188,7 @@ def main():
     logger.info("初始化 SSH 连接...")
     
     ssh = None
+    log_archive_collected = False
     try:
         ssh = SSHExecutor(
             host=ssh_host,
@@ -350,6 +351,7 @@ def main():
                 if not installer.run():
                     logger.error("核心安装失败")
                     collect_failed_logs(ssh, config, project_root, config_path=args.config)
+                    log_archive_collected = True
                     raise RuntimeError("核心安装失败")
             else:
                 logger.info("跳过核心安装")
@@ -449,6 +451,12 @@ def main():
             logger.info("=" * 60)
 
     except Exception as e:
+        if ssh and args.mode != 'uninstall' and not log_archive_collected:
+            try:
+                collect_failed_logs(ssh, config, project_root, config_path=args.config)
+                log_archive_collected = True
+            except Exception as collect_err:
+                logger.warning("失败日志收集异常: {}".format(collect_err))
         logger.error(f"执行失败: {e}")
         sys.exit(1)
     finally:
