@@ -235,6 +235,7 @@ def build_runtime_config(save_uploads: bool = True):
             "DB_COMPATIBILITY": COMPATIBILITY_MAP.get(
                 request.form.get("compatibility", "Oracle"), "A"
             ),
+            "SUDOERS_FULL_RANGE": request.form.get("sudoersScope", "full") != "limited",
             "_DB_COMPATIBILITY_LABEL": request.form.get("compatibility", "PostgreSQL"),
             "PGPORT": request.form.get("dbPort", "5432").strip() or "5432",
             "CM_SERVER_PORT": request.form.get("cmPort", "15000").strip() or "15000",

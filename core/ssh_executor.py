@@ -155,15 +155,9 @@ class SSHExecutor:
     def _log_result(cmd: str, stdout_str: str, stderr_str: str, exit_code: int):
         from utils.logger import get_logger
         logger = get_logger()
-        # trim for readability: skip logging empty outputs
-        if stdout_str.strip():
-            for line in stdout_str.splitlines():
-                logger.debug(f"[cmd] {line}")
-        if stderr_str.strip():
-            for line in stderr_str.splitlines():
-                logger.debug(f"[cmd-err] {line}")
-        if exit_code != 0:
-            logger.debug(f"[cmd-exit] rc={exit_code} | {cmd.strip()[:120]}")
+        logger.debug("[command] cmd={} rc={} stdout={} stderr={}".format(
+            cmd.strip(), exit_code, stdout_str.strip(), stderr_str.strip()
+        ))
 
     def execute(self, cmd: str, timeout: Optional[int] = None) -> Tuple[str, str, int]:
         """
@@ -184,8 +178,9 @@ class SSHExecutor:
             self._log_result(cmd, stdout_str, stderr_str, exit_code)
             return stdout_str, stderr_str, exit_code
         except Exception as e:
+            self._log_result(cmd, "", str(e), -1)
             return "", str(e), -1
-    
+
     def execute_sudo(self, cmd: str, sudo_password: Optional[str] = None,
                      timeout: Optional[int] = None) -> Tuple[str, str, int]:
         """
@@ -213,8 +208,9 @@ class SSHExecutor:
             self._log_result(cmd, stdout_str, stderr_str, exit_code)
             return stdout_str, stderr_str, exit_code
         except Exception as e:
+            self._log_result(cmd, "", str(e), -1)
             return "", str(e), -1
-    
+
     def execute_interactive(self, cmd, prompts, timeout=600, log_prefix=""):
         # type: (str, list, int, str) -> Tuple[str, str, int]
         """

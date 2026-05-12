@@ -6,6 +6,7 @@
 """
 
 import os
+import shlex
 from typing import Dict, Optional
 from core.ssh_executor import SSHExecutor
 from core.command_runner import CommandRunner
@@ -19,6 +20,21 @@ def _first_root_pw(config):
     """取 ROOT_PASSWORD 的字符串值（list 时取第一个）"""
     pw = config.get('ROOT_PASSWORD', '')
     return pw[0] if isinstance(pw, list) else pw
+
+
+def _to_bool(value, default=False):
+    """将配置值转换为布尔值"""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in ("1", "true", "yes", "on"):
+            return True
+        if normalized in ("0", "false", "no", "off"):
+            return False
+    return bool(value)
 
 
 class Installer:
@@ -60,7 +76,7 @@ class Installer:
         self.mode = config.get('MODE', '1dn')
         from utils.xml_generator import parse_topology
         self.cm_count, self.dn_count = parse_topology(self.mode)
-    
+
     def _connect_node(self, ip: str):
         """获取到指定节点的 SSH 连接（复用主连接或创建临时连接）"""
         if ip == self.ssh.host:
@@ -167,13 +183,42 @@ class Installer:
     def create_user_and_directories(self) -> bool:
         """创建用户和目录"""
         self.logger.info("开始创建用户和目录...")
-        stdout, stderr, code = self.ssh.execute(f"getent group {self.groupname}")
+        stdout, stderr, code = self.ssh.execute(
+            "getent group {}".format(shlex.quote(self.groupname))
+        )
         if code != 0:
-            self.ssh.execute_sudo(f"groupadd {self.groupname}")
-        stdout, stderr, code = self.ssh.execute(f"id {self.username}")
+            stdout, stderr, code = self.ssh.execute_sudo(
+                "groupadd {}".format(shlex.quote(self.groupname))
+            )
+            if code != 0:
+                self.logger.error("用户组创建失败: {}".format(self.groupname))
+                return False
+
+        stdout, stderr, code = self.ssh.execute(
+            "id {}".format(shlex.quote(self.username))
+        )
         if code != 0:
-            self.ssh.execute_sudo(f"useradd -m -g {self.groupname} -s /bin/bash {self.username}")
-            self.ssh.execute_sudo(f"echo '{self.username}:{self.db_password}' | chpasswd")
+            stdout, stderr, code = self.ssh.execute_sudo(
+                "useradd -m -g {} -s /bin/bash {}".format(
+                    shlex.quote(self.groupname), shlex.quote(self.username)
+                )
+            )
+            if code != 0:
+                self.logger.error("用户创建失败: {}".format(self.username))
+                return False
+
+            stdout, stderr, code = self.ssh.execute_sudo(
+                "echo {} | chpasswd".format(
+                    shlex.quote("{}:{}".format(self.username, self.db_password))
+                )
+            )
+            if code != 0:
+                self.logger.error("用户密码设置失败: {}".format(self.username))
+                return False
+
+        if not self.configure_dbuser_sudoers():
+            return False
+
         dirs_to_create = [
             (self.data_dir, "700"),
             (self.backup_dir, "700"),
@@ -193,6 +238,152 @@ class Installer:
             self.cmd.chown(dir_path, self.username, self.groupname, sudo=True)
         self.logger.info("用户和目录创建完成")
         return True
+
+    def configure_dbuser_sudoers(self) -> bool:
+        """为 dbuser 配置免密 sudo 规则并校验"""
+        self.logger.info("开始配置 dbuser sudoers...")
+
+        sudoers_file = "/etc/sudoers"
+        sudoers_dir = "/etc/sudoers.d"
+        include_line = "#includedir /etc/sudoers.d"
+        rule_file = "{}/vastbase".format(sudoers_dir)
+        full_range = _to_bool(self.config.get("SUDOERS_FULL_RANGE", True), default=True)
+        if full_range:
+            rule_content = "{} ALL=(ALL) NOPASSWD: ALL".format(self.username)
+        else:
+            rule_content = "{} ALL=(ALL:ALL) NOPASSWD:/usr/sbin/ifconfig,/bin/fio".format(
+                self.username
+            )
+        backup_sudoers = "/etc/sudoers.auto-install.bak"
+        backup_rule = "{}/vastbase.auto-install.bak".format(sudoers_dir)
+
+        stdout, stderr, code = self.ssh.execute(
+            "grep -Eq {} {}".format(
+                shlex.quote(r"^[[:space:]]*#includedir[[:space:]]+/etc/sudoers\.d([[:space:]]|$)"),
+                shlex.quote(sudoers_file)
+            )
+        )
+        include_exists = (code == 0)
+
+        if not include_exists:
+            stdout, stderr, code = self.ssh.execute_sudo(
+                "cp -f {} {}".format(
+                    shlex.quote(sudoers_file), shlex.quote(backup_sudoers)
+                )
+            )
+            if code != 0:
+                self.logger.error("备份 /etc/sudoers 失败")
+                self._warn_dbuser_sudoers_failed(rule_content)
+                return True
+
+            stdout, stderr, code = self.ssh.execute_sudo(
+                "printf '\\n%s\\n' {} >> {}".format(
+                    shlex.quote(include_line), shlex.quote(sudoers_file)
+                )
+            )
+            if code != 0:
+                self.logger.error("写入 /etc/sudoers includedir 失败")
+                self._warn_dbuser_sudoers_failed(rule_content)
+                return True
+
+        stdout, stderr, code = self.ssh.execute_sudo(
+            "mkdir -p {}".format(shlex.quote(sudoers_dir))
+        )
+        if code != 0:
+            self.logger.error("创建 sudoers.d 目录失败")
+            self._warn_dbuser_sudoers_failed(rule_content)
+            return True
+
+        stdout, stderr, code = self.ssh.execute_sudo(
+            "if [ -f {rule} ]; then cp -f {rule} {backup}; fi".format(
+                rule=shlex.quote(rule_file),
+                backup=shlex.quote(backup_rule)
+            )
+        )
+        if code != 0:
+            self.logger.error("备份 sudoers 规则文件失败")
+            self._warn_dbuser_sudoers_failed(rule_content)
+            return True
+
+        stdout, stderr, code = self.ssh.execute_sudo(
+            "printf '%s\\n' {} > {}".format(
+                shlex.quote(rule_content), shlex.quote(rule_file)
+            )
+        )
+        if code != 0:
+            self.logger.error("写入 sudoers 规则失败")
+            self._restore_dbuser_sudoers(include_exists, backup_sudoers, backup_rule, sudoers_file, rule_file)
+            self._warn_dbuser_sudoers_failed(rule_content)
+            return True
+
+        stdout, stderr, code = self.ssh.execute_sudo(
+            "chmod 0440 {}".format(shlex.quote(rule_file))
+        )
+        if code != 0:
+            self.logger.error("设置 sudoers 规则权限失败")
+            self._restore_dbuser_sudoers(include_exists, backup_sudoers, backup_rule, sudoers_file, rule_file)
+            self._warn_dbuser_sudoers_failed(rule_content)
+            return True
+
+        stdout, stderr, code = self.ssh.execute_sudo("visudo -c", timeout=30)
+        if code != 0:
+            self.logger.error("sudoers 配置校验失败")
+            self._restore_dbuser_sudoers(include_exists, backup_sudoers, backup_rule, sudoers_file, rule_file)
+            self._warn_dbuser_sudoers_failed(rule_content)
+            return True
+
+        verify_cmd = (
+            "su - {} -c {}".format(
+                shlex.quote(self.username),
+                shlex.quote("sudo -n /bin/sh -c 'id -u && whoami'")
+            )
+        )
+        stdout, stderr, code = self.ssh.execute_sudo(verify_cmd, timeout=15)
+        verify_lines = [line.strip() for line in stdout.splitlines() if line.strip()]
+        if code != 0 or len(verify_lines) < 2 or verify_lines[1] != "root":
+            self.logger.error("dbuser 免密 sudo 校验失败")
+            self._restore_dbuser_sudoers(include_exists, backup_sudoers, backup_rule, sudoers_file, rule_file)
+            self._warn_dbuser_sudoers_failed(rule_content)
+            return True
+
+        self.ssh.execute_sudo(
+            "rm -f {} {}".format(
+                shlex.quote(backup_sudoers), shlex.quote(backup_rule)
+            )
+        )
+        self.logger.info("dbuser sudoers 配置完成")
+        return True
+
+    def _warn_dbuser_sudoers_failed(self, rule_content: str) -> None:
+        """记录 sudoers 配置失败告警，但不中止安装"""
+        self.logger.warning("sudo权限配置失败，虚拟IP可能无法正常工作")
+        self.logger.warning("请手工在每台节点的visudo添加以下规则：{}".format(rule_content))
+
+    def _restore_dbuser_sudoers(self, include_exists: bool, backup_sudoers: str,
+                                backup_rule: str, sudoers_file: str, rule_file: str) -> None:
+        """sudoers 配置失败时恢复现场"""
+        if not include_exists:
+            self.ssh.execute_sudo(
+                "if [ -f {backup} ]; then cp -f {backup} {target}; fi".format(
+                    backup=shlex.quote(backup_sudoers),
+                    target=shlex.quote(sudoers_file)
+                )
+            )
+        self.ssh.execute_sudo(
+            (
+                "if [ -f {backup} ]; then "
+                "cp -f {backup} {target}; chmod 0440 {target}; "
+                "else rm -f {target}; fi"
+            ).format(
+                backup=shlex.quote(backup_rule),
+                target=shlex.quote(rule_file)
+            )
+        )
+        self.ssh.execute_sudo(
+            "rm -f {} {}".format(
+                shlex.quote(backup_sudoers), shlex.quote(backup_rule)
+            )
+        )
 
     def _run_sudo_step(self, title: str, cmd: str, timeout: int = 120) -> bool:
         """执行安装步骤命令并检查真实退出码"""

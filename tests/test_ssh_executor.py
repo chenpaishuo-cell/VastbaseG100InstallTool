@@ -6,13 +6,71 @@ SSH Executor 集成测试
 
 import os
 import sys
+import logging
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.ssh_executor import SSHExecutor
+import utils.logger as logger_module
 from utils.logger import get_logger
+
+
+class _FakeChannel:
+    def __init__(self, exit_code):
+        self._exit_code = exit_code
+
+    def recv_exit_status(self):
+        return self._exit_code
+
+
+class _FakeStream:
+    def __init__(self, data, exit_code=0):
+        self._data = data.encode("utf-8")
+        self.channel = _FakeChannel(exit_code)
+
+    def read(self):
+        return self._data
+
+
+class _FakeStdin:
+    def __init__(self):
+        self.writes = []
+        self.flushed = False
+
+    def write(self, data):
+        self.writes.append(data)
+
+    def flush(self):
+        self.flushed = True
+
+
+class _FakeClient:
+    def __init__(self, stdout, stderr, exit_code=0):
+        self.stdout = stdout
+        self.stderr = stderr
+        self.exit_code = exit_code
+        self.commands = []
+        self.stdin = _FakeStdin()
+
+    def exec_command(self, cmd, timeout=None):
+        self.commands.append((cmd, timeout))
+        return (
+            self.stdin,
+            _FakeStream(self.stdout, self.exit_code),
+            _FakeStream(self.stderr, self.exit_code),
+        )
+
+
+class _ErrorClient:
+    def __init__(self, error):
+        self.error = error
+        self.commands = []
+
+    def exec_command(self, cmd, timeout=None):
+        self.commands.append((cmd, timeout))
+        raise self.error
 
 
 def _ssh_test_config():
@@ -26,6 +84,56 @@ def _ssh_test_config():
         "user": os.environ.get("TEST_USER", "root"),
         "password": os.environ.get("TEST_PASSWORD", ""),
     }
+
+
+@pytest.fixture
+def debug_logger(tmp_path):
+    logger_module._logger = None
+    logger = get_logger(level="DEBUG", log_file=str(tmp_path / "test.log"))
+    yield logger
+    logger_module._logger = None
+
+
+def test_execute_logs_debug_result(caplog, debug_logger):
+    """execute() 应默认记录完整 debug 日志。"""
+    ssh = SSHExecutor(host="127.0.0.1", username="root", password="secret")
+    ssh.client = _FakeClient("hello\n", "", exit_code=0)
+
+    with caplog.at_level(logging.DEBUG, logger="auto-install"):
+        stdout, stderr, exit_code = ssh.execute("echo hello", timeout=12)
+
+    assert (stdout, stderr, exit_code) == ("hello\n", "", 0)
+    assert ssh.client.commands == [("echo hello", 12)]
+    assert "[command] cmd=echo hello rc=0 stdout=hello stderr=" in caplog.text
+
+
+def test_execute_sudo_logs_debug_result(caplog, debug_logger):
+    """execute_sudo() 应默认记录完整 debug 日志，并保留原始返回值。"""
+    ssh = SSHExecutor(host="127.0.0.1", username="root", password="secret")
+    ssh.client = _FakeClient("root\n", "", exit_code=0)
+
+    with caplog.at_level(logging.DEBUG, logger="auto-install"):
+        stdout, stderr, exit_code = ssh.execute_sudo("whoami", timeout=8)
+
+    assert (stdout, stderr, exit_code) == ("root\n", "", 0)
+    assert ssh.client.commands == [("sudo -S whoami", 8)]
+    assert ssh.client.stdin.writes == ["secret\n"]
+    assert ssh.client.stdin.flushed is True
+    assert "[command] cmd=whoami rc=0 stdout=root stderr=" in caplog.text
+
+
+def test_execute_logs_exception_result(caplog, debug_logger):
+    """execute() 异常路径也应记录 debug 日志。"""
+    ssh = SSHExecutor(host="127.0.0.1", username="root", password="secret")
+    ssh.client = _ErrorClient(RuntimeError("boom"))
+
+    with caplog.at_level(logging.DEBUG, logger="auto-install"):
+        stdout, stderr, exit_code = ssh.execute("broken command", timeout=5)
+
+    assert stdout == ""
+    assert stderr == "boom"
+    assert exit_code == -1
+    assert "[command] cmd=broken command rc=-1 stdout= stderr=boom" in caplog.text
 
 
 def test_ssh_connection():
@@ -61,4 +169,3 @@ def test_ssh_connection():
         assert stdout.strip(), "系统信息为空"
     finally:
         ssh.disconnect()
-

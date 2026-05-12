@@ -82,8 +82,6 @@ class UOS1070ePingPermissionFix(OSPatchManager):
 
     def _get_version(self):
         stdout, stderr, code = self.ssh.execute("cat /etc/os-version 2>/dev/null")
-        self.logger.debug("[os-version] rc={} stdout={} stderr={}".format(
-            code, stdout.strip(), stderr.strip()))
         if code != 0 or not stdout.strip():
             return ""
         minor = edition = ""
@@ -100,27 +98,19 @@ class UOS1070ePingPermissionFix(OSPatchManager):
 
     def function(self):
         stdout, stderr, code = self.ssh.execute("readlink -f $(which ping) 2>/dev/null")
-        self.logger.debug("[which ping] rc={} stdout={} stderr={}".format(
-            code, stdout.strip(), stderr.strip()))
         if code != 0 or not stdout.strip():
             raise RuntimeError("找不到 ping 二进制文件")
         ping_path = stdout.strip()
 
         stdout, stderr, code = self.ssh.execute("stat -c '%a' {}".format(ping_path))
-        self.logger.debug("[stat ping] rc={} stdout={} stderr={}".format(
-            code, stdout.strip(), stderr.strip()))
         current = stdout.strip() if code == 0 else ""
         if current and int(current) >= 744:
             self.logger.info("ping 权限已为 {}，无需修复".format(current))
             return
 
         stdout, stderr, code = self.ssh.execute_sudo("chmod 755 {}".format(ping_path))
-        self.logger.debug("[chmod] rc={} stdout={} stderr={}".format(
-            code, stdout.strip(), stderr.strip()))
 
         stdout, stderr, code = self.ssh.execute("stat -c '%a' {}".format(ping_path))
-        self.logger.debug("[stat ping verify] rc={} stdout={} stderr={}".format(
-            code, stdout.strip(), stderr.strip()))
         current = stdout.strip() if code == 0 else ""
         if not current or int(current) < 744:
             raise RuntimeError("chmod 后复查权限 {} < 744".format(current))
@@ -163,16 +153,12 @@ class UOSKernelCompatibilityCheck(OSPatchManager):
 
     def _get_version(self):
         stdout, stderr, code = self.ssh.execute("uname -r")
-        self.logger.debug("[uname -r] rc={} stdout={} stderr={}".format(
-            code, stdout.strip(), stderr.strip()))
         if code == 0 and stdout.strip():
             return re.sub(r'\.(x86_64|aarch64|amd64)$', '', stdout.strip())
         return ""
 
     def _get_edition(self):
         stdout, stderr, code = self.ssh.execute("cat /etc/os-version 2>/dev/null")
-        self.logger.debug("[os-version edition] rc={} stdout={} stderr={}".format(
-            code, stdout.strip(), stderr.strip()))
         if code != 0 or not stdout.strip():
             return ""
         for line in stdout.strip().splitlines():
@@ -218,8 +204,6 @@ class UbuntuDefaultShellFix(OSPatchManager):
         stdout, stderr, code = self.ssh.execute(
             "cat /etc/os-release 2>/dev/null | grep '^VERSION_ID=' | head -1"
         )
-        self.logger.debug("[os-release VERSION_ID] rc={} stdout={} stderr={}".format(
-            code, stdout.strip(), stderr.strip()))
         if code == 0 and stdout.strip():
             return stdout.strip().split('=', 1)[1].strip('"').strip("'")
         return ""
@@ -229,8 +213,6 @@ class UbuntuDefaultShellFix(OSPatchManager):
 
     def function(self):
         stdout, stderr, code = self.ssh.execute("readlink -f /bin/sh")
-        self.logger.debug("[readlink /bin/sh] rc={} stdout={} stderr={}".format(
-            code, stdout.strip(), stderr.strip()))
 
         if code == 0 and stdout.strip().endswith("/bash"):
             self.logger.info("默认 shell 已是 bash，无需修复")
@@ -240,12 +222,8 @@ class UbuntuDefaultShellFix(OSPatchManager):
         stdout, stderr, code = self.ssh.execute_sudo(
             "ln -sfn /bin/bash /bin/sh"
         )
-        self.logger.debug("[ln /bin/sh -> bash] rc={} stdout={} stderr={}".format(
-            code, stdout.strip(), stderr.strip()))
 
         stdout, stderr, code = self.ssh.execute("readlink -f /bin/sh")
-        self.logger.debug("[readlink /bin/sh verify] rc={} stdout={} stderr={}".format(
-            code, stdout.strip(), stderr.strip()))
         if code != 0 or not stdout.strip().endswith("/bash"):
             raise RuntimeError("/bin/sh 仍未指向 bash")
         self.logger.info("已将默认 shell 从 dash 切换为 bash")
@@ -268,8 +246,6 @@ class DebianOMCheckAIOFix(OSPatchManager):
 
     def _get_version(self):
         stdout, stderr, code = self.ssh.execute("uname -m")
-        self.logger.debug("[uname -m] rc={} stdout={} stderr={}".format(
-            code, stdout.strip(), stderr.strip()))
         return stdout.strip() if code == 0 else ""
 
     def check_version_affected(self):

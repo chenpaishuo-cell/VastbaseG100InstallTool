@@ -13,6 +13,7 @@
   "DB_PASSWORD": "Vast@2026",
   "VBADMIN_PASSWORD": "Vast@2026",
   "DB_COMPATIBILITY": "PG",
+  "SUDOERS_FULL_RANGE": true,
   "PGPORT": "5432",
 
   "HOME_SITE": "/home/vastbase/vasthome",

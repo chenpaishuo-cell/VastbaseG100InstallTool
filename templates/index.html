@@ -78,6 +78,13 @@
               <label>安装组名<input name="groupname" value="vastbase"></label>
               <label>数据库初始用户密码<input name="dbPassword" value="Vast@2026"></label>
               <label>数据库 vbadmin 密码<input name="vbadminPassword" value=""></label>
+              <div class="field wide">
+                <label><span>sudo权限 <span class="help-icon" title="“有限”只提供ifconfig和fio的免密sudo权限">?</span></span></label>
+                <div class="check-grid">
+                  <label><input type="radio" name="sudoersScope" value="full" checked>完整</label>
+                  <label><input type="radio" name="sudoersScope" value="limited">有限</label>
+                </div>
+              </div>
             </div>
           </div>
 

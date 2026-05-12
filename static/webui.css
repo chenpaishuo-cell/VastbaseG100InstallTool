@@ -285,6 +285,10 @@ button,
   font-weight: 600;
 }
 
+.check-grid label {
+  min-height: 38px;
+}
+
 .sub-flow {
   margin-left: 24px;
   border-left: 2px solid var(--line);

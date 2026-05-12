@@ -223,8 +223,6 @@ def build_dbuser_trust(cluster_ips, hostnames, connect_node, release_node,
             return False
         try:
             stdout, stderr, code = node_ssh.execute_sudo("cat {}/id_rsa.pub".format(ssh_dir))
-            logger.debug("[collect dbuser key {}] rc={} stdout={} stderr={}".format(
-                ip, code, stdout.strip(), stderr.strip()))
             if code == 0 and stdout.strip():
                 all_keys += stdout.strip() + "\n"
         finally:
@@ -311,8 +309,6 @@ def build_dbuser_trust(cluster_ips, hostnames, connect_node, release_node,
                     "{u}@{t} 'hostname' 2>&1".format(u=username, t=target),
                     timeout=10
                 )
-                logger.debug("[dbuser trust {}->{}] rc={} stdout={} stderr={}".format(
-                    src_ip, target, code, stdout.strip(), stderr.strip()))
                 if code != 0:
                     logger.error("dbuser host key 验证失败: {}@{} -> {}@{} (rc={})".format(
                         username, src_ip, username, target, code))
