@@ -13,6 +13,7 @@
   "DB_PASSWORD": "your_db_password",
   "VBADMIN_PASSWORD": "your_vbadmin_password",
   "DB_COMPATIBILITY": "A",
+  "SUDOERS_FULL_RANGE": true,
   "PGPORT": "5432",
   "NODE_NAMES": [],
   "VIP": "",
@@ -44,6 +45,7 @@
 | `OS_PASSWORD` | 否 | — | Linux 用户的操作系统密码 |
 | `VBADMIN_PASSWORD` | 否 | — | vbadmin 管理员密码 |
 | `DB_COMPATIBILITY` | 否 | `A` | 兼容模式：`A`=Oracle, `B`=MySQL, `PG`=PostgreSQL, `MSSQL`=SQL Server |
+| `SUDOERS_FULL_RANGE` | 否 | `true` | 是否给 dbuser 配置完整 sudo 权限。`true`= `ALL=(ALL) NOPASSWD: ALL`；`false`= `ALL=(ALL:ALL) NOPASSWD:/usr/sbin/ifconfig,/bin/fio` |
 | `PGPORT` | 否 | `5432` | 数据库端口 |
 | `CM_SERVER_PORT` | 否 | `15000` | CM 服务端口 |
 | `NODE_NAMES` | 否 | `[]` | 各节点 hostname 列表，数量须与 `CLUSTER_IP` 一致，为空时自动获取 |
@@ -65,6 +67,15 @@
 | `PACKAGE_OSWBB` | 否 | — | OSWatcher 包路径 |
 | `LICENSE_FILE` | 否 | — | License 文件路径 |
 | `YUM_REPO` | 否 | — | 离线镜像源包路径（tar.gz），结构见下方 |
+
+### dbuser sudo 权限
+
+安装阶段创建 Linux 用户后，会尝试为 `USERNAME` 配置免密 sudo，以支持集群 VIP 相关命令执行：
+
+- 默认使用 `SUDOERS_FULL_RANGE=true`，写入 `ALL=(ALL) NOPASSWD: ALL`
+- 若设为 `false`，仅授予 `ifconfig` 和 `fio` 两个命令的免密 sudo
+- 工具会自动执行 `visudo -c` 和免密 sudo 验证
+- 若自动配置失败，安装不会中止，但日志会告警提示“虚拟IP可能无法正常工作”，并要求手工补齐 sudoers 规则
 
 ### 安装流程控制（`_INSTALL_FLOW`）
 

@@ -251,8 +251,16 @@ class Installer:
         if full_range:
             rule_content = "{} ALL=(ALL) NOPASSWD: ALL".format(self.username)
         else:
-            rule_content = "{} ALL=(ALL:ALL) NOPASSWD:/usr/sbin/ifconfig,/bin/fio".format(
-                self.username
+            limited_commands = self._resolve_sudoers_limited_commands()
+            if not limited_commands:
+                self._warn_dbuser_sudoers_failed(
+                    "{} ALL=(ALL:ALL) NOPASSWD:<ifconfig绝对路径>,<fio绝对路径>".format(
+                        self.username
+                    )
+                )
+                return True
+            rule_content = "{} ALL=(ALL:ALL) NOPASSWD:{}".format(
+                self.username, ",".join(limited_commands)
             )
         backup_sudoers = "/etc/sudoers.auto-install.bak"
         backup_rule = "{}/vastbase.auto-install.bak".format(sudoers_dir)
@@ -358,6 +366,25 @@ class Installer:
         """记录 sudoers 配置失败告警，但不中止安装"""
         self.logger.warning("sudo权限配置失败，虚拟IP可能无法正常工作")
         self.logger.warning("请手工在每台节点的visudo添加以下规则：{}".format(rule_content))
+
+    def _resolve_sudoers_limited_commands(self):
+        """解析有限 sudo 权限所需命令的真实绝对路径"""
+        commands = []
+        for name in ("ifconfig", "fio"):
+            stdout, stderr, code = self.ssh.execute(
+                "readlink -f $(command -v {} 2>/dev/null) 2>/dev/null".format(
+                    shlex.quote(name)
+                )
+            )
+            path = stdout.strip() if code == 0 else ""
+            if not path:
+                if name == "fio":
+                    commands.append("/bin/fio")
+                    continue
+                self.logger.error("无法解析 sudo 有限权限命令路径: {}".format(name))
+                return []
+            commands.append(path)
+        return commands
 
     def _restore_dbuser_sudoers(self, include_exists: bool, backup_sudoers: str,
                                 backup_rule: str, sudoers_file: str, rule_file: str) -> None:
