@@ -7,6 +7,7 @@ SSH Executor 集成测试
 import os
 import sys
 import logging
+import shutil
 
 import pytest
 
@@ -87,11 +88,15 @@ def _ssh_test_config():
 
 
 @pytest.fixture
-def debug_logger(tmp_path):
+def debug_logger(request):
     logger_module._logger = None
-    logger = get_logger(level="DEBUG", log_file=str(tmp_path / "test.log"))
+    log_dir = os.path.join(os.path.dirname(__file__), "_tmp_logs")
+    os.makedirs(log_dir, exist_ok=True)
+    log_file = os.path.join(log_dir, "{}.log".format(request.node.name))
+    logger = get_logger(level="DEBUG", log_file=log_file)
     yield logger
     logger_module._logger = None
+    shutil.rmtree(log_dir, ignore_errors=True)
 
 
 def test_execute_logs_debug_result(caplog, debug_logger):
@@ -104,7 +109,9 @@ def test_execute_logs_debug_result(caplog, debug_logger):
 
     assert (stdout, stderr, exit_code) == ("hello\n", "", 0)
     assert ssh.client.commands == [("echo hello", 12)]
-    assert "[command] cmd=echo hello rc=0 stdout=hello stderr=" in caplog.text
+    assert "[command] cmd=echo hello rc=0" in caplog.text
+    assert "[command] stdout=hello" in caplog.text
+    assert "[command] stderr=" in caplog.text
 
 
 def test_execute_sudo_logs_debug_result(caplog, debug_logger):
@@ -119,7 +126,9 @@ def test_execute_sudo_logs_debug_result(caplog, debug_logger):
     assert ssh.client.commands == [("sudo -S whoami", 8)]
     assert ssh.client.stdin.writes == ["secret\n"]
     assert ssh.client.stdin.flushed is True
-    assert "[command] cmd=whoami rc=0 stdout=root stderr=" in caplog.text
+    assert "[command] cmd=whoami rc=0" in caplog.text
+    assert "[command] stdout=root" in caplog.text
+    assert "[command] stderr=" in caplog.text
 
 
 def test_execute_logs_exception_result(caplog, debug_logger):
@@ -133,7 +142,9 @@ def test_execute_logs_exception_result(caplog, debug_logger):
     assert stdout == ""
     assert stderr == "boom"
     assert exit_code == -1
-    assert "[command] cmd=broken command rc=-1 stdout= stderr=boom" in caplog.text
+    assert "[command] cmd=broken command rc=-1" in caplog.text
+    assert "[command] stdout=" in caplog.text
+    assert "[command] stderr=boom" in caplog.text
 
 
 def test_ssh_connection():

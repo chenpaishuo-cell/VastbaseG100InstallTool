@@ -155,9 +155,9 @@ class SSHExecutor:
     def _log_result(cmd: str, stdout_str: str, stderr_str: str, exit_code: int):
         from utils.logger import get_logger
         logger = get_logger()
-        logger.debug("[command] cmd={} rc={} stdout={} stderr={}".format(
-            cmd.strip(), exit_code, stdout_str.strip(), stderr_str.strip()
-        ))
+        logger.debug("[command] cmd={} rc={}".format(cmd.strip(), exit_code))
+        logger.debug("[command] stdout={}".format(stdout_str.strip()))
+        logger.debug("[command] stderr={}".format(stderr_str.strip()))
 
     def execute(self, cmd: str, timeout: Optional[int] = None) -> Tuple[str, str, int]:
         """
