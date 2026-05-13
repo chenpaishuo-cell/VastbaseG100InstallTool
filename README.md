@@ -533,6 +533,7 @@ WebUI 中勾选「异步密码」会自动将 `ROOT_PASSWORD` 输出为列表格
 - UOS 部分内核版本兼容性检查，命中已知问题范围时直接阻止继续安装
 - Ubuntu 默认 `dash` shell 切换为 `bash`
 - Debian/Ubuntu x86_64 下 HAS `checkaio()` 路径修复，解决 `gs_preinstall` libaio 检查失败
+- Debian/Ubuntu（低于 25.04）`sshd.service` 别名修复，通过创建 `ssh.service` 的符号链接解决 HAS 调用 `systemctl reload sshd` 失败的问题
 
 这些补丁实际由代码内注册表统一管理，README 只列出当前内置项；后续新增补丁会自动出现在 WebUI。
 
@@ -566,8 +567,8 @@ WebUI 中勾选「异步密码」会自动将 `ROOT_PASSWORD` 输出为列表格
 |CentOS 7.9.2009|x86_64|
 |CentOS 8.5.2111|x86_64|
 |Kylin V10SP3 2403|x86_64|
+|Ubuntu 26.04 LTS|x86_64|
+|UOS Server V20 1070e|x86_64|
 |Rocky Linux 9.7 Aliyun|x86_64|
 |CentOS Stream 9 Aliyun|x86_64|
 |Anolis OS 8.10 RHCE Aliyun|x86_64|
-|Ubuntu 26.04|x86_64|
-|UOS Server V20 1070e|x86_64|

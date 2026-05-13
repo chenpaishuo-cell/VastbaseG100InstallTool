@@ -424,37 +424,49 @@ class DebianOMSshdFix(OSPatchManager):
 
     def _have_unit(self, name):
         stdout, _, code = self.ssh.execute_sudo(
-            "systemctl list-unit-files --type=service --all --no-legend 2>/dev/null"
+            "systemctl list-unit-files --all --no-legend 2>/dev/null"
         )
         if code != 0:
             return False
         return any(line.split()[0] == name for line in stdout.strip().splitlines() if line.strip())
 
     def function(self):
+        alias_path = "/etc/systemd/system/sshd.service"
+
+        # Case 1: native sshd.service already exists
         if self._have_unit("sshd.service"):
-            self.logger.info("系统已原生提供 sshd.service，跳过别名创建")
+            self.logger.info("原生 sshd.service 已存在，跳过别名创建")
+            self.ssh.execute_sudo("systemctl daemon-reload")
             return
 
+        # Case 2: Debian/Ubuntu standard ssh.service
         if not self._have_unit("ssh.service"):
             raise RuntimeError("未找到 ssh.service 或 sshd.service，请确认已安装 openssh-server")
 
-        link_path = "/etc/systemd/system/sshd.service"
-        stdout, _, code = self.ssh.execute_sudo("test -L {}".format(link_path))
+        # Idempotent: check current alias target
+        current = ""
+        _, _, code = self.ssh.execute_sudo("test -L {}".format(alias_path))
         if code == 0:
-            stdout, _, _ = self.ssh.execute_sudo("readlink {}".format(link_path))
-            if stdout.strip() == "ssh.service":
-                self.logger.info("别名已存在且正确: {} -> ssh.service".format(link_path))
-            else:
-                self.ssh.execute_sudo("ln -sfn ssh.service {}".format(link_path))
-                self.logger.info("已更新别名: {} -> ssh.service".format(link_path))
+            stdout, _, _ = self.ssh.execute_sudo("readlink {}".format(alias_path))
+            current = stdout.strip()
         else:
-            stdout, _, code = self.ssh.execute_sudo("test -e {}".format(link_path))
+            _, _, code = self.ssh.execute_sudo("test -e {}".format(alias_path))
             if code == 0:
-                raise RuntimeError("{} 已存在但不是符号链接，拒绝覆盖".format(link_path))
-            self.ssh.execute_sudo("ln -sfn ssh.service {}".format(link_path))
-            self.logger.info("已设置别名: {} -> ssh.service".format(link_path))
+                raise RuntimeError("{} 已存在但不是符号链接，拒绝覆盖".format(alias_path))
 
+        if current != "ssh.service":
+            self.ssh.execute_sudo("ln -sfn ssh.service {}".format(alias_path))
+            self.logger.info("已创建别名: sshd.service -> ssh.service")
+        else:
+            self.logger.info("别名已存在且正确: sshd.service -> ssh.service")
+
+        # Reload systemd metadata only — DO NOT restart/reload ssh
         self.ssh.execute_sudo("systemctl daemon-reload")
+
+        # Validate
+        _, _, code = self.ssh.execute_sudo("systemctl status sshd >/dev/null 2>&1")
+        if code != 0:
+            raise RuntimeError("systemctl 无法解析 sshd.service")
         self.logger.info("sshd.service 适配完成")
 
 
