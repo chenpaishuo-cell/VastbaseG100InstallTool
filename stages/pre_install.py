@@ -262,6 +262,7 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
             self.ssh.execute_sudo("apt-get update", timeout=300)
 
         install_cmd, check_cmd = self._get_pkg_commands(ecosystem)
+        deb_fallbacks = {"libaio1t64": ["libaio1", "libaio"]}
         failed_packages = []
 
         for package in packages:
@@ -271,6 +272,15 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
                 stdout, stderr, code = self.ssh.execute_sudo(
                     install_cmd.format(package), timeout=300
                 )
+                if code != 0 and ecosystem == 'deb' and package in deb_fallbacks:
+                    for alt in deb_fallbacks[package]:
+                        self.logger.info("尝试替代包: {}".format(alt))
+                        stdout, stderr, code = self.ssh.execute_sudo(
+                            install_cmd.format(alt), timeout=300
+                        )
+                        if code == 0:
+                            self.logger.info("替代包 {} 安装成功".format(alt))
+                            break
                 if code != 0:
                     self.logger.error("依赖包 {} 安装失败".format(package))
                     failed_packages.append(package)
