@@ -572,3 +572,11 @@ WebUI 中勾选「异步密码」会自动将 `ROOT_PASSWORD` 输出为列表格
 |Rocky Linux 9.7 Aliyun|x86_64|
 |CentOS Stream 9 Aliyun|x86_64|
 |Anolis OS 8.10 RHCE Aliyun|x86_64|
+
+## 已知问题
+
+### Ubuntu 24.04 集群安装偶发 `ssh.service is not active, cannot reload`
+
+Ubuntu 24.04 的 SSH 服务默认改为 **socket activation** 模式（由 `ssh.socket` 按需激活 `ssh.service`），`ssh.service` 在没有活跃连接时不会保持 active 状态。安装集群时 `gs_preinstall` 的 `prepareUserSshdService` 会执行 `systemctl reload sshd`，如果此时 `ssh.service` 恰好未激活，即使已打过 `sshd.service` 别名补丁，仍会报此错误。
+
+**规避方法：** 用 SSH 工具连接所有 Ubuntu 节点并保持会话活跃，然后重试安装流程，`ssh.service` 在有活跃连接期间不会被回收，重试几次后可安装成功。
