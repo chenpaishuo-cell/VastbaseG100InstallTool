@@ -95,8 +95,8 @@ class OSPatchManager:
             tin.close()
         return buf.getvalue()
 
-    def _patch_has_package(self, patch_fn):
-        """打开 HAS 包，对 PreInstallUtility.py 应用 patch_fn，然后就地重新打包。
+    def _patch_has_package(self, patch_fn, target_file="PreInstallUtility.py"):
+        """打开 HAS 包，对指定文件应用 patch_fn，然后就地重新打包。
 
         patch_fn(raw_bytes) -> (new_bytes, changed_bool)
         """
@@ -146,25 +146,25 @@ class OSPatchManager:
         if not om_data or not om_name or not oms_name:
             raise RuntimeError("HAS 包内未找到 *-om.tar.gz 或 *-om.sha256")
 
-        # Level 3: om.tar.gz -> PreInstallUtility.py
+        # Level 3: om.tar.gz -> target_file
         t3 = tarfile.open(fileobj=BytesIO(om_data), mode="r:gz")
         py_data = None
         for m in t3.getmembers():
-            if os.path.basename(m.name) == "PreInstallUtility.py":
+            if os.path.basename(m.name) == target_file:
                 fobj = t3.extractfile(m)
                 if fobj:
                     py_data = fobj.read()
                 break
         t3.close()
         if not py_data:
-            raise RuntimeError("om.tar.gz 内未找到 PreInstallUtility.py")
+            raise RuntimeError("om.tar.gz 内未找到 {}".format(target_file))
 
         new_py, changed = patch_fn(py_data)
         if not changed:
             return
 
         # Repack level 3
-        new_om = self._replace_in_tar(om_data, {"PreInstallUtility.py": new_py})
+        new_om = self._replace_in_tar(om_data, {target_file: new_py})
         new_oms = (hashlib.sha256(new_om).hexdigest() + "\n").encode()
 
         # Repack level 2
@@ -398,53 +398,64 @@ class DebianOMCheckAIOFix(OSPatchManager):
 
 class DebianOMSshdFix(OSPatchManager):
     METADATA = {
-        "name": "Debian预安装ssh初始化操作修复",
+        "name": "Debian 预安装ssh初始化操作修复",
         "description": (
             "HAS3.2+ 在gs_preinstall时配置用户sshd参数后会试图重启sshd服务，"
             "但Debian系发行版sshd的服务名为ssh，导致预安装失败。"
+            "此补丁通过创建 sshd.service -> ssh.service 符号链接解决兼容问题。"
         ),
-        "affected_versions": ["all"],
+        "affected_versions": ["< 25.04"],
     }
 
-    _FN_START = re.compile(r'^\s{4}def prepareUserSshdService\(self\):')
-    _FN_END = re.compile(r'^\s{4}def \w+\(')
-
     def _get_version(self):
-        return "all"
+        stdout, _, code = self.ssh.execute(
+            "cat /etc/os-release 2>/dev/null | grep '^VERSION_ID=' | head -1"
+        )
+        if code == 0 and stdout.strip():
+            return stdout.strip().split('=', 1)[1].strip('"').strip("'")
+        return ""
 
     def check_version_affected(self):
-        return True
+        try:
+            parts = tuple(int(x) for x in self.os_version.split('.'))
+            return parts < (25, 4)
+        except (ValueError, AttributeError):
+            return False
 
-    def _patch_sshd_reload(self, data):
-        text = data.decode("utf-8")
-        lines = text.split("\n")
-        inside = changed = False
-        target = 'g_service.manageOSService("sshd", "reload")'
-        replacement = 'g_service.manageOSService("ssh", "reload")'
-        for i, ln in enumerate(lines):
-            if self._FN_START.match(ln):
-                inside = True
-                continue
-            if inside and self._FN_END.match(ln):
-                break
-            if not inside:
-                continue
-            if target in ln:
-                lines[i] = ln.replace(target, replacement, 1)
-                changed = True
-        if changed:
-            return "\n".join(lines).encode("utf-8"), True
-        return data, False
+    def _have_unit(self, name):
+        stdout, _, code = self.ssh.execute_sudo(
+            "systemctl list-unit-files --type=service --all --no-legend 2>/dev/null"
+        )
+        if code != 0:
+            return False
+        return any(line.split()[0] == name for line in stdout.strip().splitlines() if line.strip())
 
     def function(self):
-        def patch_fn(py_data):
-            new_py, changed = self._patch_sshd_reload(py_data)
-            if not changed:
-                self.logger.info("prepareUserSshdService() sshd 服务名已修复，无需修补")
+        if self._have_unit("sshd.service"):
+            self.logger.info("系统已原生提供 sshd.service，跳过别名创建")
+            return
+
+        if not self._have_unit("ssh.service"):
+            raise RuntimeError("未找到 ssh.service 或 sshd.service，请确认已安装 openssh-server")
+
+        link_path = "/etc/systemd/system/sshd.service"
+        stdout, _, code = self.ssh.execute_sudo("test -L {}".format(link_path))
+        if code == 0:
+            stdout, _, _ = self.ssh.execute_sudo("readlink {}".format(link_path))
+            if stdout.strip() == "ssh.service":
+                self.logger.info("别名已存在且正确: {} -> ssh.service".format(link_path))
             else:
-                self.logger.info("已修补 PreInstallUtility.py prepareUserSshdService() sshd -> ssh")
-            return new_py, changed
-        self._patch_has_package(patch_fn)
+                self.ssh.execute_sudo("ln -sfn ssh.service {}".format(link_path))
+                self.logger.info("已更新别名: {} -> ssh.service".format(link_path))
+        else:
+            stdout, _, code = self.ssh.execute_sudo("test -e {}".format(link_path))
+            if code == 0:
+                raise RuntimeError("{} 已存在但不是符号链接，拒绝覆盖".format(link_path))
+            self.ssh.execute_sudo("ln -sfn ssh.service {}".format(link_path))
+            self.logger.info("已设置别名: {} -> ssh.service".format(link_path))
+
+        self.ssh.execute_sudo("systemctl daemon-reload")
+        self.logger.info("sshd.service 适配完成")
 
 
 # ── 注册表：OS ID 子串 -> 补丁类列表 ─────────────────────
