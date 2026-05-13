@@ -386,7 +386,7 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
         """返回 (install_cmd, check_cmd)，用 {} 占位包名"""
         if ecosystem == 'deb':
             return "apt-get install -y {}", "dpkg -s {}"
-        return "yum install -y {}", "rpm -q {0} 2>/dev/null || yum list installed {0}"
+        return "yum install -y {}", "rpm -q {} 2>/dev/null"
     
     def check_python3(self) -> bool:
         """检查 Python3 环境"""
