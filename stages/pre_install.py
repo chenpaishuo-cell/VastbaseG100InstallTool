@@ -257,6 +257,10 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
             self.results['dependencies'] = True
             return True
 
+        if ecosystem == 'deb':
+            self.logger.info("更新 apt 包索引...")
+            self.ssh.execute_sudo("apt-get update", timeout=300)
+
         install_cmd, check_cmd = self._get_pkg_commands(ecosystem)
         failed_packages = []
 

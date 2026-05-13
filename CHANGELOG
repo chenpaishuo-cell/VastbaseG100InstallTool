@@ -1,6 +1,8 @@
 ## 1.0.7
-date: 2026-05-12
+date: 2026-05-13
 
+- fix: 修复 Debian 系发行版初始化系统后无法安装依赖的问题
+- feat: 新增 Anolis OS 图标支持，连通性检查自动识别显示
 - fix: 修复新建 Linux 用户时未配置 sudo 权限导致集群 VIP 无法挂载的问题
 - feat: 重构 SSH 执行框架，将 debug 日志收编到底层
 - feat: 优化 WebUI 视觉设计

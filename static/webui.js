@@ -8,6 +8,7 @@ const osLogoMap = {
   uos: "img/uos.svg",
   openeuler: "img/openeuler.svg",
   rocky: "img/rocky.svg",
+  anolis: "img/anolis.svg",
 };
 
 function osLogo(osName) {
