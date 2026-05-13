@@ -66,6 +66,124 @@ class OSPatchManager:
     def function(self):
         raise NotImplementedError
 
+    @staticmethod
+    def _replace_in_tar(gz_bytes, replacements):
+        tin = tarfile.open(fileobj=BytesIO(gz_bytes), mode="r:gz")
+        try:
+            buf = BytesIO()
+            tout = tarfile.open(fileobj=buf, mode="w:gz")
+            try:
+                for m in tin.getmembers():
+                    repl = None
+                    for pat, data in replacements.items():
+                        if os.path.basename(m.name) == pat or m.name == pat:
+                            repl = data
+                            break
+                    if repl is not None and m.isfile():
+                        ti = tarfile.TarInfo(name=m.name)
+                        ti.size = len(repl)
+                        for attr in ("mtime", "mode", "uid", "gid", "uname", "gname"):
+                            setattr(ti, attr, getattr(m, attr))
+                        tout.addfile(ti, BytesIO(repl))
+                    elif m.isfile():
+                        tout.addfile(m, tin.extractfile(m))
+                    else:
+                        tout.addfile(m)
+            finally:
+                tout.close()
+        finally:
+            tin.close()
+        return buf.getvalue()
+
+    def _patch_has_package(self, patch_fn):
+        """打开 HAS 包，对 PreInstallUtility.py 应用 patch_fn，然后就地重新打包。
+
+        patch_fn(raw_bytes) -> (new_bytes, changed_bool)
+        """
+        has_pkg = self.config.get("PACKAGE_HAS", "")
+        project_root = self.config.get("_PROJECT_ROOT", "")
+        if not has_pkg:
+            self.logger.info("未配置 HAS 包，跳过补丁")
+            return
+        local_path = os.path.join(project_root, has_pkg) if project_root else has_pkg
+        if not os.path.isfile(local_path):
+            self.logger.info("HAS 包不存在: {}".format(local_path))
+            return
+
+        self.logger.info("正在修补 HAS 包: {}".format(local_path))
+        with open(local_path, "rb") as f:
+            outer = f.read()
+
+        # Level 1: HAS-G100-*.tar.gz -> Vastbase-HAS-*.tar.gz + *.sha256
+        t1 = tarfile.open(fileobj=BytesIO(outer), mode="r:gz")
+        inner_name = inner_data = sha1_name = None
+        for m in t1.getmembers():
+            fobj = t1.extractfile(m)
+            if fobj is None:
+                continue
+            raw = fobj.read()
+            if m.name.endswith(".tar.gz") and "Vastbase-HAS" in m.name:
+                inner_name, inner_data = m.name, raw
+            elif m.name.endswith(".sha256"):
+                sha1_name = m.name
+        t1.close()
+        if not inner_data or not inner_name or not sha1_name:
+            raise RuntimeError("HAS 包内未找到 Vastbase-HAS-*.tar.gz 或 .sha256")
+
+        # Level 2: Vastbase-HAS-*.tar.gz -> *-om.tar.gz + *-om.sha256
+        t2 = tarfile.open(fileobj=BytesIO(inner_data), mode="r:gz")
+        om_name = om_data = oms_name = None
+        for m in t2.getmembers():
+            fobj = t2.extractfile(m)
+            if fobj is None:
+                continue
+            raw = fobj.read()
+            if m.name.endswith("-om.tar.gz"):
+                om_name, om_data = m.name, raw
+            elif m.name.endswith("-om.sha256"):
+                oms_name = m.name
+        t2.close()
+        if not om_data or not om_name or not oms_name:
+            raise RuntimeError("HAS 包内未找到 *-om.tar.gz 或 *-om.sha256")
+
+        # Level 3: om.tar.gz -> PreInstallUtility.py
+        t3 = tarfile.open(fileobj=BytesIO(om_data), mode="r:gz")
+        py_data = None
+        for m in t3.getmembers():
+            if os.path.basename(m.name) == "PreInstallUtility.py":
+                fobj = t3.extractfile(m)
+                if fobj:
+                    py_data = fobj.read()
+                break
+        t3.close()
+        if not py_data:
+            raise RuntimeError("om.tar.gz 内未找到 PreInstallUtility.py")
+
+        new_py, changed = patch_fn(py_data)
+        if not changed:
+            return
+
+        # Repack level 3
+        new_om = self._replace_in_tar(om_data, {"PreInstallUtility.py": new_py})
+        new_oms = (hashlib.sha256(new_om).hexdigest() + "\n").encode()
+
+        # Repack level 2
+        new_inner = self._replace_in_tar(
+            inner_data,
+            {os.path.basename(om_name): new_om, os.path.basename(oms_name or ""): new_oms},
+        )
+        new_sha1 = (hashlib.sha256(new_inner).hexdigest() + "\n").encode()
+
+        # Repack level 1
+        new_outer = self._replace_in_tar(
+            outer,
+            {os.path.basename(inner_name): new_inner, os.path.basename(sha1_name or ""): new_sha1},
+        )
+
+        with open(local_path, "wb") as f:
+            f.write(new_outer)
+        self.logger.info("HAS 包已就地修补完成")
+
 
 # ── 具体补丁实现 ──────────────────────────────────────────
 
@@ -141,10 +259,6 @@ class UOSKernelCompatibilityCheck(OSPatchManager):
 
     @staticmethod
     def _parse_version_tuple(version_str):
-        """将版本字符串解析为可比较的整数元组
-
-        "4.19.90-2305.1.0.0199.94" -> (4, 19, 90, 2305, 1, 0, 199, 94)
-        """
         parts = []
         for segment in re.split(r'[.\-]', version_str):
             if segment.isdigit():
@@ -251,35 +365,6 @@ class DebianOMCheckAIOFix(OSPatchManager):
     def check_version_affected(self):
         return self.os_version in self.affected_versions
 
-    @staticmethod
-    def _replace_in_tar(gz_bytes, replacements):
-        tin = tarfile.open(fileobj=BytesIO(gz_bytes), mode="r:gz")
-        try:
-            buf = BytesIO()
-            tout = tarfile.open(fileobj=buf, mode="w:gz")
-            try:
-                for m in tin.getmembers():
-                    repl = None
-                    for pat, data in replacements.items():
-                        if os.path.basename(m.name) == pat or m.name == pat:
-                            repl = data
-                            break
-                    if repl is not None and m.isfile():
-                        ti = tarfile.TarInfo(name=m.name)
-                        ti.size = len(repl)
-                        for attr in ("mtime", "mode", "uid", "gid", "uname", "gname"):
-                            setattr(ti, attr, getattr(m, attr))
-                        tout.addfile(ti, BytesIO(repl))
-                    elif m.isfile():
-                        tout.addfile(m, tin.extractfile(m))
-                    else:
-                        tout.addfile(m)
-            finally:
-                tout.close()
-        finally:
-            tin.close()
-        return buf.getvalue()
-
     def _patch_checkaio(self, data):
         text = data.decode("utf-8")
         lines = text.split("\n")
@@ -301,97 +386,71 @@ class DebianOMCheckAIOFix(OSPatchManager):
         return data, False
 
     def function(self):
-        has_pkg = self.config.get("PACKAGE_HAS", "")
-        project_root = self.config.get("_PROJECT_ROOT", "")
-        if not has_pkg:
-            self.logger.info("未配置 HAS 包，跳过补丁")
-            return
-        local_path = os.path.join(project_root, has_pkg) if project_root else has_pkg
-        if not os.path.isfile(local_path):
-            self.logger.info("HAS 包不存在: {}".format(local_path))
-            return
+        def patch_fn(py_data):
+            new_py, changed = self._patch_checkaio(py_data)
+            if not changed:
+                self.logger.info("checkaio() 路径已是 {}，无需修补".format(self._ARCH_PATH))
+            else:
+                self.logger.info("已修补 PreInstallUtility.py checkaio() -> {}".format(self._ARCH_PATH))
+            return new_py, changed
+        self._patch_has_package(patch_fn)
 
-        self.logger.info("正在修补 HAS 包: {}".format(local_path))
-        with open(local_path, "rb") as f:
-            outer = f.read()
 
-        # Level 1: HAS-G100-*.tar.gz -> Vastbase-HAS-*.tar.gz + *.sha256
-        t1 = tarfile.open(fileobj=BytesIO(outer), mode="r:gz")
-        inner_name = inner_data = sha1_name = None
-        for m in t1.getmembers():
-            fobj = t1.extractfile(m)
-            if fobj is None:
+class DebianOMSshdFix(OSPatchManager):
+    METADATA = {
+        "name": "Debian预安装ssh初始化操作修复",
+        "description": (
+            "HAS3.2+ 在gs_preinstall时配置用户sshd参数后会试图重启sshd服务，"
+            "但Debian系发行版sshd的服务名为ssh，导致预安装失败。"
+        ),
+        "affected_versions": ["all"],
+    }
+
+    _FN_START = re.compile(r'^\s{4}def prepareUserSshdService\(self\):')
+    _FN_END = re.compile(r'^\s{4}def \w+\(')
+
+    def _get_version(self):
+        return "all"
+
+    def check_version_affected(self):
+        return True
+
+    def _patch_sshd_reload(self, data):
+        text = data.decode("utf-8")
+        lines = text.split("\n")
+        inside = changed = False
+        target = 'g_service.manageOSService("sshd", "reload")'
+        replacement = 'g_service.manageOSService("ssh", "reload")'
+        for i, ln in enumerate(lines):
+            if self._FN_START.match(ln):
+                inside = True
                 continue
-            raw = fobj.read()
-            if m.name.endswith(".tar.gz") and "Vastbase-HAS" in m.name:
-                inner_name, inner_data = m.name, raw
-            elif m.name.endswith(".sha256"):
-                sha1_name = m.name
-        t1.close()
-        if not inner_data or not inner_name or not sha1_name:
-            raise RuntimeError("HAS 包内未找到 Vastbase-HAS-*.tar.gz 或 .sha256")
-
-        # Level 2: Vastbase-HAS-*.tar.gz -> *-om.tar.gz + *-om.sha256
-        t2 = tarfile.open(fileobj=BytesIO(inner_data), mode="r:gz")
-        om_name = om_data = oms_name = None
-        for m in t2.getmembers():
-            fobj = t2.extractfile(m)
-            if fobj is None:
-                continue
-            raw = fobj.read()
-            if m.name.endswith("-om.tar.gz"):
-                om_name, om_data = m.name, raw
-            elif m.name.endswith("-om.sha256"):
-                oms_name = m.name
-        t2.close()
-        if not om_data or not om_name or not oms_name:
-            raise RuntimeError("HAS 包内未找到 *-om.tar.gz 或 *-om.sha256")
-
-        # Level 3: om.tar.gz -> PreInstallUtility.py
-        t3 = tarfile.open(fileobj=BytesIO(om_data), mode="r:gz")
-        py_data = None
-        for m in t3.getmembers():
-            if os.path.basename(m.name) == "PreInstallUtility.py":
-                fobj = t3.extractfile(m)
-                if fobj:
-                    py_data = fobj.read()
+            if inside and self._FN_END.match(ln):
                 break
-        t3.close()
-        if not py_data:
-            raise RuntimeError("om.tar.gz 内未找到 PreInstallUtility.py")
+            if not inside:
+                continue
+            if target in ln:
+                lines[i] = ln.replace(target, replacement, 1)
+                changed = True
+        if changed:
+            return "\n".join(lines).encode("utf-8"), True
+        return data, False
 
-        new_py, changed = self._patch_checkaio(py_data)
-        if not changed:
-            self.logger.info("checkaio() 路径已是 {}，无需修补".format(self._ARCH_PATH))
-            return
-        self.logger.info("已修补 PreInstallUtility.py checkaio() -> {}".format(self._ARCH_PATH))
-
-        # Repack level 3
-        new_om = self._replace_in_tar(om_data, {"PreInstallUtility.py": new_py})
-        new_oms = (hashlib.sha256(new_om).hexdigest() + "\n").encode()
-
-        # Repack level 2
-        new_inner = self._replace_in_tar(
-            inner_data,
-            {os.path.basename(om_name): new_om, os.path.basename(oms_name or ""): new_oms},
-        )
-        new_sha1 = (hashlib.sha256(new_inner).hexdigest() + "\n").encode()
-
-        # Repack level 1
-        new_outer = self._replace_in_tar(
-            outer,
-            {os.path.basename(inner_name): new_inner, os.path.basename(sha1_name or ""): new_sha1},
-        )
-
-        with open(local_path, "wb") as f:
-            f.write(new_outer)
-        self.logger.info("HAS 包已就地修补完成")
+    def function(self):
+        def patch_fn(py_data):
+            new_py, changed = self._patch_sshd_reload(py_data)
+            if not changed:
+                self.logger.info("prepareUserSshdService() sshd 服务名已修复，无需修补")
+            else:
+                self.logger.info("已修补 PreInstallUtility.py prepareUserSshdService() sshd -> ssh")
+            return new_py, changed
+        self._patch_has_package(patch_fn)
 
 
 # ── 注册表：OS ID 子串 -> 补丁类列表 ─────────────────────
 
 OS_PATCHES = {
     "uos": [UOS1070ePingPermissionFix, UOSKernelCompatibilityCheck],
-    "debian": [DebianOMCheckAIOFix],
-    "ubuntu": [UbuntuDefaultShellFix, DebianOMCheckAIOFix],
+    "debian": [DebianOMCheckAIOFix, DebianOMSshdFix],
+    "ubuntu": [UbuntuDefaultShellFix, DebianOMCheckAIOFix, DebianOMSshdFix],
 }
