@@ -1,3 +1,11 @@
+## 1.0.8
+date: 2026-06-15
+
+- feat: WebUI 操作系统不一致时改为警告提示，不再禁用安装按钮（允许跨 OS 版本尝试安装）
+- feat: 新增 strictDeps 开关（默认开启），关闭后依赖包安装失败仅警告继续，不再硬性中止
+- feat: 数据库安装阶段增加上传幂等性检查，远程已存在完整解压则跳过重复上传
+- chore: .gitignore 排除 Nuitka 构建产物（main.dist/、web_app.dist/、*.build-backup 等）
+
 ## 1.0.7
 date: 2026-05-13
 
