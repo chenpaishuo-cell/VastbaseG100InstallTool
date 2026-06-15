@@ -14,3 +14,13 @@ venv/
 packages/*.tar.gz
 .version
 prompt.md
+
+# Nuitka build artifacts
+*.dist/
+*.build/
+*.onefile-build/
+main.exe
+web_app.exe
+nuitka-crash-report.xml
+*.build-backup
+vastbase-auto-install-win64.zip
