@@ -424,17 +424,38 @@ class Installer:
             return False
         return True
     
+    def _packages_already_extracted(self) -> bool:
+        """检查远程是否已有完整解压的安装包
+
+        判据：SOFT_SITE/vastbase-installer/script/gs_preinstall 存在且可执行。
+        gs_preinstall 是 Phase 2 后续步骤（run_preinstall）的必需入口，
+        其存在表明 extract_packages 的完整解压流程已跑过。
+
+        局限：仅判断存在性，不校验版本或完整性。如更换安装包后想强制重传，
+        需 SSH 到目标节点执行 `rm -rf $SOFT_SITE/vastbase-installer/`。
+        """
+        gs_preinstall_path = f"{self.soft_site}/vastbase-installer/script/gs_preinstall"
+        _, _, code = self.ssh.execute(f"test -x {gs_preinstall_path}")
+        return code == 0
+
     def extract_packages(self) -> bool:
         """
         解压安装包（HAS+普通包模式）
         本地发包架构：本地检查 -> SFTP上传 -> 远程解压
         """
         self.logger.info("开始解压安装包...")
-        
+
         # 1. 检查本地 packages 目录
         if not self.package_normal or not self.package_has:
             self.logger.error("未配置安装包路径")
             return False
+
+        # 幂等性检查：远程已完整解压则跳过上传与解压
+        if self._packages_already_extracted():
+            self.logger.info(
+                "检测到远程已存在完整解压的安装包，跳过上传与解压"
+            )
+            return True
         
         # 2. 检查本地文件是否存在
         self.logger.info(f"检查本地安装包: {self.package_normal}")

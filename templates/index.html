@@ -49,7 +49,7 @@
         </div>
         <div class="alert hidden" id="osWarn" role="alert">
           <span class="alert-icon">⚠</span>
-          <span>集群安装要求架构与操作系统一致！</span>
+          <span>集群各节点操作系统或架构不一致，继续安装可能因兼容性问题失败。</span>
         </div>
         <div class="machine-grid" id="machineGrid"></div>
 
@@ -162,6 +162,9 @@
             <div class="flow-list">
               <label><input type="checkbox" name="flowPreinstall" value="1" checked>安装前操作系统配置</label>
               <div class="sub-flow hidden" id="osPatchFlow"></div>
+              <div class="sub-flow hidden" id="strictDepsFlow">
+                <label><input type="checkbox" name="strictDeps" value="1" checked>依赖包安装失败时中止（取消则失败仅警告）</label>
+              </div>
               <label><input type="checkbox" name="flowInstall" value="1" checked>安装数据库</label>
               <label><input type="checkbox" name="flowPostinstall" id="flowPostinstall" value="1" checked>安装后处理</label>
               <div class="sub-flow" id="postFlow">

@@ -269,6 +269,7 @@ def build_runtime_config(save_uploads: bool = True):
                 "systemd": bool_value("postSystemd"),
                 "backup": bool_value("flowBackup"),
                 "osPatches": form_list("osPatches"),
+                "strictDeps": bool_value("strictDeps"),
             },
         }
     )

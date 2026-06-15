@@ -28,6 +28,9 @@ class PreInstall:
         self.file_transfer = FileTransfer(ssh_executor, config.get('_PROJECT_ROOT', ''))
         self.logger = get_logger()
 
+        # 依赖安装失败处理策略：True=失败即中止（默认），False=失败只警告继续
+        self.strict_deps = config.get('_INSTALL_FLOW', {}).get('strictDeps', True)
+
         # 结果字典
         self.results: Dict[str, bool] = {
             'firewalld': False,
@@ -290,10 +293,20 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
                 self.logger.debug("依赖包 {} 已安装".format(package))
 
         if failed_packages:
-            self.logger.warning("有 {} 个依赖包安装失败".format(len(failed_packages)))
-            return False
+            self.logger.warning(
+                "有 {} 个依赖包安装失败: {}".format(
+                    len(failed_packages), ", ".join(failed_packages)
+                )
+            )
+            if self.strict_deps:
+                self.logger.error("strictDeps=True，依赖失败即中止安装")
+                return False
+            self.logger.warning(
+                "strictDeps=False，忽略依赖失败继续后续步骤（风险自负）"
+            )
+        else:
+            self.logger.info("依赖包安装完成")
 
-        self.logger.info("依赖包安装完成")
         self.results['dependencies'] = True
         return True
 

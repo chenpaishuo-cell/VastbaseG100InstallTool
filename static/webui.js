@@ -44,6 +44,7 @@ const flowPostinstall = document.querySelector("#flowPostinstall");
 const flowPreinstall = document.querySelector("input[name='flowPreinstall']");
 const postFlow = document.querySelector("#postFlow");
 const osPatchFlow = document.querySelector("#osPatchFlow");
+const strictDepsFlow = document.querySelector("#strictDepsFlow");
 const systemdOption = document.querySelector("#systemdOption");
 const configBtn = document.querySelector("#configBtn");
 const submitBtn = document.querySelector("#submitBtn");
@@ -75,6 +76,7 @@ function requireElement(element, selector) {
   ["#flowPostinstall", flowPostinstall],
   ["#postFlow", postFlow],
   ["#osPatchFlow", osPatchFlow],
+  ["#strictDepsFlow", strictDepsFlow],
   ["#systemdOption", systemdOption],
   ["#configBtn", configBtn],
   ["#submitBtn", submitBtn],
@@ -370,7 +372,7 @@ function checkOsConsistency() {
 
   if (mismatch) {
     osWarn.classList.remove("hidden");
-    submitBtn.disabled = true;
+    submitBtn.disabled = false;
   } else {
     osWarn.classList.add("hidden");
     submitBtn.disabled = false;
@@ -414,8 +416,13 @@ flowPostinstall.addEventListener("change", () => {
 });
 
 flowPreinstall.addEventListener("change", () => {
-  if (!flowPreinstall.checked) osPatchFlow.classList.add("hidden");
-  else if (osPatchFlow.children.length) osPatchFlow.classList.remove("hidden");
+  if (!flowPreinstall.checked) {
+    osPatchFlow.classList.add("hidden");
+    strictDepsFlow.classList.add("hidden");
+  } else {
+    if (osPatchFlow.children.length) osPatchFlow.classList.remove("hidden");
+    strictDepsFlow.classList.remove("hidden");
+  }
 });
 
 // OS Patch 动态渲染
@@ -534,6 +541,7 @@ restoreDraft();
 renderMachines();
 updateTopologyControls();
 postFlow.classList.toggle("hidden", !flowPostinstall.checked);
+strictDepsFlow.classList.toggle("hidden", !flowPreinstall.checked);
 updatePackageFields();
 checkOsConsistency();
 
