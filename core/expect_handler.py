@@ -83,9 +83,14 @@ class ExpectHandler:
         locale="en_US.UTF8",
         max_process_memory="12GB",
         timeout=1200,
+        username="vastbase",
     ):
-        # type: (str,str,str,str,str,str,str,int) -> Tuple[str, str, int]
-        """gs_install 交互（纯 Python，实时输出）"""
+        # type: (str,str,str,str,str,str,str,int,str) -> Tuple[str, str, int]
+        """gs_install 交互（纯 Python，实时输出）
+
+        gs_install 必须以数据库用户（gs_preinstall 的 -U 指定，默认 vastbase）身份执行。
+        username 用于 `su - <user>`，与 gs_preinstall 的 -U 保持一致。
+        """
         inner_cmd = (
             'source ~/.Vastbase && cd {d} && ./gs_install'
             ' -X {x}'
@@ -95,7 +100,7 @@ class ExpectHandler:
             ' --dn-guc=max_process_memory={m}'
         ).format(d=script_dir, x=xml_path, e=encoding, l=locale, c=db_compatibility, m=max_process_memory)
 
-        cmd = 'su - vastbase -c "{inner}"'.format(inner=inner_cmd)
+        cmd = 'su - {u} -c "{inner}"'.format(u=username, inner=inner_cmd)
 
         prompts = [
             ("Please enter password for database:", db_password),

@@ -686,7 +686,8 @@ REF_PREFIX="{ref_prefix}"
             encoding="UTF8",
             locale="en_US.UTF8",
             max_process_memory="12GB",
-            timeout=1200
+            timeout=1200,
+            username=self.username,
         )
 
         if code != 0:
