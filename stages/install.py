@@ -177,6 +177,15 @@ class Installer:
                 self.ssh.execute_sudo(f"rm -rf {dir_path}/*")
         if self.username:
             self.ssh.execute_sudo(f"rm -rf /home/{self.username}/*")
+            # 清理隐藏文件（rm -rf * 不匹配点开头的隐藏文件）：
+            # .Vastbase 是 gs_preinstall 的 mpprcFile，重装时残留（含工具写的标记）
+            # 会导致 GAUSS-50219 "Failed to obtain # BEGIN Vastbase 配置"。
+            # .bashrc 里工具写的环境变量块用 sed 精准删除（保留用户其他配置）。
+            self.ssh.execute_sudo(f"rm -f /home/{self.username}/.Vastbase")
+            self.ssh.execute_sudo(
+                f"sed -i '/# BEGIN Vastbase 配置/,/# END Vastbase 配置/d' "
+                f"/home/{self.username}/.bashrc 2>/dev/null || true"
+            )
         self.logger.info("旧安装清理完成")
         return True
     
@@ -685,7 +694,7 @@ REF_PREFIX="{ref_prefix}"
         xml_path = f"{self.soft_site}/vastbase-installer/cluster_config.xml"
         log_path = f"{self.soft_site}/install.log"
         env_file = f"/home/{self.username}/.Vastbase"
-        
+
         stdout, stderr, code = self.ssh.execute(f"test -d {script_dir}")
         if code != 0:
             self.logger.error(f"未找到预安装脚本目录: {script_dir}")
