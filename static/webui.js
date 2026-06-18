@@ -41,6 +41,7 @@ const clockRow = document.querySelector("#clockRow");
 const vipInput = document.querySelector("#vipInput");
 const cmPort = document.querySelector("#cmPort");
 const flowPostinstall = document.querySelector("#flowPostinstall");
+const flowPrepare = document.querySelector("input[name='flowPrepare']");
 const flowPreinstall = document.querySelector("input[name='flowPreinstall']");
 const postFlow = document.querySelector("#postFlow");
 const osPatchFlow = document.querySelector("#osPatchFlow");
@@ -415,8 +416,8 @@ flowPostinstall.addEventListener("change", () => {
   postFlow.classList.toggle("hidden", !flowPostinstall.checked);
 });
 
-flowPreinstall.addEventListener("change", () => {
-  if (!flowPreinstall.checked) {
+flowPrepare.addEventListener("change", () => {
+  if (!flowPrepare.checked) {
     osPatchFlow.classList.add("hidden");
     strictDepsFlow.classList.add("hidden");
   } else {
@@ -469,7 +470,7 @@ function refreshOsPatchUI() {
     label.append(cb, document.createTextNode("OS Patch: " + p.name));
     osPatchFlow.appendChild(label);
   }
-  if (flowPreinstall.checked) osPatchFlow.classList.remove("hidden");
+  if (flowPrepare.checked) osPatchFlow.classList.remove("hidden");
 }
 
 form.addEventListener("input", scheduleSaveDraft);
@@ -541,7 +542,7 @@ restoreDraft();
 renderMachines();
 updateTopologyControls();
 postFlow.classList.toggle("hidden", !flowPostinstall.checked);
-strictDepsFlow.classList.toggle("hidden", !flowPreinstall.checked);
+strictDepsFlow.classList.toggle("hidden", !flowPrepare.checked);
 updatePackageFields();
 checkOsConsistency();
 

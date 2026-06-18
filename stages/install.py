@@ -180,6 +180,49 @@ class Installer:
         self.logger.info("旧安装清理完成")
         return True
     
+    def _check_existing_db_safe(self) -> bool:
+        """安全检查：确认用户名下没有正在运行的 vastbase 数据库。
+
+        在用户已存在（预建/残留）时调用，避免误装破坏现有环境。
+        检测信号：
+          1. 该用户名下有活的 gaussdb 进程（真正在运行的库）
+          2. DATA_DIR/vastdata 存在且非空（已装且未被 cleanup 清除，可能是别人的库）
+        任一命中即中止安装。两者都没有则视为安全的空环境，允许继续。
+        """
+        username = self.username
+
+        # 信号1：该用户名下有活的 gaussdb 进程
+        stdout, _, code = self.ssh.execute(
+            "ps -u {} -o comm= 2>/dev/null | grep -x gaussdb | head -1".format(
+                shlex.quote(username)
+            )
+        )
+        if code == 0 and stdout.strip():
+            self.logger.error(
+                "安全检查失败：用户 [{}] 名下有正在运行的 gaussdb 进程，"
+                "疑似已存在运行的 Vastbase 数据库。为避免破坏现有环境，已中止安装。"
+                "如确认要重装，请先停止该数据库或清理环境。".format(username)
+            )
+            return False
+
+        # 信号2：数据目录 vastdata 存在且非空（已装且 cleanup 未覆盖）
+        vastdata = "{}/vastdata".format(self.data_dir)
+        stdout, _, code = self.ssh.execute(
+            'test -d "{}" && ls -A "{}" 2>/dev/null | head -1'.format(vastdata, vastdata)
+        )
+        if code == 0 and stdout.strip():
+            self.logger.error(
+                "安全检查失败：数据目录 [{}] 已存在且非空，疑似已有 Vastbase 安装。"
+                "cleanup 未将其清除（可能配置的 DATA_DIR 与现有库不同）。"
+                "为避免破坏现有数据，已中止安装。如确认要重装，请先手动清理该目录。".format(vastdata)
+            )
+            return False
+
+        self.logger.info(
+            "用户 [{}] 已存在，安全检查通过（无运行中的数据库，无残留 vastdata）".format(username)
+        )
+        return True
+
     def create_user_and_directories(self) -> bool:
         """创建用户和目录"""
         self.logger.info("开始创建用户和目录...")
@@ -214,6 +257,12 @@ class Installer:
             )
             if code != 0:
                 self.logger.error("用户密码设置失败: {}".format(self.username))
+                return False
+        else:
+            # 用户已存在（预建或上次残留）——安全检查：确认该用户名下没有正在运行的
+            # vastbase 数据库，避免误装破坏现有环境。cleanup 应已停旧服务，
+            # 若此处仍检测到运行中的库，说明是别人的环境，必须中止。
+            if not self._check_existing_db_safe():
                 return False
 
         if not self.configure_dbuser_sudoers():
@@ -736,25 +785,34 @@ export LANG=en_US.UTF-8
         self.logger.info("环境变量配置完成")
         return True
     
-    def run(self) -> bool:
+    def run(self, skip_preinstall=False, skip_install=False) -> bool:
         """执行核心安装流程（仅主节点）
 
         节点准备（hostname/cleanup/create_user/bashrc）和装前系统配置由 main.py
         在所有节点上循环执行。本方法只包含必须在主节点执行的步骤。
+
+        Args:
+            skip_preinstall: 跳过 gs_preinstall（预安装）。解压/XML/license 仍执行（gs_install 依赖）。
+            skip_install: 跳过 gs_install（数据库安装）。
         """
         self.logger.info("=" * 60)
         self.logger.info("开始执行核心安装流程（主节点）")
         self.logger.info("=" * 60)
 
+        # 解压/XML/license 是 gs_preinstall 和 gs_install 的公共前置，始终执行。
+        # gs_preinstall（预安装）和 gs_install（数据库安装）可独立跳过。
         steps = [
-            ("解压安装包", self.extract_packages),
-            ("生成 XML 配置", self.generate_xml_config),
-            ("上传许可证", self.upload_license),
-            ("执行预安装", self.run_preinstall),
-            ("执行数据库安装", self.run_install),
+            ("解压安装包", self.extract_packages, False),
+            ("生成 XML 配置", self.generate_xml_config, False),
+            ("上传许可证", self.upload_license, False),
+            ("执行预安装", self.run_preinstall, skip_preinstall),
+            ("执行数据库安装", self.run_install, skip_install),
         ]
 
-        for step_name, step_func in steps:
+        for step_name, step_func, skip in steps:
+            if skip:
+                self.logger.info(f"========== {step_name}（跳过）==========")
+                continue
             self.logger.info(f"========== {step_name} ==========")
             if not step_func():
                 self.logger.error(f"{step_name} 失败")

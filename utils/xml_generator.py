@@ -15,11 +15,14 @@ def parse_topology(mode: str) -> Tuple[int, int]:
     解析拓扑模式字符串
 
     Args:
-        mode: 拓扑模式，如 '1dn', '1cm1dn', '3cm2dn'
+        mode: 拓扑模式，如 '1dn', '1cm1dn', '3cm2dn'；'uninstall' 等非拓扑模式返回 (0,0)
 
     Returns:
         (cm_count, dn_count)
     """
+    # 非拓扑模式（如 uninstall）不参与解析，返回 (0,0) 避免后续 int() 报错
+    if 'dn' not in mode:
+        return 0, 0
     if 'cm' not in mode:
         return 0, int(mode.replace('dn', ''))
     cm_str, dn_str = mode.split('cm')

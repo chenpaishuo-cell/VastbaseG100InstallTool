@@ -108,18 +108,19 @@ class Logger:
 
 # 全局日志实例
 _logger: Optional[Logger] = None
+_tool_logger: Optional[Logger] = None
 
 
-def get_logger(name: str = "auto-install", level: str = "INFO", 
+def get_logger(name: str = "auto-install", level: str = "INFO",
                log_file: Optional[str] = None) -> Logger:
     """
-    获取日志记录器实例（单例模式）
-    
+    获取主日志记录器实例（单例模式）—— 记录 VB 安装流程日志（gs_preinstall/gs_install/装后配置等）。
+
     Args:
         name: 日志记录器名称
         level: 日志级别
         log_file: 日志文件路径
-        
+
     Returns:
         Logger: 日志记录器实例
     """
@@ -127,3 +128,22 @@ def get_logger(name: str = "auto-install", level: str = "INFO",
     if _logger is None:
         _logger = Logger(name, level, log_file)
     return _logger
+
+
+def get_tool_logger(level: str = "INFO") -> Logger:
+    """
+    获取工具自身日志记录器实例（单例模式）—— 记录与数据库安装无关的"工具层"错误，
+    如 SSH 连接失败、SFTP 文件传输错误、参数校验失败、配置加载异常等。
+    输出到独立的 logs/tool.log，便于把"工具故障"与"VB 安装失败"分开排查。
+
+    Args:
+        level: 控制台日志级别（文件始终 DEBUG）
+
+    Returns:
+        Logger: 工具日志记录器实例
+    """
+    global _tool_logger
+    if _tool_logger is None:
+        tool_log_path = os.path.join(os.getcwd(), 'logs', 'tool.log')
+        _tool_logger = Logger(name="auto-install-tool", level=level, log_file=tool_log_path)
+    return _tool_logger

@@ -8,7 +8,9 @@ function SecureAccess(){
     vb_guc set -I all -N all -c "listen_addresses = '*'"
     vb_guc set -I all -N all -c "password_force_alter=off"
     vb_guc set -I all -N all -c "vastbase_login_info=false"
-    vb_guc set -I all -N all -c "session_timeout='30min'"
+    vb_guc set -I all -N all -c "session_timeout=0"
+    # 放行远程连接（pg_hba）：允许任意 IP 以 sha256 连接。生产环境请按实际网段收紧。
+    gs_guc set -I all -N all -h "host all all 0.0.0.0/0 sha256"
 }
 
 function WAL(){

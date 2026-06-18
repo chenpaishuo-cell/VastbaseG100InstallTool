@@ -260,9 +260,12 @@ def build_runtime_config(save_uploads: bool = True):
                 "compressLevel": request.form.get("backupCompressLevel", "5"),
             },
             "_INSTALL_FLOW": {
+                "cleanup": bool_value("flowCleanup"),
+                "prepare": bool_value("flowPrepare"),
                 "preinstall": bool_value("flowPreinstall"),
                 "install": bool_value("flowInstall"),
                 "postinstall": bool_value("flowPostinstall"),
+                "postcheck": bool_value("flowPostcheck"),
                 "standardParams": bool_value("postStandardParams"),
                 "statsDir": bool_value("postStatsDir"),
                 "oswatch": bool_value("postOswatch"),
@@ -285,6 +288,8 @@ def build_runtime_config(save_uploads: bool = True):
         "licenseFile": "LICENSE_FILE",
         "yumRepo": "YUM_REPO",
         "oswatchPackage": "PACKAGE_OSWBB",
+        "vbToolPackage": "PACKAGE_VB_TOOL",
+        "precheckScript": "PACKAGE_PRECHECK",
     }
     for field, config_key in upload_map.items():
         if save_uploads:
@@ -461,12 +466,18 @@ def api_install():
 
     flow = config.get("_INSTALL_FLOW", {})
     skip_flags = []
+    if not flow.get("cleanup", True):
+        skip_flags.append("--skip-cleanup")
+    if not flow.get("prepare", True):
+        skip_flags.append("--skip-prepare")
     if not flow.get("preinstall", True):
         skip_flags.append("--skip-preinstall")
     if not flow.get("install", True):
         skip_flags.append("--skip-install")
     if not flow.get("postinstall", True):
         skip_flags.append("--skip-postinstall")
+    if not flow.get("postcheck", True):
+        skip_flags.append("--skip-postcheck")
 
     job_id = uuid.uuid4().hex
     with jobs_lock:

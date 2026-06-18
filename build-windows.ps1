@@ -2,8 +2,24 @@ param(
     [string]$PythonExe = "python",
     [string]$OutputZip = "vastbase-auto-install-win64.zip",
     [string]$GitHash = "",
+    # 可选：覆盖 .version 文本（用于打"测试标识包"）。不影响 exe 元数据版本（--file-version 仍用 VERSION 数字）。
+    # 例: -VersionLabel "v1.0.8-test (7a63232)"
+    [string]$VersionLabel = "",
     [switch]$SkipDependencyInstall,
-    [switch]$Clean
+    [switch]$Clean,
+    # 关闭 Nuitka LTO。LTO 在多核机器上并行 ltrans 易吃爆内存/临时空间导致
+    # "lto-wrapper failed / ld returned 1"（web_app.exe 这步尤其易挂）。
+    # 关 LTO 损失少量体积/启动速度，换编译可靠性。
+    [switch]$NoLto,
+    # 限制 Nuitka/scons 并行编译进程数（--jobs=N）。默认 0 = 不限制（用满 CPU 核）。
+    # 内存紧张或编译到 cryptography 等大模块时报 "cc1.exe: out of memory" 时，
+    # 设为 2~4 可显著降低内存峰值。16GB 建议 4，8GB 建议 2。
+    [int]$Jobs = 0,
+    # 打 Win7 兼容包：把 api-ms-win-core-path-l1-1-0.dll（基于 Wine 的魔改实现）拷进 dist，
+    # 解决 Python 3.9+ 在 Win7 缺该 API set 无法启动的问题。
+    # ⚠️ 该 dll 仅 Win7 需要，绝不能进 Win10/11 包（会因 DLL 搜索顺序覆盖系统正版 DLL 导致异常）。
+    # 开启此开关时 OutputZip 自动加 -win7 后缀以区分。
+    [switch]$Win7Compat
 )
 
 $ErrorActionPreference = "Stop"
@@ -11,6 +27,20 @@ Set-StrictMode -Version Latest
 
 $scriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $scriptRoot
+
+# Win7 兼容：定位魔改 dll，并给产物名加 -win7 后缀区分（避免与 Win10/11 包混淆）
+$win7CompatDll = Join-Path $scriptRoot "packages\api-ms-win-core-path-l1-1-0.dll"
+if ($Win7Compat) {
+    if (-not (Test-Path -LiteralPath $win7CompatDll)) {
+        throw "Win7Compat 开启但未找到 $win7CompatDll。请下载 nalexandru/api-ms-win-core-path-HACK 的 x64 dll 放到 packages\ 下。"
+    }
+    # 产物名自动加 -win7 后缀（除非用户显式指定了 OutputZip）
+    if ($PSBoundParameters.ContainsKey('OutputZip') -eq $false) {
+        $OutputZip = "vastbase-auto-install-win64-win7.zip"
+    }
+    Write-Host "[Win7Compat] 已启用，将把 api-ms-win-core-path-l1-1-0.dll 打进包" -ForegroundColor Yellow
+    Write-Host "[Win7Compat] 产物: $OutputZip" -ForegroundColor Yellow
+}
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
@@ -92,7 +122,21 @@ if ($Clean) {
 $version = (Get-Content -LiteralPath $versionFile -Raw).Trim()
 $shortGitHash = Get-GitHash -ProvidedHash $GitHash
 
-Write-Step "Using version $version ($shortGitHash)"
+# LTO 开关：默认开（--lto=yes），-NoLto 时关闭以规避并行 LTO 内存爆炸
+$ltoFlag = if ($NoLto) { "--lto=no" } else { "--lto=yes" }
+
+# 并行度：-Jobs N 时注入 "--jobs=N"，否则不限制（Nuitka 默认用满核）
+if ($Jobs -gt 0) {
+    $jobsArg = "--jobs=$Jobs"
+} else {
+    $jobsArg = $null
+}
+
+# 额外编译开关（LTO + 可选 jobs），用数组拼接传入 Nuitka，避免 splatting 语法问题
+$extraFlags = @($ltoFlag)
+if ($jobsArg) { $extraFlags += $jobsArg }
+
+Write-Step "Using version $version ($shortGitHash), LTO=$(-not $NoLto), Jobs=$(if ($Jobs -gt 0) { $Jobs } else { 'unlimited' })"
 
 if (-not $SkipDependencyInstall) {
     Write-Step "Installing build dependencies"
@@ -101,9 +145,14 @@ if (-not $SkipDependencyInstall) {
 }
 
 Write-Step "Generating .version"
+if ($VersionLabel) {
+    $versionLine = "Vastbase Auto Install Python by ChowDPa02K - $VersionLabel"
+} else {
+    $versionLine = "Vastbase Auto Install Python by ChowDPa02K - v${version} - $shortGitHash"
+}
 [System.IO.File]::WriteAllText(
     $versionOutputFile,
-    "Vastbase Auto Install Python by ChowDPa02K - v${version} - $shortGitHash",
+    $versionLine,
     $utf8NoBom
 )
 
@@ -124,20 +173,19 @@ if ($patchedContent -eq $webAppContent) {
 
 try {
     Write-Step "Building main.exe"
-    Invoke-Python -Arguments @(
+    Invoke-Python -Arguments (@(
         "-m", "nuitka",
         "--standalone",
         "--follow-imports",
         "--assume-yes-for-downloads",
         "--include-package=paramiko",
         "--mingw64",
-        "--lto=yes",
         "--file-version=$version",
         "main.py"
-    )
+    ) + $extraFlags)
 
     Write-Step "Building web_app.exe"
-    Invoke-Python -Arguments @(
+    Invoke-Python -Arguments (@(
         "-m", "nuitka",
         "--standalone",
         "--follow-imports",
@@ -151,12 +199,11 @@ try {
         "--include-data-dir=static=static",
         "--include-data-dir=config=config",
         "--mingw64",
-        "--lto=yes",
         "--file-version=$version",
         "--product-version=$version",
         "--product-name=Vastbase Auto Install",
         "web_app.py"
-    )
+    ) + $extraFlags)
 
     Write-Step "Assembling distribution"
     if (-not (Test-Path -LiteralPath (Join-Path $mainDistDir "main.exe"))) {
@@ -169,7 +216,6 @@ try {
     Copy-Item -LiteralPath (Join-Path $mainDistDir "main.exe") -Destination $webAppDistDir -Force
 
     $runtimeItems = @(
-        "packages",
         "install.sh",
         "release.sh",
         "download_deps.sh",
@@ -185,6 +231,38 @@ try {
         if (Test-Path -LiteralPath $sourcePath) {
             Copy-Item -LiteralPath $sourcePath -Destination $webAppDistDir -Recurse -Force
         }
+    }
+
+    # packages 目录：只打包工具自带的小文件（vb_tool/precheck/oswbb/Win7 dll 等），
+    # 排除现场上传的大文件安装包（Vastbase 主包/HAS 包/license/yum 源）——
+    # 这些按设计由用户在现场通过 WebUI 上传，不该进 exe 分发包。
+    $pkgSrc = Join-Path $scriptRoot "packages"
+    $pkgDst = Join-Path $webAppDistDir "packages"
+    if (Test-Path -LiteralPath $pkgSrc) {
+        New-Item -ItemType Directory -Force -Path $pkgDst | Out-Null
+        # 排除模式：Vastbase/HAS 主包、license、yum 离线源（均为现场上传资产）
+        $excludePatterns = @(
+            "Vastbase-G100-*",      # Vastbase 主包
+            "HAS-G100-*",           # HAS 包
+            "*license*",            # license 文件
+            "*.rpm",                # yum 离线源 rpm
+            "*.repo.tar*",          # yum 源包
+            "*yum*"                 # yum 相关
+        )
+        Get-ChildItem -LiteralPath $pkgSrc -File | Where-Object {
+            $name = $_.Name
+            -not ($excludePatterns | Where-Object { $name -like $_ })
+        } | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination $pkgDst -Force
+        }
+    }
+
+    # Win7 兼容：把魔改 dll 放进 dist（与 main.exe/web_app.exe 同级）。
+    # Win7 加载时 exe 目录优先于系统目录，补上缺失的 api-ms-win-core-path API set。
+    if ($Win7Compat) {
+        $dllDest = Join-Path $webAppDistDir "api-ms-win-core-path-l1-1-0.dll"
+        Copy-Item -LiteralPath $win7CompatDll -Destination $dllDest -Force
+        Write-Step "Win7Compat: 已打包 api-ms-win-core-path-l1-1-0.dll"
     }
 
     Write-Step "Creating archive"

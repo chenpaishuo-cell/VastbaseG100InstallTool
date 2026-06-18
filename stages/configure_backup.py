@@ -239,8 +239,19 @@ class ConfigureBackup:
             self.logger.error("vb_probackup 命令未找到，请检查环境变量")
             return False
 
-        self.ssh.execute_sudo(f"mkdir -p {self.backup_dir} {self.backup_log_path}")
-        self.ssh.execute_sudo(f"chown -R {self.username}:{self.username} {self.backup_dir} {self.backup_log_path}")
+        # 父级备份根目录可能由 Phase 1 以 700 创建（root 所有），dbuser 无法在其下建子目录。
+        # 这里用 root 确保整条父链存在并放开到 755（vastbase 工具约定备份目录可遍历），
+        # 再 chown 给 dbuser；之后 backup/backup 子目录改由 dbuser 自己 mkdir，保证 vb_probackup
+        # init 时能正常创建 backups/ 等下级目录（规避 Permission denied）。
+        self.ssh.execute_sudo(f"mkdir -p {self.backup_root}")
+        self.ssh.execute_sudo(f"chmod 755 {self.backup_root}")
+        self.ssh.execute_sudo(f"mkdir -p {self.backup_log_path}")
+        self.ssh.execute_sudo(
+            f"chown -R {self.username}:{self.username} {self.backup_root} {self.backup_log_path}"
+        )
+
+        # 备份实例目录由 dbuser 自己创建（确保属主与权限正确，vb_probackup init 需可写）
+        self._dbuser_cmd(f'mkdir -p "{self.backup_dir}"')
 
         if not self.cmd.directory_exists(self.vastdata_path):
             self.logger.error(f"数据库数据目录不存在: {self.vastdata_path}")
@@ -268,12 +279,16 @@ class ConfigureBackup:
 
         if self._check_command("vb_guc"):
             self.logger.info("使用 vb_guc 修改数据库参数")
+            # 集群用 -N all 下发到所有 DN；单机不带 -N all。
+            # 注意：构造命令时去掉空 flag，避免 "vb_guc set  -c" 这种多余空格导致的参数解析问题。
             node_flag = "-N all" if self.dn_count > 1 else ""
-            for guc_cmd in [
-                f'vb_guc set {node_flag} -c "archive_mode = on"',
-                f'vb_guc reload {node_flag} -c "archive_dest = \'{archive_dest}\'"',
-                f'vb_guc reload {node_flag} -c "enable_cbm_tracking = on"',
-            ]:
+            # archive_mode 属 PGC_POSTMASTER（需重启生效），用 set 写入；其余用 reload 即时生效。
+            guc_cmds = [
+                "vb_guc set {} -c \"archive_mode = on\"".format(node_flag).replace("  ", " "),
+                "vb_guc reload {} -c \"archive_dest = '{}'\"".format(node_flag, archive_dest).replace("  ", " "),
+                "vb_guc reload {} -c \"enable_cbm_tracking = on\"".format(node_flag).replace("  ", " "),
+            ]
+            for guc_cmd in guc_cmds:
                 _, stderr, code = self._dbuser_cmd(guc_cmd, timeout=120)
                 if code != 0:
                     self.logger.error(f"vb_guc 命令失败: {guc_cmd} -> {stderr}")
@@ -363,13 +378,35 @@ class ConfigureBackup:
         script_path = f"{self.backup_log_path}/vb_backup.sh"
         crontab_entry = f"0 1 * * * sh {script_path} >> {self.crontab_log} 2>&1"
 
+        # DN 日志清理：删除 90 天前的 postgresql 压缩日志，避免 pg_log 膨胀。
+        # 日志路径随 DATA_DIR（默认 /data），vblogs 在 {DATA_DIR}/vblogs 下。
+        dn_log_clean = (
+            f"0 1 * * * find {self.data_dir}/vblogs/vastbase/pg_log/dn*/ "
+            f"-maxdepth 1 -name \"postgresql*.log.gz\" -mtime +90 -exec rm -f {{}} \\; "
+            f">> {self.crontab_log} 2>&1"
+        )
+
         stdout, _, _ = self.dbuser_ssh.execute("crontab -l 2>/dev/null")
-        if "vb_backup.sh" in stdout:
-            self.logger.info("备份 crontab 已存在，跳过")
+        existing = stdout
+
+        # 幂等：已有对应条目则跳过，缺失才追加
+        new_entries = []
+        if "vb_backup.sh" not in existing:
+            new_entries.append(crontab_entry)
+        if "postgresql*.log.gz" not in existing:
+            new_entries.append(dn_log_clean)
+
+        if not new_entries:
+            self.logger.info("备份 crontab 已存在（含 DN 日志清理），跳过")
             return True
 
-        self.dbuser_ssh.execute(f"(crontab -l 2>/dev/null; echo '{crontab_entry}') | crontab -")
-        self.logger.info("备份 crontab 已添加 (每天 01:00)")
+        # 用 here-doc 把"已有 crontab + 新条目"整体喂给 crontab，避免引号/空格转义问题
+        new_block = "\n".join(new_entries)
+        install_cmd = (
+            f"(crontab -l 2>/dev/null; cat <<'CRON_EOF'\n{new_block}\nCRON_EOF\n) | crontab -"
+        )
+        self.dbuser_ssh.execute(install_cmd)
+        self.logger.info(f"备份 crontab 已添加 {len(new_entries)} 条 (备份每天01:00 + DN日志清理)")
         return True
 
     def show_backup_result(self) -> bool:

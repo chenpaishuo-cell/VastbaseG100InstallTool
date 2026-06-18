@@ -311,13 +311,250 @@ WantedBy=multi-user.target
         self.logger.info("OSWatch 配置完成")
         return True
 
+    def configure_vb_tool(self) -> bool:
+        """部署 vb_tool 运维工具到用户 home 目录。
+
+        上传 packages/vb_tool_v* 到 /home/<username>/vb_tool（重命名去版本号），
+        chmod +x 赋可执行权限，chown 给数据库用户。配置即用。
+        """
+        self.logger.info("开始配置 vb_tool...")
+        vb_tool_pkg = self.config.get('PACKAGE_VB_TOOL', '')
+
+        # 未显式配置时，自动扫描 packages/ 下的 vb_tool_v* 文件
+        if not vb_tool_pkg:
+            import glob
+            project_root = self.config.get('_PROJECT_ROOT', '')
+            candidates = sorted(glob.glob(os.path.join(project_root, 'packages', 'vb_tool_v*')))
+            candidates = [c for c in candidates if not c.endswith(('.sha256', '.md5', '.txt'))]
+            if candidates:
+                vb_tool_pkg = candidates[-1]  # 取最新版本
+                self.logger.info(f"自动发现 vb_tool 包: {vb_tool_pkg}")
+            else:
+                self.logger.info("未配置 vb_tool 包且 packages/ 无 vb_tool_v*，跳过")
+                return True
+
+        if not self.file_transfer.check_local_file(vb_tool_pkg):
+            self.logger.warning(f"vb_tool 包不存在: {vb_tool_pkg}")
+            return True
+
+        # 目标固定名 vb_tool（去版本号），便于后续脚本/运维引用稳定路径
+        dest_path = f"/home/{self.username}/vb_tool"
+
+        self.logger.info(f"上传 vb_tool: {vb_tool_pkg} -> {dest_path}")
+        success, msg = self.file_transfer.upload(vb_tool_pkg, dest_path)
+        if not success:
+            self.logger.warning(f"vb_tool 上传失败: {msg}")
+            return True
+
+        # 赋可执行权限 + 属主
+        self.ssh.execute_sudo(f"chmod +x {dest_path}")
+        self.ssh.execute_sudo(f"chown {self.username}:{self.username} {dest_path}")
+
+        # 校验部署结果
+        stdout, _, code = self.dbuser_ssh.execute(f"test -x {dest_path} && echo OK")
+        if code == 0 and "OK" in stdout:
+            self.logger.info(f"vb_tool 配置完成: {dest_path}")
+        else:
+            self.logger.warning(f"vb_tool 可执行权限校验失败: {dest_path}")
+        return True
+
+    def run_precheck(self) -> bool:
+        """上传并运行 precheck 脚本，下载产出的检查报告 html 到本地。
+
+        步骤：上传 precheck*.sh 到 /home/<username>/precheck.sh → chmod +x →
+        以 vastbase 用户运行 → 找到生成的 html → 下载到本地 logs/precheck_<host>_<时间>.html。
+        单机集群都跑。
+        """
+        self.logger.info("开始运行 precheck 检查...")
+        precheck_pkg = self.config.get('PACKAGE_PRECHECK', '')
+
+        # 未配置时自动扫描 packages/ 下的 precheck*.sh
+        if not precheck_pkg:
+            import glob
+            project_root = self.config.get('_PROJECT_ROOT', '')
+            candidates = sorted(glob.glob(os.path.join(project_root, 'packages', 'precheck*.sh')))
+            if candidates:
+                precheck_pkg = candidates[-1]
+                self.logger.info(f"自动发现 precheck 脚本: {precheck_pkg}")
+            else:
+                self.logger.info("未配置 precheck 脚本且 packages/ 无 precheck*.sh，跳过")
+                return True
+
+        if not self.file_transfer.check_local_file(precheck_pkg):
+            self.logger.warning(f"precheck 脚本不存在: {precheck_pkg}")
+            return True
+
+        remote_script = f"/home/{self.username}/precheck.sh"
+        self.logger.info(f"上传 precheck 脚本: {precheck_pkg} -> {remote_script}")
+        success, msg = self.file_transfer.upload(precheck_pkg, remote_script)
+        if not success:
+            self.logger.warning(f"precheck 脚本上传失败: {msg}")
+            return True
+
+        self.ssh.execute_sudo(f"chmod +x {remote_script}")
+        self.ssh.execute_sudo(f"chown {self.username}:{self.username} {remote_script}")
+
+        # 以 vastbase 用户运行（source 环境变量后执行）。
+        # 默认传 nofio：跳过 fio 磁盘压测（fio 需额外装依赖，大部分内网环境装不了，
+        # 不跳过会导致 precheck 失败）。需要压测时在配置设 PRECHECK_FIO=true。
+        run_fio_val = self.config.get('PRECHECK_FIO', False)
+        if isinstance(run_fio_val, str):
+            run_fio = run_fio_val.strip().lower() in ("1", "true", "yes", "on")
+        else:
+            run_fio = bool(run_fio_val)
+        precheck_arg = "" if run_fio else " nofio"
+        self.logger.info(f"以 {self.username} 用户运行 precheck{precheck_arg}...")
+        stdout, stderr, code = self.dbuser_ssh.execute(
+            f"cd /home/{self.username} && sh {remote_script}{precheck_arg}",
+            timeout=600,
+        )
+        for line in stdout.strip().splitlines():
+            self.logger.info(f"[precheck] {line}")
+        if code != 0:
+            self.logger.warning(f"precheck 运行返回非零(rc={code}): {stderr.strip()[:500]}")
+
+        # 查找生成的 html 报告（取最新的一份 .html）
+        find_cmd = (
+            f"cd /home/{self.username} && ls -t *.html 2>/dev/null | head -1"
+        )
+        html_name, _, _ = self.dbuser_ssh.execute(find_cmd)
+        html_name = html_name.strip()
+        if not html_name:
+            self.logger.warning("未找到 precheck 生成的 html 报告")
+            return True
+
+        remote_html = f"/home/{self.username}/{html_name}"
+        # 下载到本地 logs/，文件名带 host 区分多节点
+        import time
+        local_dir = os.path.join(self.config.get('_PROJECT_ROOT', os.getcwd()), 'logs')
+        os.makedirs(local_dir, exist_ok=True)
+        local_html = os.path.join(local_dir, f"precheck_{self.ssh.host}_{int(time.time())}.html")
+        _, dl_err, dl_code = self.ssh.download_file(remote_html, local_html)
+        if dl_code != 0:
+            self.logger.warning(f"precheck html 下载失败: {dl_err}")
+        else:
+            self.logger.info(f"precheck 报告已下载: {local_html}")
+        return True
+
+    def cluster_switchover_test(self) -> bool:
+        """集群主备切换测试：switchover 到备库，再切回原主（验证主备切换功能）。
+
+        仅集群模式调用。流程：
+        1. cm_ctl query 查询当前拓扑，记录原主节点
+        2. cm_ctl switchover 切到备库（用原主的 data 目录）
+        3. 等待切换完成（再 query 确认主已变更）
+        4. switchover 切回原主
+        5. query 确认主已恢复
+        """
+        self.logger.info("开始集群主备切换测试...")
+        dn_data = f"{self.data_dir}/vastdata"
+
+        def _query_primary():
+            """解析当前 Datanode Primary 节点的 IP。
+
+            用 gs_om -t status --detail 的 Datanode State 段，输出形如：
+                1  vdb1 172.17.148.23 6001 /data/vastdata P Primary Normal
+                2  vdb2 172.17.148.24 6002 /data/vastdata S Standby Normal
+            Primary 行含 'P Primary'，取其 node_ip（第3列）。
+            返回 node_ip 或 None。
+            """
+            stdout, _, code = self.dbuser_ssh.execute(
+                "source ~/.Vastbase && gs_om -t status --detail", timeout=120
+            )
+            if code != 0:
+                self.logger.warning(f"gs_om status 失败:\n{stdout[:300]}")
+                return None
+            # 找 Datanode State 段里的 Primary 行：行尾含 'Primary'，且含 data_path(/data/vastdata)
+            in_datanode = False
+            for line in stdout.splitlines():
+                if "Datanode State" in line:
+                    in_datanode = True
+                    continue
+                if in_datanode:
+                    if line.strip().startswith("[") or (line.strip() and "node" in line and "state" in line):
+                        continue
+                    # Datanode 行：node idx name ip instance data_path P/S Primary/Standby Normal
+                    if "Primary" in line and self.data_dir in line:
+                        parts = line.split()
+                        # parts: [1, vdb1, 172.17.148.23, 6001, /data/vastdata, P, Primary, Normal]
+                        # node_ip 是第3个字段（含.的IP）
+                        for p in parts:
+                            if all(c.isdigit() or c == "." for c in p) and "." in p:
+                                return p
+            self.logger.warning("未能从 gs_om status 解析出 Datanode Primary 节点")
+            return None
+
+        # 1. 查原主
+        self.logger.info("查询当前主节点...")
+        original_primary = _query_primary()
+        if not original_primary:
+            self.logger.warning("无法确定原主节点，跳过主备切换测试")
+            return True
+        self.logger.info(f"当前主节点: {original_primary}")
+
+        # 2. switchover 切到备库
+        #    cm_ctl switchover -n <备库node序号> -D <主data_dir>
+        #    在当前主库执行。备库 node 序号这里用 2（典型 vdb1主/vdb2备 拓扑），
+        #    若集群拓扑不同需调用方确认。-D 用主库 data 目录。
+        self.logger.info("执行 switchover 切换到备库...")
+        sw_cmd = f'source ~/.Vastbase && cm_ctl switchover -n 2 -D {dn_data}'
+        stdout, stderr, code = self.dbuser_ssh.execute(sw_cmd, timeout=300)
+        for line in stdout.strip().splitlines():
+            self.logger.info(f"[switchover] {line}")
+        if code != 0:
+            self.logger.warning(f"switchover 切换失败(rc={code}): {stderr.strip()[:500]}")
+            return True
+
+        # 3. 等待并确认主已变更
+        self.logger.info("等待切换完成，重新查询主节点...")
+        new_primary = _query_primary()
+        if new_primary and new_primary != original_primary:
+            self.logger.info(f"主已切换: {original_primary} -> {new_primary}")
+        else:
+            self.logger.warning("切换后主节点未变更或无法确认，跳过切回")
+            return True
+
+        # 4. 切回原主 —— ⚠️ 关键：必须在【新主库】上执行 switchover，
+        #    因为此时原主已变备库，在备库上 switchover 会报 "can not do switchover at current role"。
+        #    新建到 new_primary 的 dbuser SSH 会话执行。
+        self.logger.info(f"切回原主 {original_primary}（在新主 {new_primary} 上执行）...")
+        try:
+            from core.ssh_executor import SSHExecutor
+            os_pw = self.config.get('OS_PASSWORD', '')
+            back_ssh = SSHExecutor(host=new_primary, port=self.ssh.port, username=self.username, password=os_pw, timeout=30)
+            if not back_ssh.connect():
+                self.logger.warning(f"无法连接新主 {new_primary} 执行切回，请人工切回")
+                return True
+            try:
+                sw_back_cmd = f'source ~/.Vastbase && cm_ctl switchover -n 1 -D {dn_data}'
+                stdout, stderr, code = back_ssh.execute(sw_back_cmd, timeout=300)
+                for line in stdout.strip().splitlines():
+                    self.logger.info(f"[switchover-back] {line}")
+                if code != 0:
+                    self.logger.warning(f"切回主失败(rc={code}): {stderr.strip()[:500]}")
+                    return True
+            finally:
+                back_ssh.disconnect()
+        except Exception as e:
+            self.logger.warning(f"切回操作异常: {e}，请人工确认集群主备状态")
+            return True
+
+        # 5. 确认主已恢复
+        restored = _query_primary()
+        if restored == original_primary:
+            self.logger.info(f"主备切换测试完成，主已恢复: {original_primary}")
+        else:
+            self.logger.warning(f"主备切换测试后主节点为 {restored}（预期 {original_primary}），请人工核查")
+        return True
+
     def run_all_nodes(self) -> bool:
-        """执行各节点的装后配置（stats + oswatch）"""
+        """执行各节点的装后配置（stats + oswatch + vb_tool）"""
         self.logger.info("开始执行节点装后配置...")
 
         steps = [
             ("配置统计数据目录", self.configure_stats_directory),
             ("配置 OSWatch 监控", self.configure_oswatch),
+            ("配置 vb_tool", self.configure_vb_tool),
         ]
 
         for step_name, step_func in steps:

@@ -1,10 +1,36 @@
 ## 1.0.8
-date: 2026-06-15
+date: 2026-06-18
 
+### 修复
+- fix: gs_install 使用界面指定用户名而非硬编码 vastbase（gs_install_interact 加 username 参数，解决非默认用户安装报"用户不存在"）
+- fix: 备份配置权限错误（init_backup 改由 dbuser 自建子目录）+ vb_guc 命令多余空格
+- fix: 配置备份时误清 /etc/hosts（Phase 0.5/0.6 互信/hosts 清理改为仅在执行核心安装时触发）
+- fix: uninstall 模式崩溃（parse_topology 对非拓扑模式返回 (0,0)，不再报 int() 错）
+- fix: create_user_and_directories 返回值未检查（安全检查拦截后流程现在真正中止）
+- fix: 集群主备切换切回失败（切回必须在新生成的备库上执行 switchover）
+
+### 新功能
+- feat: 安装流程重构为 5 个独立 skip 开关（--skip-cleanup/--skip-prepare/--skip-preinstall/--skip-install/--skip-postinstall），预安装与数据库安装可独立控制。⚠️ --skip-preinstall 语义变更（原跳装前准备→现只跳 gs_preinstall）
+- feat: 独立工具日志 logs/tool.log（SSH 连接失败现打具体异常类型+详情+堆栈：AuthenticationException/TimeoutError/NoValidConnectionsError），与 VB 安装日志 logs/install.log 双 logger 分离
+- feat: 安装后检查阶段（--skip-postcheck 控制）：precheck 脚本检查（只在 DN 节点跑，默认 nofio 跳过 fio 压测，PRECHECK_FIO=true 可开）+ 集群主备切换测试（自动 query 主→switchover→切回）
+- feat: vb_tool 运维工具自动配置（自动发现 packages/vb_tool_v*，上传 /home/<user>/vb_tool 去版本号 + chmod +x）
+- feat: 标准化参数补充 session_timeout=0 + pg_hba 远程连接放行（host all all 0.0.0.0/0 sha256）
+- feat: 备份 crontab 增加 DN 日志清理（90 天前的 postgresql*.log.gz）
+- feat: 预建用户安全检查（_check_existing_db_safe：检测用户名下运行的 gaussdb 进程 + vastdata 目录，有则中止安装保护现有环境）
+- feat: Win7 兼容（build-windows.ps1 加 -Win7Compat 开关，打 api-ms-win-core-path 魔改 dll，仅 Win7 包带）
+
+### 打包增强
+- feat: release.sh / build-windows.ps1 加版本标签开关（VERSION_LABEL / -VersionLabel），可打测试标识包不改 VERSION 源码
+- feat: build-windows.ps1 加 -NoLto / -Jobs N（Nuitka 内存优化备选）/ packages 排除逻辑（排除现场上传的安装包，只保留工具自带文件）
+
+### 其他
 - feat: WebUI 操作系统不一致时改为警告提示，不再禁用安装按钮（允许跨 OS 版本尝试安装）
 - feat: 新增 strictDeps 开关（默认开启），关闭后依赖包安装失败仅警告继续，不再硬性中止
 - feat: 数据库安装阶段增加上传幂等性检查，远程已存在完整解压则跳过重复上传
-- chore: .gitignore 排除 Nuitka 构建产物（main.dist/、web_app.dist/、*.build-backup 等）
+- chore: .gitignore 排除 Nuitka 构建产物、测试临时日志
+
+### 验证
+- 三台 RHEL 7.8 集群实测：单机/集群 × 默认/非默认用户(vastbase1) × 默认/非默认路径(/data1) 全组合通过，主备切换完整闭环，exe 端到端（web_app.exe→main.exe）通过，日志系统验证通过，客户环境实测成功
 
 ## 1.0.7
 date: 2026-05-13

@@ -17,12 +17,13 @@ from stages.pre_install import PreInstall
 from stages.install import Installer
 from stages.post_install import PostInstall
 from stages.configure_backup import ConfigureBackup
-from utils.logger import get_logger
+from utils.logger import get_logger, get_tool_logger
 
 
 def collect_failed_logs(ssh, config, project_root, config_path=None):
     """安装失败时收集远程 OM 日志并下载到本地"""
     logger = get_logger()
+    tool_logger = get_tool_logger()  # 工具层错误（日志收集/网络传输）单独记 tool.log
     data_dir = config.get('DATA_DIR', '/data')
     soft_site = config.get('SOFT_SITE', '/data/soft')
     timestamp = int(time.time())
@@ -48,6 +49,7 @@ def collect_failed_logs(ssh, config, project_root, config_path=None):
     stdout, _, code = ssh.execute(f"stat -c %s {remote_archive} 2>/dev/null || echo 0")
     if stdout.strip() == "0" or code != 0:
         logger.warning("远程日志打包失败或为空")
+        tool_logger.error("远程日志打包失败或为空（工具层：远程 SSH/tar 执行异常）")
         return
 
     local_dir = str(Path(project_root) / 'logs')
@@ -57,6 +59,7 @@ def collect_failed_logs(ssh, config, project_root, config_path=None):
     _, stderr, code = ssh.download_file(remote_archive, local_archive)
     if code != 0:
         logger.error(f"日志下载失败: {stderr}")
+        tool_logger.error(f"日志下载失败（工具层：SFTP 传输异常）: {stderr}")
         return
 
     ssh.execute(f"rm -f {remote_archive}")
@@ -125,14 +128,29 @@ def main():
         help='安装模式: 1dn=单机, 1cm1dn, 2cm2dn, 3cm2dn, 3cm3dn, uninstall=卸载 (默认: 1dn)'
     )
     parser.add_argument(
+        '--skip-cleanup',
+        action='store_true',
+        help='跳过清理旧安装（cleanup_old_installation：停服务/杀进程/清目录）'
+    )
+    parser.add_argument(
+        '--skip-prepare',
+        action='store_true',
+        help='跳过装前准备（create_user + 防火墙/SELinux/依赖包/内核参数等 OS 级配置）'
+    )
+    parser.add_argument(
         '--skip-preinstall',
         action='store_true',
-        help='跳过装前配置'
+        help='跳过预安装（gs_preinstall）'
     )
     parser.add_argument(
         '--skip-install',
         action='store_true',
-        help='跳过核心安装'
+        help='跳过数据库安装（gs_install）'
+    )
+    parser.add_argument(
+        '--skip-postcheck',
+        action='store_true',
+        help='跳过安装后检查（precheck 脚本 + 集群主备切换测试）'
     )
     parser.add_argument(
         '--skip-postinstall',
@@ -186,7 +204,8 @@ def main():
     
     # 初始化 SSH 连接
     logger.info("初始化 SSH 连接...")
-    
+    tool_logger = get_tool_logger()
+
     ssh = None
     log_archive_collected = False
     try:
@@ -198,12 +217,14 @@ def main():
         )
 
         if not ssh.connect():
+            tool_logger.error(f"SSH 连接失败（工具层）：host={ssh_host}:{args.port} user={args.user}")
             raise RuntimeError("SSH 连接失败")
 
         stdout, stderr, exit_code = ssh.execute("echo 'SSH 连接测试成功'")
         if exit_code == 0:
             logger.info(stdout.strip())
         else:
+            tool_logger.error(f"SSH 连接测试失败（工具层）：{stderr}")
             raise RuntimeError(f"SSH 连接测试失败: {stderr}")
 
         # 根据模式执行
@@ -212,9 +233,10 @@ def main():
             cluster_ips = [cluster_ips]
 
         # 计算 DN 节点列表（post_install / backup 只在 DN 节点执行）
+        # parse_topology 对非拓扑模式（如 uninstall）返回 (0,0)，安全
         from utils.xml_generator import parse_topology
         cm_count, dn_count = parse_topology(args.mode)
-        dn_ips = cluster_ips[:dn_count]
+        dn_ips = cluster_ips[:max(dn_count, 1)] if dn_count else cluster_ips
 
         def connect_node(ip):
             """创建到指定节点的 SSH 连接，复用主连接"""
@@ -234,6 +256,7 @@ def main():
             )
             if not node_ssh.connect():
                 logger.error(f"SSH 连接失败: {ip}")
+                tool_logger.error(f"节点 SSH 连接失败（工具层）：{ip}:{args.port} user={args.user}")
                 return None
             return node_ssh
 
@@ -274,36 +297,46 @@ def main():
             if not installer.configure_hostname():
                 raise RuntimeError("主机名配置失败")
 
-            # --- Phase 0.5: 异步密码模式或 deb 生态系统下手动建立 root 互信 ---
-            _force_manual_trust = isinstance(root_pw, list) or config.get('PKG_ECOSYSTEM') == 'deb'
-            if _force_manual_trust and len(cluster_ips) >= 2:
-                reason = "deb 生态系统" if config.get('PKG_ECOSYSTEM') == 'deb' else "异步 root 密码模式"
-                logger.info("\n阶段 0.5: {}，手动建立 root 互信".format(reason))
-                from utils.root_trust import build_root_trust
-                if not build_root_trust(
-                    cluster_ips,
-                    config.get('NODE_NAMES', []),
-                    connect_node,
-                    release_node,
-                    extra_ips=config.get('DATA_LISTEN_IPS', []),
-                ):
-                    raise RuntimeError("root 互信建立失败")
+            # --- Phase 0.5 / 0.6: 仅在真正执行核心安装时才做互信/hosts 准备 ---
+            # root 互信与 /etc/hosts 清理是为 gs_preinstall+gs_install 服务的预备步骤。
+            # 跳过核心安装（如单独配置备份/装后配置）时不应动 hosts，否则会清掉用户手动配置。
+            if not args.skip_install:
+                # --- Phase 0.5: 异步密码模式或 deb 生态系统下手动建立 root 互信 ---
+                _force_manual_trust = isinstance(root_pw, list) or config.get('PKG_ECOSYSTEM') == 'deb'
+                if _force_manual_trust and len(cluster_ips) >= 2:
+                    reason = "deb 生态系统" if config.get('PKG_ECOSYSTEM') == 'deb' else "异步 root 密码模式"
+                    logger.info("\n阶段 0.5: {}，手动建立 root 互信".format(reason))
+                    from utils.root_trust import build_root_trust
+                    if not build_root_trust(
+                        cluster_ips,
+                        config.get('NODE_NAMES', []),
+                        connect_node,
+                        release_node,
+                        extra_ips=config.get('DATA_LISTEN_IPS', []),
+                    ):
+                        raise RuntimeError("root 互信建立失败")
 
-            # --- Phase 0.6: 非异步多节点模式清理 /etc/hosts ---
-            elif len(cluster_ips) >= 2 and config.get('NODE_NAMES', []):
-                logger.info("\n阶段 0.6: 清理 /etc/hosts 冲突条目")
-                from utils.root_trust import sanitize_etc_hosts
-                sanitize_etc_hosts(
-                    cluster_ips,
-                    config.get('NODE_NAMES', []),
-                    connect_node,
-                    release_node,
-                    extra_ips=config.get('DATA_LISTEN_IPS', []),
-                    add_entries=False,
-                )
+                # --- Phase 0.6: 非异步多节点模式清理 /etc/hosts ---
+                elif len(cluster_ips) >= 2 and config.get('NODE_NAMES', []):
+                    logger.info("\n阶段 0.6: 清理 /etc/hosts 冲突条目")
+                    from utils.root_trust import sanitize_etc_hosts
+                    sanitize_etc_hosts(
+                        cluster_ips,
+                        config.get('NODE_NAMES', []),
+                        connect_node,
+                        release_node,
+                        extra_ips=config.get('DATA_LISTEN_IPS', []),
+                        add_entries=False,
+                    )
+            else:
+                logger.info("\n跳过核心安装，Phase 0.5/0.6（互信/hosts 清理）一并跳过")
 
-            # --- Phase 1: 装前系统配置 (all nodes) ---
-            if not args.skip_preinstall:
+            # --- Phase 1: 装前准备 (all nodes) ---
+            # 三类装前操作各自独立控制：
+            #   --skip-cleanup   跳过清理旧安装
+            #   --skip-prepare   跳过 create_user + OS 级配置（防火墙/依赖/内核参数）
+            # （gs_preinstall 由 --skip-preinstall 控制，归入 Phase 2）
+            if not (args.skip_cleanup and args.skip_prepare):
                 # 时间同步：节点数>=2 时用最后一个节点作为 NTP server
                 if len(cluster_ips) >= 2 and config.get('IF_CHROND', '0') == '1':
                     config['_NTP_SERVER_IP'] = cluster_ips[-1]
@@ -312,21 +345,28 @@ def main():
                     config['_NTP_SERVER_IP'] = ''
 
                 for i, ip in enumerate(cluster_ips):
-                    logger.info(f"\n阶段 1: 装前系统配置 [{ip}] ({i+1}/{len(cluster_ips)})")
+                    logger.info(f"\n阶段 1: 装前准备 [{ip}] ({i+1}/{len(cluster_ips)})")
                     node_ssh = connect_node(ip)
                     if not node_ssh:
-                        raise RuntimeError(f"装前配置 SSH 连接失败: {ip}")
+                        raise RuntimeError(f"装前准备 SSH 连接失败: {ip}")
                     try:
                         node_inst = Installer(node_ssh, config)
-                        node_inst.cleanup_old_installation()
-                        node_inst.create_user_and_directories()
-                        pre = PreInstall(node_ssh, config)
-                        if not pre.run():
-                            raise RuntimeError(f"装前配置失败: {ip}")
+                        if not args.skip_cleanup:
+                            node_inst.cleanup_old_installation()
+                        else:
+                            logger.info(f"[{ip}] 跳过清理旧安装")
+                        if not args.skip_prepare:
+                            if not node_inst.create_user_and_directories():
+                                raise RuntimeError(f"创建用户/目录失败（含预建用户安全检查）: {ip}")
+                            pre = PreInstall(node_ssh, config)
+                            if not pre.run():
+                                raise RuntimeError(f"装前准备失败: {ip}")
+                        else:
+                            logger.info(f"[{ip}] 跳过装前准备（create_user + OS 配置）")
                     finally:
                         release_node(node_ssh)
             else:
-                logger.info("跳过装前配置")
+                logger.info("跳过装前准备（清理 + OS 配置）")
 
             # --- Phase 1.5: dbuser SSH 互信 (集群 + deb 生态系统) ---
             _force_dbuser_trust = config.get('PKG_ECOSYSTEM') == 'deb' and len(cluster_ips) >= 2
@@ -346,15 +386,21 @@ def main():
                     raise RuntimeError("dbuser SSH 互信建立失败")
 
             # --- Phase 2: 核心安装 (primary only) ---
-            if not args.skip_install:
+            # gs_preinstall（预安装）与 gs_install（数据库安装）独立控制；
+            # 解压/XML/license 始终执行（gs_install 依赖）。
+            # 两者都跳过时才整体跳过 Phase 2。
+            if not (args.skip_preinstall and args.skip_install):
                 logger.info(f"\n阶段 2: 核心安装流程 [主节点 {cluster_ips[0]}]")
-                if not installer.run():
+                if not installer.run(
+                    skip_preinstall=args.skip_preinstall,
+                    skip_install=args.skip_install,
+                ):
                     logger.error("核心安装失败")
                     collect_failed_logs(ssh, config, project_root, config_path=args.config)
                     log_archive_collected = True
                     raise RuntimeError("核心安装失败")
             else:
-                logger.info("跳过核心安装")
+                logger.info("跳过核心安装（gs_preinstall + gs_install）")
 
             # --- Phase 3: 装后配置 ---
             if not args.skip_postinstall:
@@ -410,6 +456,42 @@ def main():
                     post.close()
             else:
                 logger.info("跳过装后配置")
+
+            # --- Phase 3.5: 安装后检查 (precheck + 集群主备切换测试) ---
+            # precheck 每个节点跑；主备切换仅集群（dn_count>1）。
+            if not args.skip_postcheck:
+                # precheck：在所有 DN 节点跑（单机=1个DN，集群=多个DN；纯CM节点无DN数据跳过）
+                for i, ip in enumerate(dn_ips):
+                    logger.info(f"\n阶段 3.5: precheck 检查 [{ip}] ({i+1}/{len(dn_ips)})")
+                    node_ssh = connect_node(ip)
+                    if not node_ssh:
+                        logger.warning(f"precheck SSH 连接失败，跳过: {ip}")
+                        continue
+                    try:
+                        post = PostInstall(node_ssh, config)
+                        try:
+                            post.run_precheck()
+                        finally:
+                            post.close()
+                    except Exception as e:
+                        logger.warning(f"precheck 异常 [{ip}]: {e}")
+                    finally:
+                        release_node(node_ssh)
+
+                # 主备切换测试：仅集群
+                if dn_count > 1:
+                    logger.info(f"\n阶段 3.5: 集群主备切换测试 [主节点 {dn_ips[0]}]")
+                    post = PostInstall(ssh, config)
+                    try:
+                        post.cluster_switchover_test()
+                    except Exception as e:
+                        logger.warning(f"主备切换测试异常: {e}")
+                    finally:
+                        post.close()
+                else:
+                    logger.info("单机模式，跳过主备切换测试")
+            else:
+                logger.info("跳过安装后检查（precheck + 主备切换）")
 
             # --- Phase 4: 备份配置 (primary node, opt-in) ---
             flow = config.get('_INSTALL_FLOW', {})

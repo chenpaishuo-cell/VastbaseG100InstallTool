@@ -46,9 +46,12 @@ class SSHExecutor:
     def connect(self) -> bool:
         """
         建立 SSH 连接
-        
+
         Returns:
             bool: 连接成功返回 True，否则返回 False
+
+        失败时把 paramiko 的具体异常（认证失败/网络不通/超时/端口拒绝等）
+        记入 tool.log，便于排查"连接失败"的确切原因（不再只报一句连接失败）。
         """
         try:
             self.client = paramiko.SSHClient()
@@ -65,7 +68,19 @@ class SSHExecutor:
             )
             return True
         except Exception as e:
-            print(f"SSH 连接失败: {e}")
+            import traceback
+            # 延迟导入避免循环依赖（utils.logger 不依赖 core）
+            try:
+                from utils.logger import get_tool_logger
+                # paramiko 的异常类型本身就能定性：AuthenticationException=密码错，
+                # socket.timeout/gaierror=网络/超时，等。
+                get_tool_logger().error(
+                    f"SSH 连接失败（工具层）host={self.host}:{self.port} user={self.username} "
+                    f"异常类型={type(e).__name__} 详情={e}\n{traceback.format_exc()}"
+                )
+            except Exception:
+                pass  # logger 自身不可用时回退到 print，绝不影响连接流程
+            print(f"SSH 连接失败: {type(e).__name__}: {e}")
             return False
     
     def disconnect(self) -> None:

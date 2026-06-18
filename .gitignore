@@ -24,3 +24,6 @@ web_app.exe
 nuitka-crash-report.xml
 *.build-backup
 vastbase-auto-install-win64.zip
+
+# 测试临时日志
+tests/_tmp_logs/

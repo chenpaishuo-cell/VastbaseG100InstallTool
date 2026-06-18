@@ -122,12 +122,18 @@ cleanup_staging
 chmod +x "$STAGING_DIR/install.sh" 2>/dev/null || true
 chmod +x "$STAGING_DIR/main.py" "$STAGING_DIR/web_app.py" 2>/dev/null || true
 
-# Write .version with git short hash
+# Write .version with git short hash.
+# VERSION_LABEL (可选环境变量) 覆盖 .version 文本，用于打"测试标识包"（不改 VERSION 源码、不改产物 tar.gz 包名）。
+# 例: VERSION_LABEL="v1.0.8-test (7a63232)" bash release.sh
 VERSION=$(cat "$SCRIPT_DIR/VERSION" | tr -d '[:space:]')
 GIT_HASH=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
-echo "Vastbase Auto Install Python by ChowDPa02K - v${VERSION} - ${GIT_HASH}" \
-  > "$STAGING_DIR/.version"
-info "Written .version: v${VERSION} - ${GIT_HASH}"
+if [ -n "${VERSION_LABEL:-}" ]; then
+  VERSION_TEXT="Vastbase Auto Install Python by ChowDPa02K - ${VERSION_LABEL}"
+else
+  VERSION_TEXT="Vastbase Auto Install Python by ChowDPa02K - v${VERSION} - ${GIT_HASH}"
+fi
+echo "$VERSION_TEXT" > "$STAGING_DIR/.version"
+info "Written .version: ${VERSION_TEXT}"
 
 info "Creating archive: $ARCHIVE_PATH"
 tar -C "$DIST_DIR" -czf "$ARCHIVE_PATH" "$RELEASE_NAME"
