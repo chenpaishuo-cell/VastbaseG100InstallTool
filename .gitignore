@@ -27,3 +27,6 @@ vastbase-auto-install-win64.zip
 
 # 测试临时日志
 tests/_tmp_logs/
+
+# 发布产物（打好的包不进git）
+release/
