@@ -167,9 +167,16 @@ class Installer:
         if code == 0:
             self.ssh.execute_sudo(f"rm -f {service_file}")
             self.ssh.execute_sudo("systemctl daemon-reload")
-        processes = ["om_monitor", "has_agent", "has_server", "gaussdb"]
-        for proc in processes:
-            self.ssh.execute_sudo(f"pkill -9 {proc}")
+        # 按 PGPORT 定向杀占用端口的进程（最可靠：无论进程属于哪个用户、叫什么名，
+        # 只要占用 vastbase 端口就杀掉）。解决 gs_install GAUSS-50601 port occupied。
+        # 覆盖非默认用户(vastbase1)/root 启动的残留进程——pkill -u 只杀指定用户有盲区。
+        self.ssh.execute_sudo(f"fuser -k {self.pgport}/tcp 2>/dev/null || true")
+        # 兜底1：杀 vastbase 用户所有进程（清理非端口监听的残留，如 om_monitor）
+        if self.username:
+            self.ssh.execute_sudo(f"pkill -9 -u {self.username} 2>/dev/null || true")
+        # 兜底2：杀已知 vastbase 相关进程名（覆盖以 root 启动的 cm/om 进程）
+        for proc in ["om_monitor", "has_agent", "has_server", "gaussdb", "cm_agent", "cm_server"]:
+            self.ssh.execute_sudo(f"pkill -9 {proc} 2>/dev/null || true")
         dirs_to_clean = [self.data_dir, self.home_site, self.soft_site, self.has_site, self.tool_site]
         for dir_path in dirs_to_clean:
             stdout, stderr, code = self.ssh.execute(f"test -d {dir_path}")
