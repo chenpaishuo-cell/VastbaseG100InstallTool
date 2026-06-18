@@ -3,6 +3,12 @@ date: 2026-06-18
 
 ### 修复
 - fix: gs_install 使用界面指定用户名而非硬编码 vastbase（gs_install_interact 加 username 参数，解决非默认用户安装报"用户不存在"）
+- fix: dbuser 装后配置改用 root+su 执行（新增 DbUserExecutor），消除 vastbase 密码依赖——客户环境 vastbase 密码不可知导致 SSH 认证失败、装后配置中断（systemd/备份不配置）。数据库操作走 su，crontab 走 root+crontab-u，写文件走 root+chown
+- fix: cleanup 清理隐藏文件 .Vastbase（rm -rf * 不匹配点开头文件，残留导致 gs_preinstall GAUSS-50219）
+- fix: cleanup 按端口定向杀占用进程（fuser -k {PGPORT}/tcp，覆盖 vastbase/vastbase1/root 所有残留进程，解决 gs_install GAUSS-50601 端口占用）
+- fix: uninstall 模式崩溃（parse_topology 对非拓扑模式返回 (0,0)，不再报 int() 错）
+- fix: create_user_and_directories 返回值未检查（安全检查拦截后流程现在真正中止）
+- fix: 集群主备切换切回失败（切回必须在新生成的备库上执行 switchover）
 - fix: 备份配置权限错误（init_backup 改由 dbuser 自建子目录）+ vb_guc 命令多余空格
 - fix: 配置备份时误清 /etc/hosts（Phase 0.5/0.6 互信/hosts 清理改为仅在执行核心安装时触发）
 - fix: uninstall 模式崩溃（parse_topology 对非拓扑模式返回 (0,0)，不再报 int() 错）
