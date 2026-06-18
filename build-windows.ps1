@@ -166,7 +166,12 @@ $patchedContent = $webAppContent -replace (
 )
 
 if ($patchedContent -eq $webAppContent) {
-    throw "Failed to patch web_app.py. Source pattern was not found."
+    # 源码已是 main.exe（已被预改为编译模式）则无需 patch，幂等跳过
+    if ($webAppContent -match 'str\(BASE_DIR / "main\.exe"\)') {
+        Write-Host "  web_app.py 已是编译模式(main.exe)，跳过 patch" -ForegroundColor Yellow
+    } else {
+        throw "Failed to patch web_app.py. Source pattern was not found."
+    }
 }
 
 [System.IO.File]::WriteAllText($webAppFile, $patchedContent, $utf8NoBom)

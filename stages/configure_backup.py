@@ -220,16 +220,18 @@ class ConfigureBackup:
 
     def _cleanup_crontab(self):
         self.logger.info("清理旧备份 crontab...")
-        stdout, _, _ = self.dbuser_ssh.execute("crontab -l 2>/dev/null")
+        # root 用 crontab -u 操作 vastbase 的 crontab（不经 su，最可靠）
+        u = self.username
+        stdout, _, _ = self.ssh.execute(f"crontab -u {u} -l 2>/dev/null")
         if "vb_backup.sh" not in stdout:
             return
         filtered = "\n".join(
             line for line in stdout.splitlines() if "vb_backup.sh" not in line
         ).strip()
         if filtered:
-            self.dbuser_ssh.execute(f"echo '{filtered}' | crontab -")
+            self.ssh.execute(f"echo '{filtered}' | crontab -u {u} -")
         else:
-            self.dbuser_ssh.execute("crontab -r 2>/dev/null")
+            self.ssh.execute(f"crontab -u {u} -r 2>/dev/null")
         self.logger.info("旧备份 crontab 已清理")
 
     def init_backup(self) -> bool:
@@ -365,9 +367,10 @@ class ConfigureBackup:
             script = script.replace(placeholder, value)
 
         script_path = f"{self.backup_log_path}/vb_backup.sh"
+        # root 写文件（避开 su -c 传递大 here-doc 的引号风险），再 chown 给 dbuser
         upload_cmd = f"cat > {script_path} << 'VB_BACKUP_EOF'\n{script}\nVB_BACKUP_EOF"
-        self.dbuser_ssh.execute(upload_cmd)
-        self.dbuser_ssh.execute(f"chmod +x {script_path}")
+        self.ssh.execute(upload_cmd)
+        self.ssh.execute(f"chmod +x {script_path} && chown {self.username}:{self.username} {script_path}")
 
         self.logger.info(f"备份脚本已生成: {script_path}")
         return True
@@ -386,7 +389,9 @@ class ConfigureBackup:
             f">> {self.crontab_log} 2>&1"
         )
 
-        stdout, _, _ = self.dbuser_ssh.execute("crontab -l 2>/dev/null")
+        # root 用 crontab -u 操作 vastbase 的 crontab（不经 su，here-doc 直接经 root 连接最可靠）
+        u = self.username
+        stdout, _, _ = self.ssh.execute(f"crontab -u {u} -l 2>/dev/null")
         existing = stdout
 
         # 幂等：已有对应条目则跳过，缺失才追加
@@ -400,12 +405,12 @@ class ConfigureBackup:
             self.logger.info("备份 crontab 已存在（含 DN 日志清理），跳过")
             return True
 
-        # 用 here-doc 把"已有 crontab + 新条目"整体喂给 crontab，避免引号/空格转义问题
+        # 用 here-doc 把"已有 crontab + 新条目"整体喂给 crontab（root 连接直接发，不经 su）
         new_block = "\n".join(new_entries)
         install_cmd = (
-            f"(crontab -l 2>/dev/null; cat <<'CRON_EOF'\n{new_block}\nCRON_EOF\n) | crontab -"
+            f"(crontab -u {u} -l 2>/dev/null; cat <<'CRON_EOF'\n{new_block}\nCRON_EOF\n) | crontab -u {u} -"
         )
-        self.dbuser_ssh.execute(install_cmd)
+        self.ssh.execute(install_cmd)
         self.logger.info(f"备份 crontab 已添加 {len(new_entries)} 条 (备份每天01:00 + DN日志清理)")
         return True
 
@@ -418,7 +423,7 @@ class ConfigureBackup:
             for line in stdout.strip().splitlines():
                 self.logger.info(f"  {line}")
 
-        stdout, _, _ = self.dbuser_ssh.execute("crontab -l 2>/dev/null")
+        stdout, _, _ = self.ssh.execute(f"crontab -u {self.username} -l 2>/dev/null")
         self.logger.info("当前 crontab:")
         for line in stdout.strip().splitlines():
             self.logger.info(f"  {line}")

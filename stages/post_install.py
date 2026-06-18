@@ -298,11 +298,13 @@ WantedBy=multi-user.target
             f"1> {oswbb_home}/scripts/checkOSWatch.sh.out 2>&1"
         )
 
-        stdout, _, _ = self.dbuser_ssh.execute("crontab -l")
+        # root 用 crontab -u 操作 vastbase 的 crontab（不经 su，最可靠）
+        u = self.username
+        stdout, _, _ = self.ssh.execute(f"crontab -u {u} -l 2>/dev/null")
 
         if "checkOSWatch.sh" not in stdout:
-            self.dbuser_ssh.execute(
-                f"(crontab -l 2>/dev/null; echo '{crontab_entry}') | crontab -"
+            self.ssh.execute(
+                f"(crontab -u {u} -l 2>/dev/null; cat <<'OSW_EOF'\n{crontab_entry}\nOSW_EOF\n) | crontab -u {u} -"
             )
             self.logger.info("OSWatch crontab 已添加")
         else:
@@ -516,25 +518,27 @@ WantedBy=multi-user.target
 
         # 4. 切回原主 —— ⚠️ 关键：必须在【新主库】上执行 switchover，
         #    因为此时原主已变备库，在备库上 switchover 会报 "can not do switchover at current role"。
-        #    新建到 new_primary 的 dbuser SSH 会话执行。
+        #    新建到 new_primary 的 root SSH 会话，再用 su - <user> 执行（不依赖 dbuser 密码）。
         self.logger.info(f"切回原主 {original_primary}（在新主 {new_primary} 上执行）...")
         try:
-            from core.ssh_executor import SSHExecutor
-            os_pw = self.config.get('OS_PASSWORD', '')
-            back_ssh = SSHExecutor(host=new_primary, port=self.ssh.port, username=self.username, password=os_pw, timeout=30)
-            if not back_ssh.connect():
-                self.logger.warning(f"无法连接新主 {new_primary} 执行切回，请人工切回")
+            from core.ssh_executor import SSHExecutor, DbUserExecutor
+            root_pw = self.config.get('ROOT_PASSWORD', '')
+            root_pw = root_pw[0] if isinstance(root_pw, list) else root_pw
+            back_root = SSHExecutor(host=new_primary, port=self.ssh.port, username="root", password=root_pw, timeout=30)
+            if not back_root.connect():
+                self.logger.warning(f"无法连接新主 {new_primary}（root）执行切回，请人工切回")
                 return True
             try:
+                back_dbuser = DbUserExecutor(back_root, self.username, self.logger)
                 sw_back_cmd = f'source ~/.Vastbase && cm_ctl switchover -n 1 -D {dn_data}'
-                stdout, stderr, code = back_ssh.execute(sw_back_cmd, timeout=300)
+                stdout, stderr, code = back_dbuser.execute(sw_back_cmd, timeout=300)
                 for line in stdout.strip().splitlines():
                     self.logger.info(f"[switchover-back] {line}")
                 if code != 0:
                     self.logger.warning(f"切回主失败(rc={code}): {stderr.strip()[:500]}")
                     return True
             finally:
-                back_ssh.disconnect()
+                back_root.disconnect()
         except Exception as e:
             self.logger.warning(f"切回操作异常: {e}，请人工确认集群主备状态")
             return True

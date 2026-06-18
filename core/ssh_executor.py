@@ -316,30 +316,56 @@ class SSHExecutor:
         return False
 
 
+class DbUserExecutor:
+    """基于 root SSH + su 切换的 dbuser 执行器。
+
+    复用已连接的 root SSH 会话，通过 `su - <username> -c '<cmd>'` 执行命令，
+    不再单独 SSH 登录 dbuser——彻底消除对 dbuser 密码（OS_PASSWORD）的依赖。
+    避免预建用户密码不可知、gs_preinstall 设的密码与配置不一致、faillock 锁定等
+    导致的 "dbuser SSH 连接失败: AuthenticationException"。
+
+    接口与 SSHExecutor.execute/disconnect 兼容，可无缝替换原 dbuser_ssh。
+    """
+
+    def __init__(self, root_ssh, username, logger=None):
+        self.root_ssh = root_ssh
+        self.username = username
+        self.logger = logger
+        # 兼容字段：部分调用方读取 host/port（如 cluster_switchover_test）
+        self.host = root_ssh.host
+        self.port = root_ssh.port
+
+    def execute(self, cmd, timeout=None):
+        """以 dbuser 身份执行命令（root 连接 + su - <user> -c）。
+
+        用 shlex.quote 安全包裹命令，处理含双引号/单引号/&&/here-doc 等特殊字符。
+        返回 (stdout, stderr, exit_code)，与 SSHExecutor.execute 一致。
+        """
+        import shlex
+        wrapped = "su - {} -c {}".format(shlex.quote(self.username), shlex.quote(cmd))
+        return self.root_ssh.execute(wrapped, timeout=timeout)
+
+    def disconnect(self):
+        """复用 root 连接，无需单独断开（no-op）。"""
+        pass
+
+
 def connect_dbuser(ssh_executor, username, config, logger):
     """
-    建立 dbuser SSH 会话（密码认证 + faillock 重置）。
+    获取 dbuser 执行器（复用 root SSH + su 切换，不单独 SSH 登录 dbuser）。
+
+    设计变更（2026-06-18）：不再单独 SSH 登录 vastbase 用户，而是复用已连接的
+    root 会话，通过 `su - <username> -c` 执行命令。彻底消除对 dbuser 密码
+    （OS_PASSWORD）的依赖——客户环境的 dbuser 密码不可知（预建/gs_preinstall
+    设置），单独 SSH 必然 AuthenticationException。root 密码是用户输入的、已验证可用。
 
     Args:
-        ssh_executor: root SSH 会话
+        ssh_executor: root SSH 会话（已连接）
         username: dbuser 用户名
-        config: 配置字典（需要 OS_PASSWORD）
+        config: 配置字典（保留参数兼容，不再使用 OS_PASSWORD）
         logger: 日志实例
 
     Returns:
-        SSHExecutor: 已连接的 dbuser SSH 会话
-
-    Raises:
-        RuntimeError: 连接失败
+        DbUserExecutor: 基于 root+su 的 dbuser 执行器
     """
-    db_password = config.get('OS_PASSWORD', '')
-    ssh_executor.execute_sudo(f"faillock --user {username} --reset 2>/dev/null || true")
-
-    dbuser_ssh = SSHExecutor(
-        host=ssh_executor.host, port=ssh_executor.port,
-        username=username, password=db_password,
-    )
-    if dbuser_ssh.connect():
-        return dbuser_ssh
-
-    raise RuntimeError(f"dbuser ({username}) SSH 连接失败: {ssh_executor.host}")
+    return DbUserExecutor(ssh_executor, username, logger)
