@@ -62,3 +62,24 @@ def test_run_install_job_queues_when_semaphore_full(monkeypatch):
     web_app.concurrency_semaphore.release()
     web_app.jobs["job-x"]["status"] = "failed"
     web_app.enqueue("job-x", "__JOB_DONE__")
+
+
+def test_api_list_jobs_returns_sorted():
+    """/api/jobs 返回所有任务，按创建时间倒序，含 maxConcurrency"""
+    import web_app
+    importlib.reload(web_app)
+    web_app.jobs = {
+        "a": {"status": "success", "mode": "1dn", "primaryIp": "1.1.1.1",
+              "created_at": 100, "exit_code": 0},
+        "b": {"status": "running", "mode": "3cm2dn", "primaryIp": "2.2.2.2",
+              "created_at": 200, "exit_code": None},
+    }
+    web_app.app.config["TESTING"] = True
+    client = web_app.app.test_client()
+    resp = client.get("/api/jobs")
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["maxConcurrency"] == 3
+    ids = [j["jobId"] for j in data["jobs"]]
+    assert ids == ["b", "a"], "应按 created_at 倒序"
+    assert data["jobs"][0]["status"] == "running"

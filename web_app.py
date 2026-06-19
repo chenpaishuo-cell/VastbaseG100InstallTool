@@ -528,6 +528,24 @@ def api_install():
     return jsonify({"ok": True, "jobId": job_id, "logUrl": f"/logs/{job_id}"})
 
 
+@app.route("/api/jobs")
+def api_list_jobs():
+    """列出所有任务（按创建时间倒序），供配置页任务列表区轮询。"""
+    with jobs_lock:
+        items = []
+        for jid, j in jobs.items():
+            items.append({
+                "jobId": jid,
+                "status": j.get("status", ""),
+                "mode": j.get("mode", ""),
+                "primaryIp": j.get("primaryIp", ""),
+                "createdAt": j.get("created_at", 0),
+                "exitCode": j.get("exit_code"),
+            })
+    items.sort(key=lambda x: x["createdAt"], reverse=True)
+    return jsonify({"jobs": items, "maxConcurrency": _max_concurrency})
+
+
 @app.route("/api/config/download", methods=["POST"])
 def api_config_download():
     config = build_runtime_config(save_uploads=False)
