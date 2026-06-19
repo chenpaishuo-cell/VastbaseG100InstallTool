@@ -9,6 +9,10 @@ date: 2026-06-19
 - feat: 新增 `GET /api/jobs` 任务列表 API（倒序 + maxConcurrency）
 - refactor: `run_install_job` 加信号量排队（queued→running 流转，最外层 finally release 防泄漏）
 
+### 任务管理
+- feat: 停止正在运行的安装任务（`POST /api/jobs/<id>/stop` 杀 subprocess，前端"停止"按钮）
+- feat: 删除已完成的任务记录（`DELETE /api/jobs/<id>`，前端"删除"按钮，解决任务积累）
+
 > 后端复用 1.0.8 已有的 jobs 字典 + 每任务一线程 + per-job SSE，最小改动实现多并发。
 
 ## 1.0.8

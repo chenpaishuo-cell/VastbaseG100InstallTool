@@ -30,3 +30,7 @@ tests/_tmp_logs/
 
 # 发布产物（打好的包不进git）
 release/
+
+config/runtime/
+
+packages/*license*
