@@ -570,3 +570,58 @@ if (gucConf) {
       }
     });
 }
+
+// ===== 2.0 任务列表区 =====
+const tasksListEl = document.querySelector("#tasksList");
+const maxConcurrencyLabel = document.querySelector("#maxConcurrencyLabel");
+let tasksTimer = null;
+
+function statusBadge(status) {
+  const map = {
+    queued: '<span class="px-2 py-0.5 rounded bg-gray-200 text-gray-700">排队中</span>',
+    running: '<span class="px-2 py-0.5 rounded bg-blue-100 text-blue-700">进行中</span>',
+    success: '<span class="px-2 py-0.5 rounded bg-green-100 text-green-700">✓ 成功</span>',
+    failed: '<span class="px-2 py-0.5 rounded bg-red-100 text-red-700">✗ 失败</span>',
+  };
+  return map[status] || status;
+}
+
+function elapsedText(createdAt) {
+  if (!createdAt) return "";
+  const sec = Math.floor(Date.now() / 1000 - createdAt);
+  if (sec < 60) return sec + "秒";
+  if (sec < 3600) return Math.floor(sec / 60) + "分";
+  return Math.floor(sec / 3600) + "时";
+}
+
+function renderTasks(payload) {
+  if (maxConcurrencyLabel) {
+    maxConcurrencyLabel.textContent = "最大并发 " + payload.maxConcurrency;
+  }
+  const jobs = payload.jobs || [];
+  if (!jobs.length) {
+    tasksListEl.innerHTML = '<p class="text-gray-400">暂无任务</p>';
+    return;
+  }
+  tasksListEl.innerHTML = jobs.map(function (j) {
+    return '<div class="flex items-center justify-between border-b pb-1">'
+      + '<div>' + statusBadge(j.status) + ' '
+      + '<span class="font-mono">' + (j.primaryIp || "?") + '</span> '
+      + '<span class="text-gray-500">' + (j.mode || "") + ' · ' + elapsedText(j.createdAt) + '</span>'
+      + '</div>'
+      + '<a href="/logs/' + j.jobId + '" target="_blank" class="text-blue-600 underline">查看进度</a>'
+      + '</div>';
+  }).join("");
+}
+
+async function refreshTasks() {
+  try {
+    const resp = await fetch("/api/jobs");
+    if (resp.ok) renderTasks(await resp.json());
+  } catch (e) { /* 忽略轮询错误 */ }
+}
+
+if (tasksListEl) {
+  refreshTasks();
+  tasksTimer = setInterval(refreshTasks, 3000);
+}
