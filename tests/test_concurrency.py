@@ -58,10 +58,11 @@ def test_run_install_job_queues_when_semaphore_full(monkeypatch):
     assert web_app.jobs["job-x"]["status"] == "queued", "应停在 queued"
     assert not called["subprocess"], "不应启动 subprocess"
 
-    # 清理：释放信号量让线程往下走，再标记结束避免泄漏
+    # 清理：释放信号量让线程往下走，等线程完全结束（避免遗留 daemon 线程在后续测试
+    # reload 后操作新 semaphore，触发 "released too many times"）
     web_app.concurrency_semaphore.release()
     web_app.jobs["job-x"]["status"] = "failed"
-    web_app.enqueue("job-x", "__JOB_DONE__")
+    t.join(timeout=5)
 
 
 def test_api_list_jobs_returns_sorted():
