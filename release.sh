@@ -118,6 +118,17 @@ for path in "${INCLUDE_PATHS[@]}"; do
   fi
 done
 
+# packages 目录：排除现场上传的安装包（Vastbase主包/HAS/license/yum），
+# 这些由用户现场上传，不该进发布包（同 build-windows.ps1 的排除逻辑）
+PKG_STAGING="$STAGING_DIR/packages"
+if [ -d "$PKG_STAGING" ]; then
+  rm -f "$PKG_STAGING"/Vastbase-G100-* 2>/dev/null || true
+  rm -f "$PKG_STAGING"/HAS-G100-* 2>/dev/null || true
+  rm -f "$PKG_STAGING"/*license* 2>/dev/null || true
+  rm -f "$PKG_STAGING"/*.rpm 2>/dev/null || true
+  rm -f "$PKG_STAGING"/*yum* 2>/dev/null || true
+fi
+
 cleanup_staging
 chmod +x "$STAGING_DIR/install.sh" 2>/dev/null || true
 chmod +x "$STAGING_DIR/main.py" "$STAGING_DIR/web_app.py" 2>/dev/null || true
