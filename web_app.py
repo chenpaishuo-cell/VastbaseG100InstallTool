@@ -32,6 +32,25 @@ app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024 * 1024
 jobs = {}
 jobs_lock = threading.Lock()
 
+DEFAULT_MAX_CONCURRENCY = 3
+
+
+def _load_max_concurrency():
+    """从 install_config.json 读 maxConcurrency，默认 3，至少 1。"""
+    if CONFIG_PATH.exists():
+        try:
+            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+                cfg = json.load(f)
+            n = int(cfg.get("maxConcurrency", DEFAULT_MAX_CONCURRENCY))
+            return max(1, n)
+        except (ValueError, TypeError, OSError):
+            pass
+    return DEFAULT_MAX_CONCURRENCY
+
+
+_max_concurrency = _load_max_concurrency()
+concurrency_semaphore = threading.BoundedSemaphore(_max_concurrency)
+
 
 TOPOLOGY = {
     "1dn": {"cm": 0, "dn": 1},

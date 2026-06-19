@@ -15,6 +15,7 @@
   "DB_COMPATIBILITY": "PG",
   "SUDOERS_FULL_RANGE": true,
   "PGPORT": "5432",
+  "maxConcurrency": 3,
 
   "HOME_SITE": "/home/vastbase/vasthome",
   "TOOL_SITE": "/home/vastbase/tool",
