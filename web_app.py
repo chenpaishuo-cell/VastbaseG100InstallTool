@@ -513,10 +513,12 @@ def api_install():
     with jobs_lock:
         jobs[job_id] = {
             "queue": queue.Queue(),
-            "status": "running",
+            "status": "queued",
             "exit_code": None,
             "process": None,
             "created_at": time.time(),
+            "mode": config.get("MODE", "1dn"),
+            "primaryIp": (config.get("CLUSTER_IP") or [""])[0],
         }
 
     thread = threading.Thread(

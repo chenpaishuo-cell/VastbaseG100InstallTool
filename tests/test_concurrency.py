@@ -83,3 +83,26 @@ def test_api_list_jobs_returns_sorted():
     ids = [j["jobId"] for j in data["jobs"]]
     assert ids == ["b", "a"], "应按 created_at 倒序"
     assert data["jobs"][0]["status"] == "running"
+
+
+def test_api_install_creates_queued_job_with_metadata():
+    """api_install 创建的 job 初始 status=queued，含 mode/primaryIp"""
+    import web_app
+    importlib.reload(web_app)
+    web_app.jobs = {}
+    web_app.run_install_job = lambda *a, **kw: None  # mock,避免真起线程
+    client = web_app.app.test_client()
+    resp = client.post("/api/install", data={
+        "mode": "3cm2dn",
+        "machines": '[{"ip":"10.0.0.5","port":"22","rootPassword":"x"}]',
+        "username": "vastbase", "dbPassword": "Vast@123",
+        "compatibility": "PostgreSQL", "dataDir": "/data",
+        "dbPackageName": "", "hasPackageName": "",
+        "groupname": "vastbase", "vip": "", "dbPort": "5432",
+    })
+    assert resp.status_code == 200
+    jid = resp.get_json()["jobId"]
+    job = web_app.jobs[jid]
+    assert job["status"] == "queued", "新任务应初始 queued"
+    assert job["mode"] == "3cm2dn"
+    assert job["primaryIp"] == "10.0.0.5"
