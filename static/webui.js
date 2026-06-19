@@ -530,7 +530,10 @@ submitBtn.addEventListener("click", async () => {
     const response = await fetch("/api/install", { method: "POST", body: data });
     const payload = await response.json();
     if (!response.ok || !payload.ok) throw new Error(payload.message || "创建任务失败");
-    window.location.href = payload.logUrl;
+    // 2.0：新标签页看进度，配置页保留，可继续配下一台
+    window.open(payload.logUrl, "_blank");
+    if (typeof refreshTasks === "function") refreshTasks();
+    alert("安装任务已提交，进度已在新标签页打开。可继续配置下一台。");
   } catch (error) {
     alert(error.message);
     submitBtn.disabled = false;
