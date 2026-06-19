@@ -329,78 +329,89 @@ def enqueue(job_id, message):
 
 
 def run_install_job(job_id, config, skip_flags):
-    RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
-    config_file = RUNTIME_DIR / f"{job_id}.json"
-    with open(config_file, "w", encoding="utf-8") as f:
-        json.dump(config, f, ensure_ascii=False, indent=2)
-
-    port = int(config.get("SSH_PORT") or 22)
-    host = config.get("CLUSTER_IP", [""])[0] if config.get("CLUSTER_IP") else ""
-    root_pw = config.get("ROOT_PASSWORD", "")
-    password = root_pw[0] if isinstance(root_pw, list) else root_pw
-    cmd = [
-        sys.executable,
-        "-u",
-        str(BASE_DIR / "main.py"),
-        "--config",
-        str(config_file),
-        "--mode",
-        config.get("MODE", "1dn"),
-        "--port",
-        str(port),
-        "--user",
-        "root",
-        "--password",
-        password,
-    ]
-
-    if host:
-        cmd.extend(["--host", host])
-    cmd.extend(skip_flags)
-
-    enqueue(job_id, f"[WebUI] 已生成运行配置: {config_file}\n")
-    enqueue(job_id, f"[WebUI] 开始执行安装任务: {job_id}\n")
-
-    env = os.environ.copy()
-    env["PYTHONIOENCODING"] = "utf-8"
-    env["PYTHONUTF8"] = "1"
-
+    # 排队等待并发槽位
+    enqueue(job_id, "[WebUI] 排队等待中（前面可能有任务）...\n")
+    with jobs_lock:
+        jobs[job_id]["status"] = "queued"
+    concurrency_semaphore.acquire()
     try:
-        process = subprocess.Popen(
-            cmd,
-            cwd=str(BASE_DIR),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            universal_newlines=True,
-            encoding="utf-8",
-            errors="replace",
-            bufsize=1,
-            env=env,
-        )
+        enqueue(job_id, "[WebUI] 获得并发槽位，开始执行...\n")
         with jobs_lock:
-            jobs[job_id]["process"] = process
+            jobs[job_id]["status"] = "running"
 
-        for line in process.stdout:
-            if line.startswith("__LOG_ARCHIVE__:"):
-                archive_path = line[len("__LOG_ARCHIVE__:"):].strip()
-                with jobs_lock:
-                    jobs[job_id]["log_archive"] = archive_path
-                enqueue(job_id, "\n[WebUI] 安装日志已归档，失败时可下载\n")
-                continue
-            enqueue(job_id, line)
+        RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
+        config_file = RUNTIME_DIR / f"{job_id}.json"
+        with open(config_file, "w", encoding="utf-8") as f:
+            json.dump(config, f, ensure_ascii=False, indent=2)
 
-        code = process.wait()
-        with jobs_lock:
-            jobs[job_id]["status"] = "success" if code == 0 else "failed"
-            jobs[job_id]["exit_code"] = code
-        enqueue(job_id, f"\n[WebUI] 任务结束，退出码: {code}\n")
-    except Exception as exc:
-        with jobs_lock:
-            jobs[job_id]["status"] = "failed"
-            jobs[job_id]["exit_code"] = -1
-        enqueue(job_id, f"\n[WebUI] 任务异常: {exc}\n")
+        port = int(config.get("SSH_PORT") or 22)
+        host = config.get("CLUSTER_IP", [""])[0] if config.get("CLUSTER_IP") else ""
+        root_pw = config.get("ROOT_PASSWORD", "")
+        password = root_pw[0] if isinstance(root_pw, list) else root_pw
+        cmd = [
+            sys.executable,
+            "-u",
+            str(BASE_DIR / "main.py"),
+            "--config",
+            str(config_file),
+            "--mode",
+            config.get("MODE", "1dn"),
+            "--port",
+            str(port),
+            "--user",
+            "root",
+            "--password",
+            password,
+        ]
+
+        if host:
+            cmd.extend(["--host", host])
+        cmd.extend(skip_flags)
+
+        enqueue(job_id, f"[WebUI] 已生成运行配置: {config_file}\n")
+
+        env = os.environ.copy()
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUTF8"] = "1"
+
+        try:
+            process = subprocess.Popen(
+                cmd,
+                cwd=str(BASE_DIR),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                universal_newlines=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+                env=env,
+            )
+            with jobs_lock:
+                jobs[job_id]["process"] = process
+
+            for line in process.stdout:
+                if line.startswith("__LOG_ARCHIVE__:"):
+                    archive_path = line[len("__LOG_ARCHIVE__:"):].strip()
+                    with jobs_lock:
+                        jobs[job_id]["log_archive"] = archive_path
+                    enqueue(job_id, "\n[WebUI] 安装日志已归档，失败时可下载\n")
+                    continue
+                enqueue(job_id, line)
+
+            code = process.wait()
+            with jobs_lock:
+                jobs[job_id]["status"] = "success" if code == 0 else "failed"
+                jobs[job_id]["exit_code"] = code
+            enqueue(job_id, f"\n[WebUI] 任务结束，退出码: {code}\n")
+        except Exception as exc:
+            with jobs_lock:
+                jobs[job_id]["status"] = "failed"
+                jobs[job_id]["exit_code"] = -1
+            enqueue(job_id, f"\n[WebUI] 任务异常: {exc}\n")
+        finally:
+            enqueue(job_id, "__JOB_DONE__")
     finally:
-        enqueue(job_id, "__JOB_DONE__")
+        concurrency_semaphore.release()
 
 
 @app.route("/")

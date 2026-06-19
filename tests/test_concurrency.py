@@ -21,3 +21,44 @@ def test_semaphore_from_config():
     assert hasattr(web_app, "_load_max_concurrency")
     n = web_app._load_max_concurrency()
     assert isinstance(n, int) and n >= 1
+
+
+def test_run_install_job_queues_when_semaphore_full(monkeypatch):
+    """信号量满时，新任务 status 停在 queued，不跑 subprocess"""
+    import web_app
+    importlib.reload(web_app)
+    for _ in range(3):
+        web_app.concurrency_semaphore.acquire()
+
+    called = {"subprocess": False}
+    def fake_popen(*a, **kw):
+        called["subprocess"] = True
+        raise AssertionError("信号量满时不应启动 subprocess")
+
+    monkeypatch.setattr(web_app.subprocess, "Popen", fake_popen)
+    import threading as _t
+    web_app.jobs_lock = _t.Lock()
+    web_app.jobs = {
+        "job-x": {
+            "queue": web_app.queue.Queue(),
+            "status": "running",
+            "exit_code": None,
+            "process": None,
+        }
+    }
+
+    import time
+    t = _t.Thread(
+        target=web_app.run_install_job,
+        args=("job-x", {"MODE": "1dn", "CLUSTER_IP": ["1.2.3.4"]}, []),
+        daemon=True,
+    )
+    t.start()
+    time.sleep(0.5)
+    assert web_app.jobs["job-x"]["status"] == "queued", "应停在 queued"
+    assert not called["subprocess"], "不应启动 subprocess"
+
+    # 清理：释放信号量让线程往下走，再标记结束避免泄漏
+    web_app.concurrency_semaphore.release()
+    web_app.jobs["job-x"]["status"] = "failed"
+    web_app.enqueue("job-x", "__JOB_DONE__")
