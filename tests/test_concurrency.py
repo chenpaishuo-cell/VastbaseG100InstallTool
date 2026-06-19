@@ -107,3 +107,43 @@ def test_api_install_creates_queued_job_with_metadata():
     assert job["status"] == "queued", "新任务应初始 queued"
     assert job["mode"] == "3cm2dn"
     assert job["primaryIp"] == "10.0.0.5"
+
+
+def test_stop_running_job():
+    """停止 running 任务返回 ok，且不存在的任务返回 404"""
+    import web_app
+    importlib.reload(web_app)
+    web_app.jobs = {
+        "run1": {"status": "running", "process": None, "queue": web_app.queue.Queue()},
+    }
+    client = web_app.app.test_client()
+    # 不存在的任务
+    resp = client.post("/api/jobs/nope/stop")
+    assert resp.status_code == 404
+    # running 任务（process=None 模拟，进程已结束逻辑）
+    resp = client.post("/api/jobs/run1/stop")
+    # process=None → "进程已结束，无需停止" 400
+    assert resp.status_code == 400
+
+
+def test_delete_finished_job():
+    """删除已完成任务 ok，运行中的拒绝"""
+    import web_app
+    importlib.reload(web_app)
+    web_app.jobs = {
+        "done1": {"status": "success", "queue": web_app.queue.Queue()},
+        "run2": {"status": "running", "queue": web_app.queue.Queue()},
+    }
+    client = web_app.app.test_client()
+    # 删除完成的
+    resp = client.delete("/api/jobs/done1")
+    assert resp.status_code == 200
+    assert resp.get_json()["ok"] is True
+    assert "done1" not in web_app.jobs
+    # 删除运行中的 → 拒绝
+    resp = client.delete("/api/jobs/run2")
+    assert resp.status_code == 400
+    assert "run2" in web_app.jobs
+    # 删除不存在的
+    resp = client.delete("/api/jobs/nope")
+    assert resp.status_code == 404

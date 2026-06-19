@@ -548,6 +548,47 @@ def api_list_jobs():
     return jsonify({"jobs": items, "maxConcurrency": _max_concurrency})
 
 
+@app.route("/api/jobs/<job_id>/stop", methods=["POST"])
+def api_stop_job(job_id):
+    """停止正在运行的安装任务（杀 subprocess）。
+
+    run_install_job 的 process.wait() 会随 subprocess 被杀而返回，
+    线程自然走到 finally release 信号量 + 标 failed，无需在此手动 release。
+    queued 任务（阻塞在 acquire）无法停止，提示等待。
+    """
+    with jobs_lock:
+        job = jobs.get(job_id)
+    if not job:
+        return jsonify({"ok": False, "message": "任务不存在"}), 404
+    status = job.get("status")
+    if status == "queued":
+        return jsonify({"ok": False, "message": "排队中的任务无法停止，请等待其开始"}), 400
+    if status != "running":
+        return jsonify({"ok": False, "message": "任务未在运行（当前状态: {}）".format(status)}), 400
+    proc = job.get("process")
+    if proc and proc.poll() is None:
+        proc.kill()
+        enqueue(job_id, "\n[WebUI] 任务已被用户停止\n")
+        return jsonify({"ok": True, "message": "已发送停止信号"})
+    return jsonify({"ok": False, "message": "进程已结束，无需停止"}), 400
+
+
+@app.route("/api/jobs/<job_id>", methods=["DELETE"])
+def api_delete_job(job_id):
+    """删除已完成（success/failed）的任务，清理任务列表积累。
+
+    运行中/排队中的任务不能删除（需先停止）。
+    """
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if not job:
+            return jsonify({"ok": False, "message": "任务不存在"}), 404
+        if job.get("status") in ("running", "queued"):
+            return jsonify({"ok": False, "message": "运行中的任务无法删除，请先停止"}), 400
+        del jobs[job_id]
+    return jsonify({"ok": True, "message": "已删除"})
+
+
 @app.route("/api/config/download", methods=["POST"])
 def api_config_download():
     config = build_runtime_config(save_uploads=False)

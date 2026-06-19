@@ -604,14 +604,41 @@ function renderTasks(payload) {
     return;
   }
   tasksListEl.innerHTML = jobs.map(function (j) {
+    // 操作按钮：running→停止；完成(success/failed)→删除；都可查看进度
+    var actions = '<a href="/logs/' + j.jobId + '" target="_blank" class="text-blue-600 underline ml-2">查看进度</a>';
+    if (j.status === "running") {
+      actions += ' <button onclick="stopTask(\'' + j.jobId + '\')" class="text-red-600 underline ml-2">停止</button>';
+    } else if (j.status === "success" || j.status === "failed") {
+      actions += ' <button onclick="deleteTask(\'' + j.jobId + '\')" class="text-gray-500 underline ml-2">删除</button>';
+    }
     return '<div class="flex items-center justify-between border-b pb-1">'
       + '<div>' + statusBadge(j.status) + ' '
       + '<span class="font-mono">' + (j.primaryIp || "?") + '</span> '
       + '<span class="text-gray-500">' + (j.mode || "") + ' · ' + elapsedText(j.createdAt) + '</span>'
       + '</div>'
-      + '<a href="/logs/' + j.jobId + '" target="_blank" class="text-blue-600 underline">查看进度</a>'
+      + '<div>' + actions + '</div>'
       + '</div>';
   }).join("");
+}
+
+async function stopTask(jobId) {
+  if (!confirm("确定停止该任务？")) return;
+  try {
+    const resp = await fetch("/api/jobs/" + jobId + "/stop", { method: "POST" });
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) alert(data.message || "停止失败");
+    refreshTasks();
+  } catch (e) { alert("停止请求失败"); }
+}
+
+async function deleteTask(jobId) {
+  if (!confirm("确定删除该任务记录？")) return;
+  try {
+    const resp = await fetch("/api/jobs/" + jobId, { method: "DELETE" });
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) alert(data.message || "删除失败");
+    refreshTasks();
+  } catch (e) { alert("删除请求失败"); }
 }
 
 async function refreshTasks() {
