@@ -1,3 +1,16 @@
+## 2.0
+date: 2026-06-19
+
+### 多并发安装（核心特性）
+- feat: 点安装后配置页保留，进度在**新标签页**查看，可立即继续配下一台（不再串行等待）
+- feat: 并发上限可配（默认 3，超限自动排队），`config/install_config.json` 的 `maxConcurrency`
+- feat: 配置页顶部加**任务列表区**（排队中/进行中/✓成功/✗失败 + 耗时 + 查看进度链接，每 3 秒轮询）
+- feat: 提交后表单**保留上次配置**，批量装多台只需改 IP/hostname 等差异项
+- feat: 新增 `GET /api/jobs` 任务列表 API（倒序 + maxConcurrency）
+- refactor: `run_install_job` 加信号量排队（queued→running 流转，最外层 finally release 防泄漏）
+
+> 后端复用 1.0.8 已有的 jobs 字典 + 每任务一线程 + per-job SSE，最小改动实现多并发。
+
 ## 1.0.8
 date: 2026-06-18
 
