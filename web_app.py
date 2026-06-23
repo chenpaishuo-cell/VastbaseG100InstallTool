@@ -232,6 +232,9 @@ def build_runtime_config(save_uploads: bool = True):
     hostnames = normalized_hostname_list(machines)
     ssh_ip_list = normalized_multi_nic_list(machines, "serviceIp")
     data_listen_ips = normalized_multi_nic_list(machines, "internalIp")
+    # 内部SSH端口：多网卡场景从 machines JSON 读第一个非空值，不填则默认=外部端口
+    internal_ssh_ports = [m.get("internalSshPort", "").strip() for m in machines if m.get("internalSshPort", "").strip()]
+    internal_ssh_port = internal_ssh_ports[0] if internal_ssh_ports else ""
 
     username = request.form.get("username", "vastbase").strip() or "vastbase"
     data_dir = request.form.get("dataDir", "/data").strip() or "/data"
@@ -245,7 +248,7 @@ def build_runtime_config(save_uploads: bool = True):
             "VIP": request.form.get("vip", "").strip(),
             "SSH_PORT": first_non_empty(ports),
             "SSH_PORTS": ports,
-            "SSH_INTERNAL_PORT": request.form.get("internalSshPort", "").strip() or first_non_empty(ports),
+            "SSH_INTERNAL_PORT": internal_ssh_port or first_non_empty(ports),
             "SSH_IP_LIST": ssh_ip_list,
             "DATA_LISTEN_IPS": data_listen_ips,
             "ROOT_PASSWORD": passwords if bool_value("asyncPassword") else first_non_empty(passwords, request.form.get("rootPassword", "")),

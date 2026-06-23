@@ -134,6 +134,8 @@ function renderMachines() {
     node.querySelector(".machine-password").value = old.rootPassword || previous[0]?.rootPassword || "Vast@2026";
     node.querySelector(".machine-service-ip").value = old.serviceIp || "";
     node.querySelector(".machine-internal-ip").value = old.internalIp || "";
+    const intSshPortEl = node.querySelector(".machine-internal-ssh-port");
+    if (intSshPortEl) intSshPortEl.value = old.internalSshPort || "";
     node.querySelector(".machine-hostname").value = old.hostname || "";
     node.querySelector(".os-line").textContent = old.os ? `${old.os} / ${old.version || "已连接"}` : "Linux / 待连接";
     node.querySelector(".os-logo").src = `/static/${osLogo(old.os)}`;
@@ -194,6 +196,7 @@ function collectMachines() {
     multiNic: card.querySelector(".machine-multi").checked,
     serviceIp: card.querySelector(".machine-service-ip").value.trim(),
     internalIp: card.querySelector(".machine-internal-ip").value.trim(),
+    internalSshPort: (card.querySelector(".machine-internal-ssh-port") || {}).value?.trim() || "",
     changeHostname: card.querySelector(".machine-change-hostname").checked,
     hostname: card.querySelector(".machine-hostname").value.trim(),
     os: card.dataset.os || "",

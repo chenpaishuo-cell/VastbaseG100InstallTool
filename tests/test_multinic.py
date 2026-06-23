@@ -19,16 +19,15 @@ def test_ssh_ports_list_in_config():
             "machines": json.dumps([
                 {"ip": "10.0.0.1", "port": "42322", "rootPassword": "x", "hostname": "n1",
                  "changeHostname": True, "multiNic": True, "serviceIp": "wan1",
-                 "internalIp": "10.0.0.1"},
+                 "internalIp": "10.0.0.1", "internalSshPort": "4422"},
                 {"ip": "10.0.0.2", "port": "42422", "rootPassword": "x", "hostname": "n2",
                  "changeHostname": True, "multiNic": True, "serviceIp": "wan2",
-                 "internalIp": "10.0.0.2"},
+                 "internalIp": "10.0.0.2", "internalSshPort": "4422"},
             ]),
             "username": "vastbase",
             "dbPassword": "P",
             "compatibility": "PostgreSQL",
             "dataDir": "/data",
-            "internalSshPort": "4422",
         },
     ):
         config = web_app.build_runtime_config(save_uploads=False)
