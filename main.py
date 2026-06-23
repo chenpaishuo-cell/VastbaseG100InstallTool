@@ -239,8 +239,18 @@ def main():
         dn_ips = cluster_ips[:max(dn_count, 1)] if dn_count else cluster_ips
 
         def connect_node(ip):
-            """创建到指定节点的 SSH 连接，复用主连接"""
-            if ip == ssh.host:
+            """创建到指定节点的 SSH 连接，复用主连接。
+
+            支持同 IP 不同端口（NAT/端口映射）：从 SSH_PORTS 列表读各节点端口，
+            IP+端口都匹配才复用主连接。
+            """
+            ssh_ports = config.get('SSH_PORTS', [])
+            try:
+                idx = cluster_ips.index(ip)
+                node_port = int(ssh_ports[idx]) if idx < len(ssh_ports) else args.port
+            except ValueError:
+                node_port = args.port
+            if ip == ssh.host and node_port == args.port:
                 return ssh
             # ROOT_PASSWORD 为 list 时按 CLUSTER_IP 索引取对应密码
             node_password = ssh_password
@@ -251,12 +261,12 @@ def main():
                 except (ValueError, IndexError):
                     pass
             node_ssh = SSHExecutor(
-                host=ip, port=args.port,
+                host=ip, port=node_port,
                 username=args.user, password=node_password
             )
             if not node_ssh.connect():
-                logger.error(f"SSH 连接失败: {ip}")
-                tool_logger.error(f"节点 SSH 连接失败（工具层）：{ip}:{args.port} user={args.user}")
+                logger.error(f"SSH 连接失败: {ip}:{node_port}")
+                tool_logger.error(f"节点 SSH 连接失败（工具层）：{ip}:{node_port} user={args.user}")
                 return None
             return node_ssh
 
