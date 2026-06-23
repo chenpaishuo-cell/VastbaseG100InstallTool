@@ -244,6 +244,8 @@ def build_runtime_config(save_uploads: bool = True):
             "NODE_NAMES": hostnames,
             "VIP": request.form.get("vip", "").strip(),
             "SSH_PORT": first_non_empty(ports),
+            "SSH_PORTS": ports,
+            "SSH_INTERNAL_PORT": request.form.get("internalSshPort", "").strip() or first_non_empty(ports),
             "SSH_IP_LIST": ssh_ip_list,
             "DATA_LISTEN_IPS": data_listen_ips,
             "ROOT_PASSWORD": passwords if bool_value("asyncPassword") else first_non_empty(passwords, request.form.get("rootPassword", "")),
@@ -345,6 +347,7 @@ def run_install_job(job_id, config, skip_flags):
             json.dump(config, f, ensure_ascii=False, indent=2)
 
         port = int(config.get("SSH_PORT") or 22)
+        ssh_ports = config.get("SSH_PORTS", [])
         host = config.get("CLUSTER_IP", [""])[0] if config.get("CLUSTER_IP") else ""
         root_pw = config.get("ROOT_PASSWORD", "")
         password = root_pw[0] if isinstance(root_pw, list) else root_pw
