@@ -80,15 +80,15 @@ def generate_xml(config: dict, mode: str) -> str:
     port = config.get('PGPORT', '5432')
     cm_server_port = config.get('CM_SERVER_PORT', '15000')
     vip = config.get('VIP', '')
-    ssh_port = config.get('SSH_PORT', '')
+    ssh_port = config.get('SSH_INTERNAL_PORT', '') or config.get('SSH_PORT', '')
     ssh_ip_list = config.get('SSH_IP_LIST', [])
     data_listen_ips = config.get('DATA_LISTEN_IPS', [])
 
-    # 多网卡：backIp 用 internalIp，sshIp 用 serviceIp
+    # 多网卡：backIp 和 sshIp 都用 internalIp（内网IP），节点间SSH走内网
     # 单网卡：backIp 用 CLUSTER_IP，不设 sshIp
     multi_nic = bool(ssh_ip_list)
     back_ips = data_listen_ips[:node_count] if multi_nic else ips[:node_count]
-    ssh_ips = ssh_ip_list[:node_count] if multi_nic else []
+    ssh_ips = back_ips[:node_count] if multi_nic else []
 
     # ===== 构建树 =====
     root = ET.Element('ROOT')
@@ -117,11 +117,11 @@ def generate_xml(config: dict, mode: str) -> str:
     _param(primary, 'backIp1', back_ips[0])
     if ssh_ips:
         _param(primary, 'sshIp1', ssh_ips[0])
+        if ssh_port:
+            _param(primary, 'sshPort', ssh_port)
 
     # CM 主
     if cm_count > 0:
-        if ssh_port:
-            _param(primary, 'sshPort', ssh_port)
         cm_ips = ','.join(back_ips[:cm_count])
         cm_hosts = ','.join(hostnames[:cm_count])
         _param(primary, 'cmsNum', '1')
@@ -157,9 +157,9 @@ def generate_xml(config: dict, mode: str) -> str:
         _param(standby, 'backIp1', back_ips[i])
         if ssh_ips:
             _param(standby, 'sshIp1', ssh_ips[i])
-        if i < cm_count:
             if ssh_port:
                 _param(standby, 'sshPort', ssh_port)
+        if i < cm_count:
             _param(standby, 'cmServerPortStandby', cm_server_port)
             _param(standby, 'cmDir', has_dir)
 
