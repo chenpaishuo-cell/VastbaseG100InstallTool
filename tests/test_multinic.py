@@ -101,3 +101,49 @@ def test_xml_single_nic_unchanged():
     }
     xml = generate_xml(config, "1dn")
     assert "sshIp1" not in xml, "单网卡不应有sshIp1"
+
+
+def test_connect_node_uses_per_node_port():
+    """_connect_node 用各节点端口，同IP不同端口不误判为主连接"""
+    from unittest.mock import MagicMock, patch
+    from stages.install import Installer
+    from core.ssh_executor import SSHExecutor
+
+    main_ssh = SSHExecutor.__new__(SSHExecutor)
+    main_ssh.host = "wan.example"
+    main_ssh.port = 42322
+    main_ssh.username = "root"
+    main_ssh.password = "pw"
+
+    inst = Installer.__new__(Installer)
+    inst.ssh = main_ssh
+    inst.logger = MagicMock()
+    inst.config = {"ROOT_PASSWORD": "pw", "CLUSTER_IP": ["wan.example", "wan.example"]}
+
+    # mock SSHExecutor to avoid real connect; return a fake that fails connect()
+    fake_ssh = MagicMock()
+    fake_ssh.connect.return_value = False
+    with patch.object(SSHExecutor, '__init__', return_value=None):
+        with patch.object(SSHExecutor, 'connect', return_value=False):
+            # 同IP但不同端口 → 不应返回主连接（会尝试创建新连接，connect失败返回None）
+            result = inst._connect_node("wan.example", port=42422)
+            assert result is not main_ssh, "同IP不同端口不应返回主连接"
+
+
+def test_connect_node_same_ip_same_port_returns_main():
+    """同IP同端口 → 返回主连接（复用）"""
+    from stages.install import Installer
+    from core.ssh_executor import SSHExecutor
+
+    main_ssh = SSHExecutor.__new__(SSHExecutor)
+    main_ssh.host = "192.168.1.1"
+    main_ssh.port = 22
+    main_ssh.username = "root"
+    main_ssh.password = "pw"
+
+    inst = Installer.__new__(Installer)
+    inst.ssh = main_ssh
+    inst.config = {"ROOT_PASSWORD": "pw"}
+
+    result = inst._connect_node("192.168.1.1", port=22)
+    assert result is main_ssh, "同IP同端口应返回主连接"

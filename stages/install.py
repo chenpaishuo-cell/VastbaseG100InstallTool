@@ -77,9 +77,13 @@ class Installer:
         from utils.xml_generator import parse_topology
         self.cm_count, self.dn_count = parse_topology(self.mode)
 
-    def _connect_node(self, ip: str):
-        """获取到指定节点的 SSH 连接（复用主连接或创建临时连接）"""
-        if ip == self.ssh.host:
+    def _connect_node(self, ip: str, port=None):
+        """获取到指定节点的 SSH 连接（复用主连接或创建临时连接）。
+
+        支持同 IP 不同端口场景（NAT/端口映射）：IP+端口都匹配才复用主连接。
+        """
+        node_port = port if port is not None else self.ssh.port
+        if ip == self.ssh.host and node_port == self.ssh.port:
             return self.ssh
         # ROOT_PASSWORD 为 list 时按 CLUSTER_IP 索引取对应密码
         password = self.ssh.password
@@ -93,12 +97,12 @@ class Installer:
                 pass
         ssh = SSHExecutor(
             host=ip,
-            port=self.ssh.port,
+            port=node_port,
             username=self.ssh.username,
             password=password
         )
         if not ssh.connect():
-            self.logger.error(f"SSH 连接失败: {ip}")
+            self.logger.error(f"SSH 连接失败: {ip}:{node_port}")
             return None
         return ssh
 
@@ -127,8 +131,10 @@ class Installer:
             return False
 
         hostnames = []
+        ssh_ports = self.config.get('SSH_PORTS', [])
         for i, ip in enumerate(cluster_ips):
-            ssh = self._connect_node(ip)
+            node_port = int(ssh_ports[i]) if i < len(ssh_ports) else None
+            ssh = self._connect_node(ip, port=node_port)
             if not ssh:
                 return False
             try:
@@ -398,9 +404,12 @@ class Installer:
             self._warn_dbuser_sudoers_failed(rule_content)
             return True
 
-        stdout, stderr, code = self.ssh.execute_sudo("visudo -c", timeout=30)
+        # visudo -c -f 只校验工具写的 vastbase 规则文件，不受客户预存的其他 sudoers.d 文件
+        # （如 fuda 等，可能权限不对）影响。visudo -c（无-f）检查全部文件，客户预存文件
+        # 权限问题会导致整体失败，误判工具的规则有问题（实际规则 parsed OK）。
+        stdout, stderr, code = self.ssh.execute_sudo("visudo -c -f {}".format(rule_file), timeout=30)
         if code != 0:
-            self.logger.error("sudoers 配置校验失败")
+            self.logger.error("sudoers 配置校验失败: {}".format(stderr.strip()[:200]))
             self._restore_dbuser_sudoers(include_exists, backup_sudoers, backup_rule, sudoers_file, rule_file)
             self._warn_dbuser_sudoers_failed(rule_content)
             return True
@@ -722,7 +731,7 @@ REF_PREFIX="{ref_prefix}"
                 or self.config.get('PKG_ECOSYSTEM') == 'deb'
             ),
             skip_user_trust=self.config.get('PKG_ECOSYSTEM') == 'deb',
-            timeout=600
+            timeout=1800
         )
 
         if code != 0:
