@@ -453,6 +453,8 @@ def main():
                     try:
                         if not post.configure_database_params():
                             logger.warning("数据库参数配置失败")
+                        else:
+                            logger.info("数据库参数配置: 成功")
                     finally:
                         post.close()
 
@@ -462,6 +464,8 @@ def main():
                 try:
                     if not post.configure_vbadmin_password():
                         logger.warning("vbadmin 密码配置失败")
+                    else:
+                        logger.info("vbadmin 密码配置: 成功")
                 finally:
                     post.close()
             else:

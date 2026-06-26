@@ -27,6 +27,7 @@ class PostInstall:
         self.config = config
         self.cmd = CommandRunner(ssh_executor)
         self.logger = get_logger()
+        self.results = {}  # 装后配置各步骤结果（成功/失败/异常）
         self.file_transfer = FileTransfer(ssh_executor, config.get('_PROJECT_ROOT', ''))
 
         # 从配置中提取常用变量
@@ -585,10 +586,21 @@ WantedBy=multi-user.target
         for step_name, step_func in steps:
             self.logger.info(f"========== {step_name} ==========")
             try:
-                if not step_func():
+                if step_func():
+                    self.results[step_name] = "成功"
+                else:
+                    self.results[step_name] = "失败"
                     self.logger.warning(f"{step_name} 失败")
             except Exception as e:
+                self.results[step_name] = "异常"
                 self.logger.error(f"{step_name} 异常: {e}")
+
+        # 汇总输出
+        self.logger.info("=" * 50)
+        self.logger.info("装后配置结果:")
+        for name, result in self.results.items():
+            self.logger.info(f"  {name}: {result}")
+        self.logger.info("=" * 50)
 
         return True
 
