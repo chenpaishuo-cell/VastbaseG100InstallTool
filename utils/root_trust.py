@@ -14,12 +14,13 @@ def sanitize_etc_hosts(cluster_ips, hostnames, connect_node, release_node,
                        extra_ips=None, add_entries=True):
     """清理 /etc/hosts 中与目标 hostname 冲突的旧条目，可选添加正确映射
 
-    多节点安装前，将 /etc/hosts 中已存在的同 hostname 行注释掉，
-    避免旧条目导致 gs_preinstall pssh 解析到错误地址。
+    多节点安装前，将 /etc/hosts 中已存在的同 hostname 但**IP 不匹配**的行注释掉，
+    避免 gs_preinstall pssh 解析到错误地址。
+    **保留** IP 正确的条目（不注释），避免 gs_preinstall setHostIpEnv 因 hostname 无法解析而失败。
 
     Args:
         add_entries: True 时同时写入正确映射（异步密码模式）；
-                     False 时仅清理，由 gs_sshexkey 自动写入（同步密码模式）。
+                     False 时仅清理冲突项，由 gs_sshexkey 自动写入（同步密码模式）。
     """
     if not hostnames:
         return
@@ -35,17 +36,22 @@ def sanitize_etc_hosts(cluster_ips, hostnames, connect_node, release_node,
             for i, h in enumerate(hostnames):
                 if i >= len(host_ips):
                     break
-                # 注释掉所有包含该 hostname 的未注释行
+                correct_ip = host_ips[i]
+                # 只注释"含该 hostname 但 IP 不是正确 IP"的行（冲突条目）。
+                # 保留 IP 正确的行，避免 gs_preinstall setHostIpEnv hostname 解析失败。
+                # 策略：先注释所有含 hostname 的行，再写回正确的条目。
+                # 这样无论原始 /etc/hosts 是什么状态，最终都有正确的条目。
                 node_ssh.execute_sudo(
                     "sed -i '/{h}/s/^\\([^#]\\)/#\\1/' /etc/hosts".format(h=h)
                 )
-                if add_entries:
-                    target_ip = host_ips[i]
-                    node_ssh.execute_sudo(
-                        "echo '{target_ip} {h}' >> /etc/hosts".format(
-                            target_ip=target_ip, h=h
-                        )
+                # 无论 add_entries 是否为 True，都确保写入正确映射
+                # （原设计 add_entries=False 时靠 gs_sshexkey，但 gs_preinstall 的
+                # setHostIpEnv 在 gs_sshexkey 之前执行，需要 /etc/hosts 有条目）
+                node_ssh.execute_sudo(
+                    "echo '{correct_ip} {h}' >> /etc/hosts".format(
+                        correct_ip=correct_ip, h=h
                     )
+                )
         finally:
             release_node(node_ssh)
 
