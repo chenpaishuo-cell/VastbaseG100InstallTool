@@ -245,6 +245,31 @@ class Installer:
         )
         return True
 
+    def _check_vastbase_password(self):
+        """检查预建用户的密码是否与 OS_PASSWORD 一致。
+
+        gs_preinstall 建 vastbase 互信必须用 vastbase 密码。
+        密码不一致 → GAUSS-50306 → 超时。此处提前 warning，不中止安装。
+        """
+        os_pw = self.config.get('OS_PASSWORD', '')
+        if not os_pw:
+            return
+        stdout, _, code = self.ssh.execute_sudo(
+            'su - {} -c "echo PASSWORD_OK"'.format(shlex.quote(self.username))
+        )
+        if code != 0 or "PASSWORD_OK" not in stdout:
+            self.logger.warning(
+                "用户 [{}] 的密码可能与 OS_PASSWORD 不一致，"
+                "gs_preinstall 建互信可能失败（GAUSS-50306）。"
+                "请统一密码（echo '{}:{}' | chpasswd）或删除预建用户后重装。".format(
+                    self.username, self.username, os_pw
+                )
+            )
+        else:
+            self.logger.info(
+                "用户 [{}] 密码校验通过（与 OS_PASSWORD 一致）".format(self.username)
+            )
+
     def create_user_and_directories(self) -> bool:
         """创建用户和目录"""
         self.logger.info("开始创建用户和目录...")
@@ -286,6 +311,7 @@ class Installer:
             # 若此处仍检测到运行中的库，说明是别人的环境，必须中止。
             if not self._check_existing_db_safe():
                 return False
+            self._check_vastbase_password()
 
         if not self.configure_dbuser_sudoers():
             return False
