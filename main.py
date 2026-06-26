@@ -542,6 +542,13 @@ def main():
             logger.info(f"安装完成 (模式: {args.mode})")
             logger.info("=" * 60)
 
+            # 始终收集远程安装日志到本地（不管成功失败）
+            if ssh and args.mode != 'uninstall':
+                try:
+                    collect_failed_logs(ssh, config, project_root, config_path=args.config)
+                except Exception as e:
+                    logger.warning(f"安装日志收集失败: {e}")
+
     except Exception as e:
         if ssh and args.mode != 'uninstall' and not log_archive_collected:
             try:
