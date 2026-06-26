@@ -134,6 +134,27 @@ class PostInstall:
 
         if code != 0:
             self.logger.warning("数据库重启失败(rc={}): {}".format(code, stderr.strip()))
+
+        # 重启后等待数据库就绪（restart 可能因 OOM/资源紧张导致 start 短暂失败，
+        # 数据库会自动恢复。循环检查 vsql 连通性，确保后续 vbadmin/precheck 能连上）
+        import time as _time
+        self.logger.info("等待数据库就绪...")
+        ready = False
+        for attempt in range(6):
+            _time.sleep(10)
+            _, _, rc = self.dbuser_ssh.execute(
+                "source ~/.Vastbase 2>/dev/null && vsql -d vastbase -p {} "
+                "-c 'select 1' >/dev/null 2>&1 && echo READY".format(
+                    self.config.get('PGPORT', '5432')),
+                timeout=15,
+            )
+            if rc == 0:
+                self.logger.info("数据库已就绪（{}秒后）".format((attempt + 1) * 10))
+                ready = True
+                break
+            self.logger.info("数据库未就绪，{}0秒后重试({}/6)...".format(attempt + 1, attempt + 1))
+        if not ready:
+            self.logger.warning("数据库重启后 60 秒仍未就绪，后续操作可能失败")
         else:
             self.logger.info("数据库重启完成")
 

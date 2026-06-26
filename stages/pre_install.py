@@ -44,13 +44,19 @@ class PreInstall:
         }
     
     def disable_firewalld(self) -> bool:
-        """关闭防火墙（firewalld / ufw）"""
+        """关闭防火墙（firewalld / ufw + iptables 残留清理）"""
         self.logger.info("开始配置防火墙...")
 
         found = False
 
-        # 检查 firewalld
+        # 检查 firewalld（多种检测方式，兼容 Kylin 等）
         stdout, stderr, code = self.ssh.execute("command -v firewall-cmd")
+        if code != 0:
+            # 某些系统 firewall-cmd 不在 PATH，但 firewalld 服务存在
+            stdout2, _, code2 = self.ssh.execute("systemctl list-unit-files | grep firewalld")
+            if code2 == 0 and "firewalld" in stdout2:
+                code = 0  # 按找到处理
+
         if code == 0:
             found = True
             stdout, stderr, code = self.ssh.execute("systemctl is-active firewalld")
@@ -72,8 +78,15 @@ class PreInstall:
             else:
                 self.logger.info("ufw 未启用，无需操作")
 
+        # 清理 iptables 残留规则（Docker/旧配置可能留下阻断规则）
+        self.ssh.execute_sudo("iptables -F 2>/dev/null || true")
+        self.ssh.execute_sudo("iptables -X 2>/dev/null || true")
+        self.ssh.execute_sudo("iptables -P INPUT ACCEPT 2>/dev/null || true")
+        self.ssh.execute_sudo("iptables -P FORWARD ACCEPT 2>/dev/null || true")
+        self.logger.info("iptables 规则已清理")
+
         if not found:
-            self.logger.warning("未检测到 firewalld 或 ufw，跳过防火墙配置")
+            self.logger.warning("未检测到 firewalld 或 ufw，但已清理 iptables 规则")
 
         self.results['firewalld'] = True
         return True

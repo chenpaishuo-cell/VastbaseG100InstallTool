@@ -801,6 +801,7 @@ source {vastbase_rc}
         
         vastbase_content = f'''{env_start}
 export LANG=en_US.UTF-8
+export PGUSER={self.username}
 {env_end}
 '''
         cmd = f"cat >> {vastbase_rc} << 'EOF'\n{vastbase_content}\nEOF"
