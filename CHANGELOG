@@ -1,3 +1,29 @@
+## 2.0.1
+date: 2026-06-27
+
+### BUG 修复（8个，全部经客户现场+三台RHEL7.8集群实测验证）
+- fix: gs_preinstall timeout 600→1800（3节点集群超时）
+- fix: sudoers visudo -c -f（只校验工具写的文件，不受客户其他sudoers.d文件干扰）
+- fix: SSH IncompatiblePeer（cryptography<39纯C + IncompatiblePeer时提示ECDSA key）
+- fix: 多网卡/多端口完整支持（_connect_node IP+端口判断 + SSH_PORTS列表 + XML sshPort所有节点 + 内部SSH端口字段）
+- fix: Phase 0.6 /etc/hosts 注释旧条目后始终写回正确映射（修gs_preinstall setHostIpEnv失败）
+- fix: PostInstall pgport AttributeError崩溃（self.pgport→config.get）
+- fix: 环境变量缺PGUSER（.Vastbase加export PGUSER=<username>）
+- fix: 防火墙关闭不彻底（加iptables清理 + Kylin兼容检测）
+
+### 新功能（3个）
+- feat: 预建vastbase密码检查+提示（SSH登录验证，不一致时warning，不中止安装）
+- feat: 安装日志始终拉本地（成功也拉，不只失败时）
+- feat: 装后配置失败项汇总（PostInstall results字典+汇总表输出）
+
+### 其他改动（bugfix2含）
+- fix: dbuser改root+su执行（消除vastbase密码依赖）
+- fix: cleanup清隐藏文件.Vastbase + 按端口杀进程
+- fix: IncompatiblePeer诊断+ECDSA建议提示到tool.log
+- refactor: 重启后等待数据库就绪（循环vsql检查，最多60秒）
+- fix: 密码检查改用SSH登录验证（root su不需密码导致原检查无效）
+- fix: release.sh加packages排除（不打包现场上传的安装包）
+
 ## 2.0
 date: 2026-06-19
 
