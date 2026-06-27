@@ -250,22 +250,27 @@ class Installer:
 
         gs_preinstall 建 vastbase 互信必须用 vastbase 密码。
         密码不一致 → GAUSS-50306 → 超时。此处提前 warning，不中止安装。
+
+        注意：不能用 root su 验证（root su 不需要密码，永远通过）。
+        必须用 SSH 登录验证（paramiko 以 vastbase+OS_PASSWORD 连）。
         """
         os_pw = self.config.get('OS_PASSWORD', '')
         if not os_pw:
             return
-        stdout, _, code = self.ssh.execute_sudo(
-            'su - {} -c "echo PASSWORD_OK"'.format(shlex.quote(self.username))
+        test_ssh = SSHExecutor(
+            host=self.ssh.host, port=self.ssh.port,
+            username=self.username, password=os_pw, timeout=10,
         )
-        if code != 0 or "PASSWORD_OK" not in stdout:
+        if not test_ssh.connect():
             self.logger.warning(
-                "用户 [{}] 的密码可能与 OS_PASSWORD 不一致，"
+                "用户 [{}] 的密码可能与 OS_PASSWORD 不一致（SSH 登录失败），"
                 "gs_preinstall 建互信可能失败（GAUSS-50306）。"
                 "请统一密码（echo '{}:{}' | chpasswd）或删除预建用户后重装。".format(
                     self.username, self.username, os_pw
                 )
             )
         else:
+            test_ssh.disconnect()
             self.logger.info(
                 "用户 [{}] 密码校验通过（与 OS_PASSWORD 一致）".format(self.username)
             )
