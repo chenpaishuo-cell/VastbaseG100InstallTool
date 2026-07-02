@@ -547,13 +547,22 @@ class Installer:
         """
         解压安装包（HAS+普通包模式）
         本地发包架构：本地检查 -> SFTP上传 -> 远程解压
+
+        1dn 模式（cm_count=0）无 CM，不需要 HAS 包，跳过 HAS 相关步骤。
         """
         self.logger.info("开始解压安装包...")
 
         # 1. 检查本地 packages 目录
-        if not self.package_normal or not self.package_has:
-            self.logger.error("未配置安装包路径")
+        if not self.package_normal:
+            self.logger.error("未配置主安装包路径")
             return False
+        # HAS 包仅集群模式（cm_count>0）需要
+        need_has = self.cm_count > 0
+        if need_has and not self.package_has:
+            self.logger.error("集群模式需要 HAS 包但未配置")
+            return False
+        if not need_has:
+            self.logger.info("单机模式（1dn），跳过 HAS 包")
 
         # 幂等性检查：远程已完整解压则跳过上传与解压
         if self._packages_already_extracted():
@@ -561,17 +570,18 @@ class Installer:
                 "检测到远程已存在完整解压的安装包，跳过上传与解压"
             )
             return True
-        
+
         # 2. 检查本地文件是否存在
         self.logger.info(f"检查本地安装包: {self.package_normal}")
         if not self.file_transfer.check_local_file(self.package_normal):
             self.logger.error(f"本地安装包不存在: {self.package_normal}")
             return False
-        
-        self.logger.info(f"检查本地安装包: {self.package_has}")
-        if not self.file_transfer.check_local_file(self.package_has):
-            self.logger.error(f"本地安装包不存在: {self.package_has}")
-            return False
+
+        if need_has:
+            self.logger.info(f"检查本地安装包: {self.package_has}")
+            if not self.file_transfer.check_local_file(self.package_has):
+                self.logger.error(f"本地安装包不存在: {self.package_has}")
+                return False
         
         # 3. 创建远程目标目录
         self.cmd.mkdir(self.soft_site, sudo=True)
@@ -583,24 +593,25 @@ class Installer:
         
         # 4. SFTP上传安装包
         self.logger.info("上传安装包到目标机器...")
-        
-        has_filename = os.path.basename(self.package_has)
+
         normal_filename = os.path.basename(self.package_normal)
-        
-        # 上传 HAS 包
-        self.logger.info(f"上传 HAS 包: {self.package_has}")
-        success, message = self.file_transfer.upload(self.package_has, f"{self.soft_site}/{has_filename}")
-        if not success:
-            self.logger.error(f"HAS 包上传失败: {message}")
-            return False
-        
+
+        # 上传 HAS 包（仅集群模式）
+        if need_has:
+            has_filename = os.path.basename(self.package_has)
+            self.logger.info(f"上传 HAS 包: {self.package_has}")
+            success, message = self.file_transfer.upload(self.package_has, f"{self.soft_site}/{has_filename}")
+            if not success:
+                self.logger.error(f"HAS 包上传失败: {message}")
+                return False
+
         # 上传普通包
         self.logger.info(f"上传普通包: {self.package_normal}")
         success, message = self.file_transfer.upload(self.package_normal, f"{self.soft_site}/{normal_filename}")
         if not success:
             self.logger.error(f"普通包上传失败: {message}")
             return False
-        
+
         # 5. 远程解压
         self.logger.info("解压外层安装包...")
         if not self._run_sudo_step(
@@ -609,7 +620,7 @@ class Installer:
             timeout=120,
         ):
             return False
-        
+
         self.logger.info("解压内层 Vastbase 包...")
         if not self._run_sudo_step(
             "解压内层 Vastbase 包",
@@ -617,25 +628,27 @@ class Installer:
             timeout=120,
         ):
             return False
-        
-        self.logger.info("解压 HAS 包...")
-        if not self._run_sudo_step(
-            "解压 HAS 包",
-            f"bash -c 'cd {self.soft_site} && tar -zxf ./*HAS-G100*.tar.gz -C vastbase-installer/'",
-            timeout=60,
-        ):
-            return False
-        
-        self.logger.info("解压内层 HAS 包...")
-        if not self._run_sudo_step(
-            "解压内层 HAS 包",
-            f"bash -c 'cd {self.soft_site} && tar -zxf ./vastbase-installer/Vastbase-HAS*.tar.gz -C vastbase-installer/'",
-            timeout=60,
-        ):
-            return False
-        
-        # 清理重复文件
-        self.ssh.execute_sudo(f"rm -f {self.soft_site}/vastbase-installer/Vastbase-HAS*64bit.*")
+
+        # 解压 HAS 包（仅集群模式）
+        if need_has:
+            self.logger.info("解压 HAS 包...")
+            if not self._run_sudo_step(
+                "解压 HAS 包",
+                f"bash -c 'cd {self.soft_site} && tar -zxf ./*HAS-G100*.tar.gz -C vastbase-installer/'",
+                timeout=60,
+            ):
+                return False
+
+            self.logger.info("解压内层 HAS 包...")
+            if not self._run_sudo_step(
+                "解压内层 HAS 包",
+                f"bash -c 'cd {self.soft_site} && tar -zxf ./vastbase-installer/Vastbase-HAS*.tar.gz -C vastbase-installer/'",
+                timeout=60,
+            ):
+                return False
+
+            # 清理重复文件
+            self.ssh.execute_sudo(f"rm -f {self.soft_site}/vastbase-installer/Vastbase-HAS*64bit.*")
         
         # 重命名文件并解压 OM 包
         self.logger.info("重命名安装文件并解压 OM 包...")
