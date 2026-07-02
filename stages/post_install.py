@@ -36,6 +36,32 @@ class PostInstall:
         self.backup_dir = config.get('BACKUP_DIR', '/backup/vastbase')
         from utils.xml_generator import parse_topology
         self.cm_count, self.dn_count = parse_topology(config.get('MODE', '1dn'))
+        # 探测实际 PGDATA（兼容正常安装 {DATA_DIR}/vastdata 和手动安装 DATA_DIR 直接含 postgresql.conf）
+        self.pgdata = self._detect_pgdata()
+
+    def _detect_pgdata(self):
+        """探测实际 PGDATA 路径（Linux 路径，必须用正斜杠拼接）。
+
+        正常工具安装：{DATA_DIR}/vastdata/postgresql.conf 存在 → {DATA_DIR}/vastdata
+        手动安装/特殊路径：{DATA_DIR}/postgresql.conf 直接存在 → {DATA_DIR}
+        都找不到：回退 {DATA_DIR}/vastdata（保持旧行为）
+        """
+        base = self.data_dir.rstrip("/")
+        vastdata_sub = base + "/vastdata"
+        candidates = [vastdata_sub, base]
+        for candidate in candidates:
+            _, _, code = self.ssh.execute('test -f "{}/postgresql.conf"'.format(candidate))
+            if code == 0:
+                if candidate != vastdata_sub:
+                    self.logger.info(
+                        "PGDATA 探测：{}（DATA_DIR 直接含 postgresql.conf，"
+                        "非标准 {}/vastdata 结构）".format(candidate, base)
+                    )
+                return candidate
+        self.logger.warning(
+            "PGDATA 探测：未找到 postgresql.conf，回退 {}".format(vastdata_sub)
+        )
+        return vastdata_sub
 
         # 建立 dbuser SSH 会话（gs_preinstall 后优先密钥认证，回退密码认证）
         self.dbuser_ssh = connect_dbuser(ssh_executor, self.username, config, self.logger)
@@ -123,7 +149,7 @@ class PostInstall:
         # 重启数据库以应用参数
         self.logger.info("重启数据库以应用参数...")
         if self.dn_count <= 1:
-            restart_cmd = "source ~/.Vastbase && vb_ctl -D {}/vastdata restart".format(self.data_dir)
+            restart_cmd = "source ~/.Vastbase && vb_ctl -D {} restart".format(self.pgdata)
         else:
             restart_cmd = "source ~/.Vastbase && gs_om -t restart"
         stdout, stderr, code = self.dbuser_ssh.execute(restart_cmd, timeout=300)
@@ -177,8 +203,8 @@ class PostInstall:
         """
         self.logger.info("开始配置统计数据目录...")
 
-        # 创建 tmpfs 挂载点
-        stats_dir = f"{self.data_dir}/stats_temp"
+        # 创建 tmpfs 挂载点（基于 PGDATA 而非 DATA_DIR）
+        stats_dir = f"{self.pgdata}/stats_temp"
         self.cmd.mkdir(stats_dir, sudo=True)
         self.cmd.chown(stats_dir, self.username, self.username, sudo=True)
 
@@ -193,8 +219,8 @@ class PostInstall:
         # 挂载 tmpfs
         self.ssh.execute_sudo(f"mount {stats_dir}")
 
-        # gs_guc reload（依赖本地 tmpfs 已就绪，用 -D 而非 -N all -I all）
-        pgdata = f"{self.data_dir}/vastdata"
+        # gs_guc reload（用探测到的 PGDATA）
+        pgdata = self.pgdata
         stdout, stderr, code = self.dbuser_ssh.execute(
             f"source ~/.Vastbase && gs_guc reload -D {pgdata} "
             f"-c \"stats_temp_directory='{stats_dir}/pg_stat_tmp'\"",
@@ -226,7 +252,7 @@ class PostInstall:
         mem_total_kb = stdout.strip() or "33554432"
 
         ld_path = f"{home_site}/lib:{home_site}/jre/lib/{jre_arch}:{home_site}/jre/lib/{jre_arch}/server"
-        vastdata = f"{data_dir}/vastdata"
+        vastdata = self.pgdata
 
         service_content = f"""[Unit]
 Description=Vastbase G100 server
@@ -471,7 +497,7 @@ WantedBy=multi-user.target
         5. query 确认主已恢复
         """
         self.logger.info("开始集群主备切换测试...")
-        dn_data = f"{self.data_dir}/vastdata"
+        dn_data = self.pgdata
 
         def _query_primary():
             """解析当前 Datanode Primary 节点的 IP。

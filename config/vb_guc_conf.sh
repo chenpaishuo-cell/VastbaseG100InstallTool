@@ -1,8 +1,18 @@
 #!/bin/bash
 # 数据库参数配置脚本
 
+# 探测实际 PGDATA（兼容正常安装 {DATA_DIR}/vastdata 和手动安装 DATA_DIR 直接含 postgresql.conf）
+detect_pgdata() {
+    local pgdata="{{DATA_DIR}}/vastdata"
+    if [ ! -f "${pgdata}/postgresql.conf" ] && [ -f "{{DATA_DIR}}/postgresql.conf" ]; then
+        pgdata="{{DATA_DIR}}"
+    fi
+    echo "$pgdata"
+}
+PGDATA=$(detect_pgdata)
+
 # 备份 postgresql.conf
-cp {{DATA_DIR}}/vastdata/postgresql.conf {{DATA_DIR}}/vastdata/postgresql.conf.$(date +"%Y%m%d")
+cp "${PGDATA}/postgresql.conf" "${PGDATA}/postgresql.conf.$(date +"%Y%m%d")"
 
 function SecureAccess(){
     vb_guc set -I all -N all -c "listen_addresses = '*'"

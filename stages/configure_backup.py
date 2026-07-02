@@ -157,7 +157,17 @@ class ConfigureBackup:
         backup_cfg = config.get('BACKUP', {})
         self.backup_root = config.get('BACKUP_DIR', '/backup')
         self.backup_dir = f"{self.backup_root}/backup"
-        self.vastdata_path = f"{self.data_dir}/vastdata"
+        # 探测实际 PGDATA（兼容手动安装/非标准路径，Linux 路径用正斜杠）
+        _base = self.data_dir.rstrip("/")
+        _vastdata = _base + "/vastdata"
+        self.vastdata_path = _vastdata  # 默认
+        for _c in [_vastdata, _base]:
+            _, _, rc = ssh_executor.execute('test -f "{}/postgresql.conf"'.format(_c))
+            if rc == 0:
+                self.vastdata_path = _c
+                if _c != _vastdata:
+                    self.logger.info("PGDATA 探测：{}（非标准 {}/vastdata）".format(_c, _base))
+                break
         self.instance_name = backup_cfg.get('instance', 'BACKUP')
         self.backup_log_path = backup_cfg.get('logDir', f'/home/{self.username}/vbbackup')
         self.backup_log = f"{self.backup_log_path}/backup.log"
