@@ -31,7 +31,6 @@ function WAL(){
     vb_guc set -I all -N all -c "xloginsert_locks=8"
     vb_guc set -I all -N all -c "advance_xlog_file_num=10"
     vb_guc set -N all -I all -c "archive_mode=on"
-    vb_guc set -N all -I all -c "archive_dest='{{BACKUP_DIR}}/archive_wals/'"
 }
 
 function replicationAndSlots(){

@@ -66,6 +66,12 @@ def test_resource_parsers_handle_online_cpu_and_meminfo():
     assert parse_memory_gb("MemTotal:       32878656 kB\n") == 31
 
 
+def test_index_has_guc_editor_button():
+    response = app.test_client().get("/")
+    html = response.data.decode("utf-8")
+    assert 'href="/guc-editor' in html or 'id="gucEditorBtn"' in html
+
+
 def test_config_download_preserves_hostname_slots_for_partial_changes():
     payload = {
         "mode": "2cm2dn",

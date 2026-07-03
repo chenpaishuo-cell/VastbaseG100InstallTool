@@ -293,7 +293,10 @@ def build_runtime_config(save_uploads: bool = True):
                 "standardParams": bool_value("postStandardParams"),
                 "statsDir": bool_value("postStatsDir"),
                 "oswatch": bool_value("postOswatch"),
+                "vbtool": bool_value("postVbtool"),
+                "logCleanup": bool_value("postLogCleanup"),
                 "systemd": bool_value("postSystemd"),
+                "vbadmin": bool_value("postVbadmin"),
                 "backup": bool_value("flowBackup"),
                 "osPatches": form_list("osPatches"),
                 "strictDeps": bool_value("strictDeps"),
@@ -355,9 +358,7 @@ def run_install_job(job_id, config, skip_flags):
         root_pw = config.get("ROOT_PASSWORD", "")
         password = root_pw[0] if isinstance(root_pw, list) else root_pw
         cmd = [
-            sys.executable,
-            "-u",
-            str(BASE_DIR / "main.py"),
+        str(BASE_DIR / "main.exe"),
             "--config",
             str(config_file),
             "--mode",
@@ -492,6 +493,94 @@ def api_guc_scripts():
     config_dir = BASE_DIR / "config"
     scripts = sorted(str(p.relative_to(BASE_DIR)).replace("\\", "/") for p in config_dir.glob("*.sh"))
     return jsonify({"ok": True, "scripts": scripts})
+
+
+from utils.guc_parser import parse_script_full, render_full_script
+
+
+@app.route("/api/guc-editor")
+def api_guc_editor_get():
+    script = request.args.get("script", "").strip()
+    # 路径校验：必须 config/*.sh，防穿越
+    if not script or ".." in script or not script.startswith("config/") or not script.endswith(".sh"):
+        return jsonify({"ok": False, "message": "非法脚本路径"}), 400
+    abs_path = BASE_DIR / script
+    if not abs_path.exists():
+        return jsonify({"ok": False, "message": "脚本不存在: {}".format(script)}), 404
+    text = abs_path.read_text(encoding="utf-8")
+    doc = parse_script_full(text)
+    # 按 group 聚合 cmd 行
+    groups_map = {}
+    order = []
+    for ln in doc:
+        if ln["type"] != "cmd":
+            continue
+        g = ln["group"] or "未分组"
+        if g not in groups_map:
+            groups_map[g] = []
+            order.append(g)
+        groups_map[g].append({
+            "key": ln["key"], "value": ln["value"], "is_hba": ln["is_hba"],
+        })
+    groups = [{"name": g, "items": groups_map[g]} for g in order]
+    return jsonify({"ok": True, "base": script, "groups": groups})
+
+
+import re
+
+_NAME_RE = re.compile(r"^[a-zA-Z0-9_]+$")
+
+
+@app.route("/api/guc-editor/save", methods=["POST"])
+def api_guc_editor_save():
+    payload = request.get_json(silent=True) or {}
+    base_script = (payload.get("base_script") or "").strip()
+    new_name = (payload.get("new_name") or "").strip()
+    items = payload.get("items") or []
+
+    if (not base_script or ".." in base_script
+            or not base_script.startswith("config/")
+            or not base_script.endswith(".sh")):
+        return jsonify({"ok": False, "message": "非法基础脚本路径"}), 400
+    if not _NAME_RE.match(new_name):
+        return jsonify({"ok": False, "message": "新脚本名只能含字母数字下划线"}), 400
+
+    base_abs = BASE_DIR / base_script
+    if not base_abs.exists():
+        return jsonify({"ok": False, "message": "基础脚本不存在"}), 404
+
+    doc = parse_script_full(base_abs.read_text(encoding="utf-8"))
+    # 用 items 覆盖（按 key 匹配；pg_hba 用 is_hba 标识）
+    overrides = {}
+    for it in items:
+        if it.get("is_hba"):
+            overrides[("__hba__", "pg_hba")] = it.get("value", "")
+        else:
+            overrides[("__kv__", it["key"])] = it.get("value", "")
+    for ln in doc:
+        if ln["type"] != "cmd":
+            continue
+        if ln["is_hba"]:
+            new_val = overrides.get(("__hba__", "pg_hba"))
+            if new_val is not None:
+                ln["value"] = new_val
+        else:
+            new_val = overrides.get(("__kv__", ln["key"]))
+            if new_val is not None:
+                ln["value"] = new_val
+
+    new_rel = "config/vb_guc_conf_{}.sh".format(new_name)
+    new_abs = BASE_DIR / new_rel
+    if new_abs.exists():
+        return jsonify({"ok": False, "message": "脚本已存在: {}".format(new_rel)}), 409
+    new_abs.write_text(render_full_script(doc), encoding="utf-8")
+    return jsonify({"ok": True, "script_path": new_rel})
+
+
+@app.route("/guc-editor")
+def guc_editor_page():
+    script = request.args.get("script", "config/vb_guc_conf.sh").strip()
+    return render_template("guc_editor.html", base_script=script)
 
 
 @app.route("/api/install", methods=["POST"])

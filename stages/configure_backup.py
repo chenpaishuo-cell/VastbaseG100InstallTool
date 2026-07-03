@@ -391,28 +391,19 @@ class ConfigureBackup:
         script_path = f"{self.backup_log_path}/vb_backup.sh"
         crontab_entry = f"0 1 * * * sh {script_path} >> {self.crontab_log} 2>&1"
 
-        # DN 日志清理：删除 90 天前的 postgresql 压缩日志，避免 pg_log 膨胀。
-        # 日志路径随 DATA_DIR（默认 /data），vblogs 在 {DATA_DIR}/vblogs 下。
-        dn_log_clean = (
-            f"0 1 * * * find {self.data_dir}/vblogs/vastbase/pg_log/dn*/ "
-            f"-maxdepth 1 -name \"postgresql*.log.gz\" -mtime +90 -exec rm -f {{}} \\; "
-            f">> {self.crontab_log} 2>&1"
-        )
-
         # root 用 crontab -u 操作 vastbase 的 crontab（不经 su，here-doc 直接经 root 连接最可靠）
         u = self.username
         stdout, _, _ = self.ssh.execute(f"crontab -u {u} -l 2>/dev/null")
         existing = stdout
 
-        # 幂等：已有对应条目则跳过，缺失才追加
+        # 幂等：已有备份脚本条目则跳过，缺失才追加。
+        # 注：DN 日志清理 crontab 已迁移到 PostInstall.configure_log_cleanup（装后处理）
         new_entries = []
         if "vb_backup.sh" not in existing:
             new_entries.append(crontab_entry)
-        if "postgresql*.log.gz" not in existing:
-            new_entries.append(dn_log_clean)
 
         if not new_entries:
-            self.logger.info("备份 crontab 已存在（含 DN 日志清理），跳过")
+            self.logger.info("备份 crontab 已存在，跳过")
             return True
 
         # 用 here-doc 把"已有 crontab + 新条目"整体喂给 crontab（root 连接直接发，不经 su）
@@ -421,7 +412,7 @@ class ConfigureBackup:
             f"(crontab -u {u} -l 2>/dev/null; cat <<'CRON_EOF'\n{new_block}\nCRON_EOF\n) | crontab -u {u} -"
         )
         self.ssh.execute(install_cmd)
-        self.logger.info(f"备份 crontab 已添加 {len(new_entries)} 条 (备份每天01:00 + DN日志清理)")
+        self.logger.info("备份 crontab 已添加（备份每天01:00）")
         return True
 
     def show_backup_result(self) -> bool:

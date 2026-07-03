@@ -72,11 +72,35 @@ class SSHExecutor:
             # 延迟导入避免循环依赖（utils.logger 不依赖 core）
             try:
                 from utils.logger import get_tool_logger
-                # paramiko 的异常类型本身就能定性：AuthenticationException=密码错，
-                # socket.timeout/gaierror=网络/超时，等。
+                # 诊断：cryptography 加载状态 + paramiko 支持的 host key 算法
+                diag = []
+                try:
+                    import cryptography
+                    diag.append("cryptography={} OK".format(getattr(cryptography, '__version__', '?')))
+                except Exception as ce:
+                    diag.append("cryptography IMPORT FAILED: {}".format(ce))
+                try:
+                    from paramiko.transport import Transport
+                    factory = getattr(Transport, '_server_key_factory', None)
+                    if factory:
+                        diag.append("paramiko支持的host key: {}".format(list(factory.keys())))
+                    else:
+                        diag.append("paramiko _server_key_factory 为空（可能cryptography未加载导致所有key class import失败）")
+                except Exception as te:
+                    diag.append("paramiko transport检查失败: {}".format(te))
+                # IncompatiblePeer 特诊：服务器 OpenSSH 太老（只支持 ssh-rsa/ssh-dss SHA-1），
+                # paramiko 5.0 移除了 SHA-1 支持。建议服务器加 ECDSA host key。
+                if type(e).__name__ == "IncompatiblePeer":
+                    diag.append(
+                        "★根因可能是服务器OpenSSH太老(<6.5,只提供ssh-rsa/ssh-dss SHA-1)，"
+                        "paramiko 5.0不支持SHA-1。建议服务器执行: "
+                        "ssh-keygen -t ecdsa -f /etc/ssh/ssh_host_ecdsa_key -N ''; "
+                        "echo 'HostKey /etc/ssh/ssh_host_ecdsa_key' >> /etc/ssh/sshd_config; "
+                        "service sshd restart"
+                    )
                 get_tool_logger().error(
                     f"SSH 连接失败（工具层）host={self.host}:{self.port} user={self.username} "
-                    f"异常类型={type(e).__name__} 详情={e}\n{traceback.format_exc()}"
+                    f"异常类型={type(e).__name__} 详情={e}\n诊断: {' | '.join(diag)}\n{traceback.format_exc()}"
                 )
             except Exception:
                 pass  # logger 自身不可用时回退到 print，绝不影响连接流程

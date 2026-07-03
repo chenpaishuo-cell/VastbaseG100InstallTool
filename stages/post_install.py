@@ -38,6 +38,8 @@ class PostInstall:
         self.cm_count, self.dn_count = parse_topology(config.get('MODE', '1dn'))
         # 探测实际 PGDATA（兼容正常安装 {DATA_DIR}/vastdata 和手动安装 DATA_DIR 直接含 postgresql.conf）
         self.pgdata = self._detect_pgdata()
+        # 建立 dbuser SSH 会话（gs_preinstall 后优先密钥认证，回退密码认证）
+        self.dbuser_ssh = connect_dbuser(ssh_executor, self.username, config, self.logger)
 
     def _detect_pgdata(self):
         """探测实际 PGDATA 路径（Linux 路径，必须用正斜杠拼接）。
@@ -62,9 +64,6 @@ class PostInstall:
             "PGDATA 探测：未找到 postgresql.conf，回退 {}".format(vastdata_sub)
         )
         return vastdata_sub
-
-        # 建立 dbuser SSH 会话（gs_preinstall 后优先密钥认证，回退密码认证）
-        self.dbuser_ssh = connect_dbuser(ssh_executor, self.username, config, self.logger)
 
     def close(self):
         """释放 dbuser SSH 会话（幂等）"""
@@ -151,8 +150,10 @@ class PostInstall:
         if self.dn_count <= 1:
             restart_cmd = "source ~/.Vastbase && vb_ctl -D {} restart".format(self.pgdata)
         else:
-            restart_cmd = "source ~/.Vastbase && gs_om -t restart"
-        stdout, stderr, code = self.dbuser_ssh.execute(restart_cmd, timeout=300)
+            # CM 管理的集群用 cm_ctl stop/start（cm_ctl 无 restart 子命令，拆两步）。
+            # 用 && 保证 stop 成功后再 start；单 & 是 shell 后台符，会致未停完即 start 冲突。
+            restart_cmd = "source ~/.Vastbase && cm_ctl stop && cm_ctl start"
+        stdout, stderr, code = self.dbuser_ssh.execute(restart_cmd, timeout=600)
 
         for line in stdout.strip().splitlines():
             self.logger.info("[restart] {}".format(line))
@@ -188,7 +189,7 @@ class PostInstall:
         # 集群模式查询各节点状态
         if self.dn_count > 1:
             stdout, stderr, _ = self.dbuser_ssh.execute(
-                "source ~/.Vastbase && gs_om -t query", timeout=60
+                "source ~/.Vastbase && cm_ctl query", timeout=60
             )
             for line in stdout.strip().splitlines():
                 self.logger.info("[query] {}".format(line))
@@ -408,6 +409,45 @@ WantedBy=multi-user.target
             self.logger.warning(f"vb_tool 可执行权限校验失败: {dest_path}")
         return True
 
+    def configure_log_cleanup(self) -> bool:
+        """配置 DN pg_log 定期清理 crontab（删除 90 天前的 postgresql 压缩日志）。
+
+        从 configure_backup.setup_crontab 迁移而来，纳入装后处理（每节点独立）。
+        幂等：crontab 已含 'postgresql*.log.gz' 关键字则跳过。
+        """
+        self.logger.info("配置 DN 日志清理 crontab...")
+
+        # crontab 日志路径：复用备份日志目录，未配置则回退默认 vbbackup 目录
+        backup_cfg = self.config.get('BACKUP', {})
+        backup_log_path = backup_cfg.get('logDir', f'/home/{self.username}/vbbackup')
+        crontab_log = f"{backup_log_path}/crontab.log"
+
+        # 确保日志目录存在（crontab 重定向需要）
+        self.ssh.execute_sudo(
+            f"mkdir -p {backup_log_path} && "
+            f"chown {self.username}:{self.username} {backup_log_path}"
+        )
+
+        dn_log_clean = (
+            f"0 1 * * * find {self.data_dir}/vblogs/vastbase/pg_log/dn*/ "
+            f"-maxdepth 1 -name \"postgresql*.log.gz\" -mtime +90 -exec rm -f {{}} \\; "
+            f">> {crontab_log} 2>&1"
+        )
+
+        u = self.username
+        stdout, _, _ = self.ssh.execute(f"crontab -u {u} -l 2>/dev/null")
+        if "postgresql*.log.gz" in stdout:
+            self.logger.info("DN 日志清理 crontab 已存在，跳过")
+            return True
+
+        install_cmd = (
+            f"(crontab -u {u} -l 2>/dev/null; cat <<'CRON_EOF'\n{dn_log_clean}\nCRON_EOF\n) "
+            f"| crontab -u {u} -"
+        )
+        self.ssh.execute(install_cmd)
+        self.logger.info("DN 日志清理 crontab 已添加")
+        return True
+
     def run_precheck(self) -> bool:
         """上传并运行 precheck 脚本，下载产出的检查报告 html 到本地。
 
@@ -600,16 +640,27 @@ WantedBy=multi-user.target
         return True
 
     def run_all_nodes(self) -> bool:
-        """执行各节点的装后配置（stats + oswatch + vb_tool）"""
-        self.logger.info("开始执行节点装后配置...")
+        """执行各节点的装后配置（按 _INSTALL_FLOW 子项选择性执行）。
 
+        flow key 默认 True（向后兼容：flow 缺失或 key 缺失 = 执行）。
+        systemd/standardParams/vbadmin 不在此处（由 main.py 单独按 flow 调度）。
+        """
+        self.logger.info("开始执行节点装后配置...")
+        flow = self.config.get('_INSTALL_FLOW', {})
+
+        # (步骤名, 方法, flow key)。flow key 缺失默认 True。
         steps = [
-            ("配置统计数据目录", self.configure_stats_directory),
-            ("配置 OSWatch 监控", self.configure_oswatch),
-            ("配置 vb_tool", self.configure_vb_tool),
+            ("配置统计数据目录", self.configure_stats_directory, 'statsDir'),
+            ("配置 OSWatch 监控", self.configure_oswatch, 'oswatch'),
+            ("配置 vb_tool", self.configure_vb_tool, 'vbtool'),
+            ("配置 DN 日志清理", self.configure_log_cleanup, 'logCleanup'),
         ]
 
-        for step_name, step_func in steps:
+        for step_name, step_func, flow_key in steps:
+            if not flow.get(flow_key, True):
+                self.logger.info(f"跳过 {step_name}（flow.{flow_key}=False）")
+                self.results[step_name] = "跳过"
+                continue
             self.logger.info(f"========== {step_name} ==========")
             try:
                 if step_func():

@@ -458,16 +458,19 @@ def main():
                     finally:
                         post.close()
 
-                # vbadmin 密码仅在主 DN 节点配置
-                logger.info(f"\n阶段 3: 配置 vbadmin 密码 [主节点 {dn_ips[0]}]")
-                post = PostInstall(ssh, config)
-                try:
-                    if not post.configure_vbadmin_password():
-                        logger.warning("vbadmin 密码配置失败")
-                    else:
-                        logger.info("vbadmin 密码配置: 成功")
-                finally:
-                    post.close()
+                # vbadmin 密码仅在主 DN 节点配置（受 flow.vbadmin 控制）
+                if flow.get('vbadmin', True):
+                    logger.info(f"\n阶段 3: 配置 vbadmin 密码 [主节点 {dn_ips[0]}]")
+                    post = PostInstall(ssh, config)
+                    try:
+                        if not post.configure_vbadmin_password():
+                            logger.warning("vbadmin 密码配置失败")
+                        else:
+                            logger.info("vbadmin 密码配置: 成功")
+                    finally:
+                        post.close()
+                else:
+                    logger.info("跳过 vbadmin 密码配置（flow.vbadmin=False）")
             else:
                 logger.info("跳过装后配置")
 

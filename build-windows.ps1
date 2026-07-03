@@ -141,7 +141,7 @@ Write-Step "Using version $version ($shortGitHash), LTO=$(-not $NoLto), Jobs=$(i
 if (-not $SkipDependencyInstall) {
     Write-Step "Installing build dependencies"
     Invoke-Python -Arguments @("-m", "pip", "install", "--upgrade", "pip")
-    Invoke-Python -Arguments @("-m", "pip", "install", "nuitka", "paramiko", "Flask", "ordered-set", "zstandard")
+    Invoke-Python -Arguments @("-m", "pip", "install", "cryptography<39", "nuitka", "paramiko", "Flask", "ordered-set", "zstandard")
 }
 
 Write-Step "Generating .version"
@@ -184,6 +184,7 @@ try {
         "--follow-imports",
         "--assume-yes-for-downloads",
         "--include-package=paramiko",
+        "--include-package=cryptography",
         "--mingw64",
         "--file-version=$version",
         "main.py"
@@ -198,6 +199,7 @@ try {
         "--include-package=flask",
         "--include-package-data=flask",
         "--include-package=paramiko",
+        "--include-package=cryptography",
         "--include-package=jinja2",
         "--include-package-data=jinja2",
         "--include-data-dir=templates=templates",

@@ -573,6 +573,13 @@ if (gucConf) {
       }
     });
 }
+// 按钮跟随下拉选择
+const gucConfSel = document.getElementById('gucConf');
+const gucEditorBtn = document.getElementById('gucEditorBtn');
+if (gucConfSel && gucEditorBtn) {
+  const sync = () => { gucEditorBtn.href = '/guc-editor?script=' + encodeURIComponent(gucConfSel.value); };
+  gucConfSel.addEventListener('change', sync); sync();
+}
 
 // ===== 2.0 任务列表区 =====
 const tasksListEl = document.querySelector("#tasksList");

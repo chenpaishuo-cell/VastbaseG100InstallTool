@@ -111,6 +111,9 @@
                   <option value="{{ base_config.get('GUC_CONF', 'config/vb_guc_conf.sh') }}">{{ base_config.get('GUC_CONF', 'config/vb_guc_conf.sh').replace('config/', '', 1) }}</option>
                 </select>
               </label>
+              <a id="gucEditorBtn" class="ghost link-button text-sm"
+                 href="/guc-editor?script=config/vb_guc_conf.sh">编辑参数</a>
+              <p class="text-xs text-muted mt-1">提示:并行安装时,每个任务独立使用提交时选定的参数脚本,需分别调整(不会自动同步)。</p>
               <div class="field wide">
                 <label>数据库兼容模式</label>
                 <div class="segmented compact">
@@ -181,13 +184,16 @@
               <label><input type="checkbox" name="flowPreinstall" value="1" checked>预安装（gs_preinstall）</label>
               <label><input type="checkbox" name="flowInstall" value="1" checked>安装数据库（gs_install）</label>
               <label><input type="checkbox" name="flowPostinstall" id="flowPostinstall" value="1" checked>安装后处理</label>
-              <label><input type="checkbox" name="flowPostcheck" value="1">安装后检查（precheck 报告 + 集群主备切换测试）</label>
               <div class="sub-flow" id="postFlow">
                 <label><input type="checkbox" name="postStandardParams" value="1" checked>刷入标准化参数</label>
                 <label><input type="checkbox" name="postStatsDir" value="1" checked>配置统计数据目录</label>
                 <label><input type="checkbox" name="postOswatch" value="1" checked>部署 OSWatcher</label>
-                <label id="systemdOption"><input type="checkbox" name="postSystemd" value="1">配置 systemd 服务</label>
+                <label><input type="checkbox" name="postVbtool" value="1" checked>配置 vb_tool 运维工具</label>
+                <label><input type="checkbox" name="postLogCleanup" value="1" checked>DN 日志定期清理（90天）</label>
+                <label id="systemdOption"><input type="checkbox" name="postSystemd" value="1" checked>配置 systemd 服务（仅单机）</label>
+                <label><input type="checkbox" name="postVbadmin" value="1" checked>配置 vbadmin 密码</label>
               </div>
+              <label><input type="checkbox" name="flowPostcheck" value="1">安装后检查（precheck 报告 + 集群主备切换测试）</label>
               <label><input type="checkbox" name="flowBackup" value="1">配置自动备份</label>
             </div>
           </div>

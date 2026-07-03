@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>标准化参数编辑</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='tailwind.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='webui.css') }}">
+</head>
+<body class="bg-page text-ink antialiased">
+  <main class="mx-auto w-[min(1280px,calc(100vw-40px))] py-6 pb-12">
+    <header class="topbar mb-5 flex items-center gap-3">
+      <h1 class="text-xl font-bold">标准化参数编辑</h1>
+      <span class="text-muted text-sm">基础脚本: <code id="baseScript">{{ base_script }}</code></span>
+      <a class="ghost link-button ml-auto" href="/">返回配置</a>
+    </header>
+
+    <section class="mb-4 flex items-center gap-2">
+      <label class="text-sm">新脚本名:
+        <input id="newName" placeholder="clientA" class="border px-2 py-1 rounded">
+      </label>
+      <button id="resetBtn" class="ghost link-button">恢复默认</button>
+      <button id="saveBtn" class="primary button">保存</button>
+      <span id="msg" class="text-sm text-muted"></span>
+    </section>
+
+    <section id="guc-editor-app" class="space-y-4">
+      <p class="text-muted">加载中...</p>
+    </section>
+  </main>
+
+  <script>
+    const BASE = new URLSearchParams(location.search).get('script') || 'config/vb_guc_conf.sh';
+    document.getElementById('baseScript').textContent = BASE;
+    let original = null;
+
+    async function load() {
+      const r = await fetch('/api/guc-editor?script=' + encodeURIComponent(BASE));
+      const data = await r.json();
+      if (!data.ok) { document.querySelector('#guc-editor-app').textContent = '加载失败: ' + (data.message||''); return; }
+      original = JSON.parse(JSON.stringify(data.groups));
+      render(data.groups);
+    }
+    function render(groups) {
+      const app = document.getElementById('guc-editor-app');
+      app.innerHTML = '';
+      for (const g of groups) {
+        const card = document.createElement('div');
+        card.className = 'rounded-lg border border-line bg-white p-4';
+        const items = g.items.map((it, i) => `
+          <label class="flex items-center gap-2 py-1 text-sm">
+            <span class="w-72 font-mono">${it.key}${it.is_hba ? ' (pg_hba)' : ''}</span>
+            <input class="border px-2 py-1 rounded flex-1 font-mono" data-g="${g.name}" data-i="${i}" value="${(it.value||'').replace(/"/g,'&quot;')}">
+          </label>`).join('');
+        card.innerHTML = `<h3 class="font-bold mb-2">${g.name} <span class="text-muted text-xs">(${g.items.length})</span></h3>${items}`;
+        app.appendChild(card);
+      }
+    }
+    function collect() {
+      const inputs = document.querySelectorAll('#guc-editor-app input');
+      // 重新对齐：从 original 取 is_hba，按 group/i 顺序覆盖 value
+      const out = [];
+      const byGroup = {};
+      for (const g of original) byGroup[g.name] = g.items;
+      for (const inp of inputs) {
+        const g = inp.dataset.g, i = parseInt(inp.dataset.i);
+        const it = byGroup[g][i];
+        out.push({key: it.key, value: inp.value, is_hba: !!it.is_hba});
+      }
+      return out;
+    }
+    document.getElementById('saveBtn').onclick = async () => {
+      const name = document.getElementById('newName').value.trim();
+      if (!/^[a-zA-Z0-9_]+$/.test(name)) { document.getElementById('msg').textContent = '脚本名只能字母数字下划线'; return; }
+      const r = await fetch('/api/guc-editor/save', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({base_script: BASE, new_name: name, items: collect()})
+      });
+      const data = await r.json();
+      document.getElementById('msg').textContent = data.ok
+        ? '已保存: ' + data.script_path + '（回到主页面下拉可选）'
+        : '失败: ' + (data.message || '');
+    };
+    document.getElementById('resetBtn').onclick = () => { if (original) render(original); };
+    load();
+  </script>
+</body>
+</html>
