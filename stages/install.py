@@ -8,7 +8,7 @@
 import os
 import shlex
 from typing import Dict, Optional
-from core.ssh_executor import SSHExecutor
+from core.ssh_executor import SSHExecutor, connect_dbuser
 from core.command_runner import CommandRunner
 from core.expect_handler import ExpectHandler
 from utils.logger import get_logger
@@ -656,46 +656,50 @@ class Installer:
             # 清理重复文件
             self.ssh.execute_sudo(f"rm -f {self.soft_site}/vastbase-installer/Vastbase-HAS*64bit.*")
         
-        # 重命名文件并解压 OM 包
-        self.logger.info("重命名安装文件并解压 OM 包...")
+        # 集群（cm_count>0）：重命名 HAS + 解压 OM（gs_preinstall 需要 script/）
+        # 1dn（cm_count==0）：走 vb_initdb 路径，不需 OM/script，只验证 .tar.bz2 存在
         stdout, stderr, code = self.ssh.execute(
             f"ls {self.soft_site}/vastbase-installer/*.tar.bz2 2>/dev/null || echo 'NOT_FOUND'"
         )
         if "NOT_FOUND" in stdout or code != 0:
             self.logger.error(f"未找到 .tar.bz2 文件")
             return False
-        
         bz2_file = stdout.strip().split('\n')[0]
         ref_prefix = bz2_file.replace('.tar.bz2', '').split('/')[-1]
         self.logger.info(f"找到包: {ref_prefix}")
-        
-        rename_script = f'''
+
+        if self.cm_count == 0:
+            self.logger.info("1dn 单机模式：跳过 OM/rename（走 vb_initdb 路径），.tar.bz2 就绪")
+        else:
+            # 重命名 HAS 文件(cm/om)，供 gs_preinstall 使用
+            rename_script = f'''
 cd {self.soft_site}/vastbase-installer
 REF_PREFIX="{ref_prefix}"
 [ -f Symbols-Vastbase-HAS-*-cm.tar.gz ] && mv Symbols-Vastbase-HAS-*-cm.tar.gz "${{REF_PREFIX}}-cm-symbol.tar.gz"
 [ -f Vastbase-HAS-*-cm.tar.gz ] && mv Vastbase-HAS-*-cm.tar.gz "${{REF_PREFIX}}-cm.tar.gz"
 [ -f Vastbase-HAS-*-om.sha256 ] && mv Vastbase-HAS-*-om.sha256 "${{REF_PREFIX}}-om.sha256"
 [ -f Vastbase-HAS-*-om.tar.gz ] && mv Vastbase-HAS-*-om.tar.gz "${{REF_PREFIX}}-om.tar.gz"
+exit 0
 '''
-        if not self._run_sudo_step(
-            "重命名安装文件",
-            f"bash -c '{rename_script}'",
-            timeout=60,
-        ):
-            return False
-        
-        om_tar_name = f"{ref_prefix}-om.tar.gz"
-        self.logger.info(f"解压 OM 包: {om_tar_name}")
-        
-        extract_cmd = f'bash -c \'cd "{self.soft_site}/vastbase-installer" && tar -zxf "{om_tar_name}"\''
-        if not self._run_sudo_step("解压 OM 包", extract_cmd, timeout=120):
-            return False
-        
-        # 验证 script 目录
-        stdout, stderr, code = self.ssh.execute(f"test -d {self.soft_site}/vastbase-installer/script")
-        if code != 0:
-            self.logger.error(f"解压后未找到 script 目录")
-            return False
+            if not self._run_sudo_step(
+                "重命名安装文件",
+                f"bash -c '{rename_script}'",
+                timeout=60,
+            ):
+                return False
+
+            om_tar_name = f"{ref_prefix}-om.tar.gz"
+            self.logger.info(f"解压 OM 包: {om_tar_name}")
+
+            extract_cmd = f'bash -c \'cd "{self.soft_site}/vastbase-installer" && tar -zxf "{om_tar_name}"\''
+            if not self._run_sudo_step("解压 OM 包", extract_cmd, timeout=120):
+                return False
+
+            # 验证 script 目录
+            stdout, stderr, code = self.ssh.execute(f"test -d {self.soft_site}/vastbase-installer/script")
+            if code != 0:
+                self.logger.error(f"解压后未找到 script 目录")
+                return False
         
         self.logger.info("安装包解压完成")
         return True
@@ -875,6 +879,10 @@ export PGUSER={self.username}
         self.logger.info("开始执行核心安装流程（主节点）")
         self.logger.info("=" * 60)
 
+        # 1dn 单机（cm_count==0）：走 vb_initdb 路径，不走 gs_preinstall/gs_install
+        if self.cm_count == 0:
+            return self._run_single_node_install()
+
         # 解压/XML/license 是 gs_preinstall 和 gs_install 的公共前置，始终执行。
         # gs_preinstall（预安装）和 gs_install（数据库安装）可独立跳过。
         steps = [
@@ -896,5 +904,98 @@ export PGUSER={self.username}
 
         self.logger.info("=" * 60)
         self.logger.info("核心安装流程完成（主节点）")
+        self.logger.info("=" * 60)
+        return True
+
+    def _run_single_node_install(self) -> bool:
+        """1dn 单机安装：vb_initdb 路径（参考旧脚本 auto_install.sh db_install）。
+
+        不走 gs_preinstall/gs_install（需 om.tar.gz，单机包无）。改为：
+        解压 .tar.bz2 到 HOME_SITE → 配 .Vastbase 环境变量 → vb_initdb → vb_ctl start。
+        装后 PostInstall 靠 .Vastbase（GAUSSHOME/PGDATA/PATH）找 vb_guc/vsql/vb_ctl。
+        """
+        self.logger.info("=" * 60)
+        self.logger.info("1dn 单机安装（vb_initdb 路径，不走 gs_preinstall）")
+        self.logger.info("=" * 60)
+
+        # 1. 解压安装包（extract_packages 内 1dn 分支已跳过 OM/rename，只解压外层/内层）
+        self.logger.info("========== 解压安装包 ==========")
+        if not self.extract_packages():
+            self.logger.error("解压安装包失败")
+            return False
+
+        # 2. 解压 .tar.bz2（主 server bin/lib）到 HOME_SITE
+        self.logger.info("========== 解压数据库二进制到 HOME_SITE ==========")
+        self.cmd.mkdir(self.home_site, sudo=True)
+        self.ssh.execute_sudo(f"chown {self.username}:{self.groupname} {self.home_site}")
+        extract_bz2 = (
+            f'bash -c \'cd "{self.soft_site}/vastbase-installer" && '
+            f'tar -jxf *.tar.bz2 -C "{self.home_site}"\''
+        )
+        if not self._run_sudo_step("解压 .tar.bz2 到 HOME_SITE", extract_bz2, timeout=180):
+            return False
+        _, _, code = self.ssh.execute(f"test -x {self.home_site}/bin/vb_initdb")
+        if code != 0:
+            self.logger.error(f"解压后未找到 {self.home_site}/bin/vb_initdb")
+            return False
+
+        # 3. 配 .Vastbase（GAUSSHOME/PGDATA/PATH/LD_LIBRARY_PATH 等）+ .bashrc(source)
+        self.logger.info("========== 配置环境变量 ==========")
+        bashrc = f"/home/{self.username}/.bashrc"
+        vastbase_rc = f"/home/{self.username}/.Vastbase"
+        env_start, env_end = "# BEGIN Vastbase 配置", "# END Vastbase 配置"
+        pgdata = f"{self.data_dir}/vastdata"
+        self.ssh.execute_sudo(f"sed -i '/{env_start}/,/{env_end}/d' {bashrc}")
+        self.ssh.execute_sudo(f"sed -i '/{env_start}/,/{env_end}/d' {vastbase_rc}")
+        # .Vastbase 不用 BEGIN-END 标记：装后 add_bashrc 会 sed 删 "BEGIN Vastbase 配置" 块，
+        # 若此处也用同标记会被删（丢 GAUSSHOME/PGDATA/PATH），导致 vb_guc/vb_ctl/vsql 找不到。
+        vastbase_content = (
+            f"export PGPORT={self.pgport}\n"
+            f"export PGUSER={self.username}\n"
+            f"export PGDATA={pgdata}\n"
+            f"export GAUSSHOME={self.home_site}\n"
+            f"export PATH={self.home_site}/bin:$PATH\n"
+            f"export LD_LIBRARY_PATH={self.home_site}/lib:$LD_LIBRARY_PATH\n"
+            f"export OM_GAUSSLOG={self.data_dir}/vblogs\n"
+            f"export LANG=en_US.UTF-8\n"
+        )
+        self.ssh.execute_sudo(f"cat > {vastbase_rc} << 'EOF'\n{vastbase_content}\nEOF")
+        self.ssh.execute_sudo(f"chown {self.username}:{self.groupname} {vastbase_rc}")
+        self.ssh.execute_sudo(
+            f"cat >> {bashrc} << 'EOF'\n{env_start}\nsource {vastbase_rc}\n{env_end}\nEOF"
+        )
+        self.ssh.execute_sudo(f"chown {self.username}:{self.groupname} {bashrc}")
+
+        # 4. mkdir PGDATA + chown（vb_initdb 要求 PGDATA 存在且空）
+        self.cmd.mkdir(pgdata, sudo=True)
+        self.ssh.execute_sudo(f"chown -R {self.username}:{self.groupname} {pgdata}")
+
+        # 5. vb_initdb（dbuser 执行）
+        self.logger.info("========== vb_initdb 初始化数据库 ==========")
+        # -w 设 inituser(vastbase)密码：Vastbase 要求 inituser 必须有密码，否则 vsql/任何 SQL
+        # 报 "password was not set with -w option"（即使 pg_hba trust 也阻止）。密码取自 DB_PASSWORD。
+        initdb_cmd = (
+            f"source {vastbase_rc} && vb_initdb -D {pgdata} "
+            f"--nodename vastbase --dbcompatibility={self.db_compatibility} "
+            f"-w {self.db_password}"
+        )
+        dbuser = connect_dbuser(self.ssh, self.username, self.config, self.logger)
+        _, stderr, code = dbuser.execute(initdb_cmd, timeout=600)
+        if code != 0:
+            self.logger.error(f"vb_initdb 失败: {stderr}")
+            return False
+        self.logger.info("vb_initdb 完成")
+
+        # 6. vb_ctl start（dbuser）
+        self.logger.info("========== 启动数据库 ==========")
+        start_cmd = f"source {vastbase_rc} && vb_ctl -D {pgdata} start"
+        _, stderr, code = dbuser.execute(start_cmd, timeout=300)
+        if code != 0:
+            self.logger.error(f"vb_ctl start 失败: {stderr}")
+            return False
+        self.logger.info("数据库已启动")
+
+        self.logger.info("=" * 60)
+        self.logger.info("1dn 单机安装完成（vb_initdb）")
         self.logger.info("=" * 60)
         return True

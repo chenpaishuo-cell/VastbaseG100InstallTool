@@ -96,7 +96,9 @@ def generate_xml(config: dict, mode: str) -> str:
     # CLUSTER
     cluster = ET.SubElement(root, 'CLUSTER')
     _param(cluster, 'clusterName', 'vastbase')
-    _param(cluster, 'nodeNames', ','.join(hostnames))
+    # nodeNames 截断到 node_count，与 DEVICELIST 一致（否则用户填多节点跑小拓扑如 1cm1dn/1dn 时，
+    # nodeNames 列了多余节点但 DEVICELIST 没有，gs_preinstall 找不到 backIp → GAUSS-51207）
+    _param(cluster, 'nodeNames', ','.join(hostnames[:node_count]))
     _param(cluster, 'gaussdbAppPath', home)
     _param(cluster, 'gaussdbLogPath', f'{data}/vblogs')
     _param(cluster, 'tmpMppdbPath', f'{data}/tmp')
@@ -120,8 +122,10 @@ def generate_xml(config: dict, mode: str) -> str:
         if ssh_port:
             _param(primary, 'sshPort', ssh_port)
 
-    # CM 主
-    if cm_count > 0:
+    # CM 主（cm_server 需 ≥3 节点：1cm1dn/2cm2dn 等不足 3 节点的用 single_node 风格不配 cm_server，
+    # 否则 gs_preinstall 报 GAUSS-51236 "cm_server can be configured only on three or more nodes"。
+    # 参考旧脚本 auto_install.sh has_xml 的 single_node.xml —— 无 cm_server，DN only）
+    if cm_count > 0 and node_count >= 3:
         # 非多网卡 CM 节点也需 sshPort（多网卡已在上面 ssh_ips 块设过）
         if ssh_port and not ssh_ips:
             _param(primary, 'sshPort', ssh_port)
