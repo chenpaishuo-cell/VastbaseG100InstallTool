@@ -537,6 +537,8 @@ submitBtn.addEventListener("click", async () => {
     window.open(payload.logUrl, "_blank");
     if (typeof refreshTasks === "function") refreshTasks();
     alert("安装任务已提交，进度已在新标签页打开。可继续配置下一台。");
+    submitBtn.disabled = false;
+    submitBtn.textContent = "执行安装";
   } catch (error) {
     alert(error.message);
     submitBtn.disabled = false;

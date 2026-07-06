@@ -87,7 +87,9 @@ def generate_xml(config: dict, mode: str) -> str:
     # 多网卡：backIp 用 internalIp，sshIp 用 serviceIp（用户按场景填：NAT填内网IP，云填公网IP）
     # 单网卡：backIp 用 CLUSTER_IP，不设 sshIp
     multi_nic = bool(ssh_ip_list)
-    back_ips = data_listen_ips[:node_count] if multi_nic else ips[:node_count]
+    # 多网卡但 data_listen_ips 未填（误勾多网卡没填内网 IP）→ 用 CLUSTER_IP 兜底，
+    # 避免 backIp 空（否则 gs_preinstall GAUSS-51207 backIp from node）
+    back_ips = data_listen_ips[:node_count] if (multi_nic and data_listen_ips) else ips[:node_count]
     ssh_ips = ssh_ip_list[:node_count] if multi_nic else []
 
     # ===== 构建树 =====
