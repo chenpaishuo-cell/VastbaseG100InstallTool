@@ -271,8 +271,8 @@ class Installer:
             self.logger.warning(
                 "用户 [{}] 的密码可能与 OS_PASSWORD 不一致（SSH 登录失败），"
                 "gs_preinstall 建互信可能失败（GAUSS-50306）。"
-                "请统一密码（echo '{}:{}' | chpasswd）或删除预建用户后重装。".format(
-                    self.username, self.username, os_pw
+                "请确认表单'数据库初始用户密码'与目标机器 vastbase 实际密码一致。".format(
+                    self.username
                 )
             )
         else:

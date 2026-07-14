@@ -44,6 +44,8 @@ function replicationAndSlots(){
     vb_guc set -I all -N all -c "synchronous_commit=on"
     vb_guc set -I all -N all -c "synchronous_standby_names = '*'"
     vb_guc set -N all -I all -c "enable_slot_log=on"
+    # recovery_optimization_mask 全部禁用（规避备库回放异常，2026-07-07）
+    vb_guc set -I all -N all -c "recovery_optimization_mask='0,0,0,0,0,0,0,0'"
 }
 
 function dbLog(){
@@ -80,6 +82,13 @@ function perfStats(){
     vb_guc set -N all -I all -c "track_sql_count=on"
     vb_guc set -I all -N all -c "enable_instr_rt_percentile=off"
     vb_guc set -I all -N all -c "enable_opfusion=off"
+    # 高风险参数调整（2026-07-07）：
+    # vb_auto_analyze_stmt_track=off（原 full 有宕库风险，3.0.9 PSU1）
+    vb_guc set -I all -N all -c "vb_auto_analyze_stmt_track=off"
+    # enable_pbe_optimization=off（高并发/复杂查询 PBE 可能计划缓存失效）
+    vb_guc set -I all -N all -c "enable_pbe_optimization=off"
+    # rewrite_rule 移除 naaj_optimizer（可能影响特定查询执行计划）
+    vb_guc set -I all -N all -c "rewrite_rule='magicset,pullup_empty_from_list_subquery,not_in_null_elimination,enable_any_sublink_pullup_enhanced'"
 }
 
 function audit(){
@@ -95,6 +104,8 @@ function audit(){
     vb_guc set -N all -I all -c "audit_resource_policy=off"
     vb_guc set -N all -I all -c "audit_file_remain_time=7"
     vb_guc set -N all -I all -c "audit_space_limit=5GB"
+    # audit_directory_size 提升至 1GB（原 128MB 易写满夯库，2026-07-07）
+    vb_guc set -N all -I all -c "audit_directory_size=1048576"
 }
 
 # 执行所有配置函数

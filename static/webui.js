@@ -298,9 +298,16 @@ function writeDraft() {
     fileNames[name] = input?.files?.[0]?.name || existing;
   });
 
+  // draft 不缓存密码字段（dbPassword/rootPassword/vbadminPassword/machine rootPassword），
+  // 避免多套安装复用旧密码 → GAUSS-50306。密码每次默认或用户重新填。
+  const draftFields = {...fields};
+  delete draftFields.dbPassword;
+  delete draftFields.rootPassword;
+  delete draftFields.vbadminPassword;
+  const draftMachines = collectMachines().map(m => ({...m, rootPassword: ""}));
   localStorage.setItem(DRAFT_KEY, JSON.stringify({
-    fields,
-    machines: collectMachines(),
+    fields: draftFields,
+    machines: draftMachines,
     asyncPassword: asyncPassword.checked,
     softSiteTouched,
     userDirTouched,

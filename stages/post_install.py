@@ -117,6 +117,17 @@ class PostInstall:
         if self.dn_count <= 1:
             script_content = script_content.replace(' -N all', '')
             script_content = script_content.replace(' -I all', '')
+            # 单机无 cluster_static_config（无 cm），gs_guc 报 malloc 0 失败 →
+            # pg_hba 改 echo 直接追加 pg_hba.conf（grep 幂等，参考旧脚本 install_db_conf）
+            script_content = script_content.replace(
+                'gs_guc set -h "host all all 0.0.0.0/0 sha256"',
+                'grep -q "host all all 0.0.0.0/0 sha256" {0}/pg_hba.conf 2>/dev/null || '
+                'echo "host all all 0.0.0.0/0 sha256" >> {0}/pg_hba.conf'.format(self.pgdata)
+            )
+            # vb_guc set -c 单机（去 -N all -I all）需 -D pgdata 定位，否则参数不写入 postgresql.conf.auto
+            script_content = script_content.replace(
+                'vb_guc set -c', 'vb_guc set -D {} -c'.format(self.pgdata)
+            )
 
         # 上传脚本
         script_path = f"/home/{self.username}/vb_guc_conf.sh"
