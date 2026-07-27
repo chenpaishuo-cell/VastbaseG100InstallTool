@@ -1,3 +1,41 @@
+## 2.0.5
+date: 2026-07-23
+
+### 标准化参数脚本体系（7 个文件）
+- feat: 按版本×部署模式生成专属参数脚本（vb_guc_conf_{2215,308,309}_{single,cluster}.sh + 通用 vb_guc_conf.sh）
+- feat: 各脚本对齐客户标准化参数参考文档（含 otherKeyParams ~40 参数 + memory 分级 4 档）
+- feat: 通用 vb_guc_conf.sh 对齐 V309（含 enable_audit/password_effect_time=0/recovery_max_workers 等 3.0.9 新参数）
+- feat: 集群脚本含 cm_ctl datastorage_threshold_value_check=95 + gs_guc pg_hba
+- feat: 单机脚本含 echo pg_hba（gs_guc 单机 malloc 0）
+- fix: 去掉 recovery_optimization_mask（用户要求）
+- fix: audit/password_effect_time 版本对齐（308=audit_enabled+36500，309=enable_audit+0，2215=audit_enabled 无 password_effect_time）
+
+## 2.0.4
+date: 2026-07-14
+
+### 单机参数修复 + 标准化参数更新 + 密码/UI
+- fix: 单机 vb_guc set -D -c 参数刷入（原无 -D 导致参数不写 postgresql.conf）
+- fix: 单机 pg_hba echo（gs_guc 单机无 cluster_static_config → malloc 0）
+- fix: web draft 不缓存密码字段（多套安装复用旧密码 → GAUSS-50306 根因）
+- feat: 标准化参数更新（vb_auto_analyze_stmt_track=off / recovery_optimization_mask 全禁用 / audit_directory_size=1GB / rewrite_rule 移除 naaj_optimizer / enable_pbe_optimization=off）
+- fix: submitBtn 成功恢复 + guc_editor table 布局 + back_ips 多网卡兜底
+
+## 2.0.3
+date: 2026-07-06
+
+### 1dn vb_initdb + 1cm1dn single_node
+- feat: 1dn 单机走 vb_initdb（cm_count==0 分流，不依赖 om.tar.gz）
+- feat: 1cm1dn single_node xml（cm_server 仅 node_count>=3，避开 GAUSS-51236）
+- fix: nodeNames 截断 + rename exit 0 + .Vastbase 不用 BEGIN-END + vb_initdb -w 设密码
+
+## 2.0.2
+date: 2026-07-03
+
+### 装后重构 + GUC 编辑器
+- feat: GUC 编辑器（guc_parser parse/render + /api/guc-editor + /guc-editor 页面，参数 web 可编辑免发版）
+- feat: 装后子项 flow 勾选（stats/osw/vbtool/logCleanup 独立勾选/补跑，互不影响）
+- fix: dbuser_ssh 死代码 + 集群 cm_ctl stop && start + archive_dest 去重 + cleanup tmpfs umount
+
 ## 2.0.1
 date: 2026-06-27
 
