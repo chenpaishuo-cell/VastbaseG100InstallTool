@@ -1,5 +1,5 @@
 ## 2.0.5
-date: 2026-07-23
+date: 2026-07-27
 
 ### 标准化参数脚本体系（7 个文件）
 - feat: 按版本×部署模式生成专属参数脚本（vb_guc_conf_{2215,308,309}_{single,cluster}.sh + 通用 vb_guc_conf.sh）
@@ -9,6 +9,12 @@ date: 2026-07-23
 - feat: 单机脚本含 echo pg_hba（gs_guc 单机 malloc 0）
 - fix: 去掉 recovery_optimization_mask（用户要求）
 - fix: audit/password_effect_time 版本对齐（308=audit_enabled+36500，309=enable_audit+0，2215=audit_enabled 无 password_effect_time）
+
+### GAUSS-51632 vastbase 互信修复 + locale 预检 + UI（2026-07-27 补）
+- fix: install.py create_user_and_directories 已存在 vastbase 用户强制 chpasswd 重置为 DB_PASSWORD（残留旧密码 → gs_preinstall createTrustForCommonUser 失败 GAUSS-51632；推翻 v2.0.4 的 WARNING 回退）。main.py Phase1 已全节点循环，故全节点生效。23/24/25 残留密码场景验证通过。
+- feat: pre_install 加 en_US.UTF8 locale 预检（缺失则中止安装，防 gs_install gs_initdb GAUSS-51615；gs_install 硬编码 --locale=en_US.UTF8）
+- fix: web 默认 dbPassword Vast@2026→Vbase@admin（index.html）；root 密码去默认值（index.html value→placeholder="必填"，webui.js 去 `||"Vast@2026"` fallback，root 密码各机不同）
+- refactor: 删除 dead code `_check_vastbase_password`（方案A chpasswd 取代）+ 对应单测 test_check_vastbase_password_method_exists
 
 ## 2.0.4
 date: 2026-07-14

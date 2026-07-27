@@ -4,17 +4,18 @@
 
 # 探测实际 PGDATA
 detect_pgdata() {
-    local pgdata="{DATA_DIR}/vastdata"
-    if [ ! -f "${pgdata}/postgresql.conf" ] && [ -f "{DATA_DIR}/postgresql.conf" ]; then
-        pgdata="{DATA_DIR}"
+    local pgdata="{{DATA_DIR}}/vastdata"
+    if [ ! -f "${pgdata}/postgresql.conf" ] && [ -f "{{DATA_DIR}}/postgresql.conf" ]; then
+        pgdata="{{DATA_DIR}}"
     fi
     echo "$pgdata"
 }
 PGDATA=$(detect_pgdata)
 
 # 备份 postgresql.conf
-cp "${PGDATA}/postgresql.conf" "${PGDATA}/postgresql.conf.$(date +"%Y%m%d")
+cp "${PGDATA}/postgresql.conf" "${PGDATA}/postgresql.conf.$(date +"%Y%m%d")"
 
+function SecureAccess(){
 cm_ctl set --param --server -k "datastorage_threshold_value_check=95"
 vb_guc set -I all -N all -c "listen_addresses = '*'"
 vb_guc set -I all -N all -c "password_force_alter=off"
@@ -163,7 +164,7 @@ vb_guc set -I all -N all -c "work_mem=16MB"
 vb_guc set -I all -N all -c "maintenance_work_mem=512MB"
 vb_guc set -I all -N all -c "wal_buffers=128MB"
 vb_guc set -I all -N all -c "max_prepared_transactions=3000"
-else
+fi
 
 # pg_hba 放行远程连接（集群用 gs_guc）
 gs_guc set -I all -N all -h "host all all 0.0.0.0/0 sha256"

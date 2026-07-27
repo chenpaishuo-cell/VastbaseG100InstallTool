@@ -131,7 +131,7 @@ function renderMachines() {
     node.querySelector("h4").textContent = machineTitle(index, old);
     node.querySelector(".machine-ip").value = old.ip || "";
     node.querySelector(".machine-port").value = old.port || "22";
-    node.querySelector(".machine-password").value = old.rootPassword || previous[0]?.rootPassword || "Vast@2026";
+    node.querySelector(".machine-password").value = old.rootPassword || previous[0]?.rootPassword || "";
     node.querySelector(".machine-service-ip").value = old.serviceIp || "";
     node.querySelector(".machine-internal-ip").value = old.internalIp || "";
     const intSshPortEl = node.querySelector(".machine-internal-ssh-port");

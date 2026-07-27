@@ -1,0 +1,31 @@
+{
+  "CLUSTER_IP": ["172.17.148.23", "172.17.148.24", "172.17.148.25"],
+  "NODE_NAMES": ["vdb1", "vdb2", "vdb3"],
+  "ROOT_PASSWORD": "ps19951229",
+  "USERNAME": "vastbase",
+  "GROUPNAME": "vastbase",
+  "OS_PASSWORD": "Vast@2026",
+  "DB_PASSWORD": "Vast@2026",
+  "VBADMIN_PASSWORD": "Vast@2026",
+  "PGPORT": "5432",
+  "DATA_DIR": "/data",
+  "HOME_SITE": "/home/vastbase/vasthome",
+  "TOOL_SITE": "/home/vastbase/tool",
+  "SOFT_SITE": "/data/soft",
+  "HAS_SITE": "/home/vastbase/has",
+  "BACKUP_DIR": "/data/backup",
+  "DB_COMPATIBILITY": "PG",
+  "GUC_CONF": "config/vb_guc_conf_308_cluster.sh",
+  "PACKAGE_NORMAL": "packages/Vastbase-G100-3.0_Build8_28146-Linux-x86_64-no_mot-202509011854.tar.gz",
+  "PACKAGE_HAS": "packages/HAS-G100-3.5.1_6112-Linux-x86_64-202508271132_release.tar.gz",
+  "PACKAGE_OSWBB": "packages/oswbb840_v4.3.tar",
+  "PACKAGE_VB_TOOL": "packages/vb_tool_v1.4.11",
+  "PACKAGE_PRECHECK": "packages/precheck20260112.sh",
+  "LICENSE_FILE": "packages/license",
+  "_INSTALL_FLOW": {
+    "cleanup": true, "prepare": true, "preinstall": true, "install": true,
+    "postinstall": true, "postcheck": true,
+    "standardParams": true, "statsDir": true, "oswatch": true,
+    "systemd": false, "backup": false, "strictDeps": false
+  }
+}

@@ -599,6 +599,24 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
 
         return True
 
+    def check_locale(self) -> bool:
+        """检查 en_US.UTF8 locale（gs_install --locale=en_US.UTF8 依赖）。
+        缺失 → gs_initdb GAUSS-51615，中止安装（fail fast）。"""
+        self.logger.info("检查 en_US.UTF8 locale ...")
+        out, _, code = self.ssh.execute("locale -a 2>/dev/null | grep -i 'en_US\\.utf8'")
+        if code != 0 or not out.strip():
+            self.logger.error(
+                "节点缺 en_US.UTF8 locale —— gs_install gs_initdb 会失败（GAUSS-51615）。"
+                "请先在节点执行：localedef -i en_US -f UTF-8 en_US.UTF8"
+                "（RHEL/CentOS 亦可 yum install glibc-langpack-en；"
+                "Ubuntu/Debian 用 locale-gen en_US.UTF-8）。"
+            )
+            self.results['locale'] = False
+            return False
+        self.logger.info("en_US.UTF8 locale 正常: " + out.strip().split()[0])
+        self.results['locale'] = True
+        return True
+
     def run(self) -> bool:
         """
         执行所有装前配置
@@ -612,6 +630,8 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
 
         # 执行各个配置步骤
         if not self.patch_os_distribution():
+            return False
+        if not self.check_locale():
             return False
         self.install_dependencies()
         self.check_python3()

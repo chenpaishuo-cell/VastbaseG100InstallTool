@@ -251,36 +251,6 @@ class Installer:
         )
         return True
 
-    def _check_vastbase_password(self):
-        """检查预建用户的密码是否与 OS_PASSWORD 一致。
-
-        gs_preinstall 建 vastbase 互信必须用 vastbase 密码。
-        密码不一致 → GAUSS-50306 → 超时。此处提前 warning，不中止安装。
-
-        注意：不能用 root su 验证（root su 不需要密码，永远通过）。
-        必须用 SSH 登录验证（paramiko 以 vastbase+OS_PASSWORD 连）。
-        """
-        os_pw = self.config.get('OS_PASSWORD', '')
-        if not os_pw:
-            return
-        test_ssh = SSHExecutor(
-            host=self.ssh.host, port=self.ssh.port,
-            username=self.username, password=os_pw, timeout=10,
-        )
-        if not test_ssh.connect():
-            self.logger.warning(
-                "用户 [{}] 的密码可能与 OS_PASSWORD 不一致（SSH 登录失败），"
-                "gs_preinstall 建互信可能失败（GAUSS-50306）。"
-                "请确认表单'数据库初始用户密码'与目标机器 vastbase 实际密码一致。".format(
-                    self.username
-                )
-            )
-        else:
-            test_ssh.disconnect()
-            self.logger.info(
-                "用户 [{}] 密码校验通过（与 OS_PASSWORD 一致）".format(self.username)
-            )
-
     def create_user_and_directories(self) -> bool:
         """创建用户和目录"""
         self.logger.info("开始创建用户和目录...")
@@ -322,7 +292,21 @@ class Installer:
             # 若此处仍检测到运行中的库，说明是别人的环境，必须中止。
             if not self._check_existing_db_safe():
                 return False
-            self._check_vastbase_password()
+            # 方案A：已存在用户（预建/上次残留）强制重置密码为当前配置值。
+            # 残留 vastbase 用户保留的是上次安装的旧密码，而 gs_preinstall
+            # createTrustForCommonUser 用本次配置密码建 vastbase 互信，旧密码
+            # 不匹配 → GAUSS-51632。强制 chpasswd 刷掉，与新建分支写法一致。
+            stdout, stderr, code = self.ssh.execute_sudo(
+                "echo {} | chpasswd".format(
+                    shlex.quote("{}:{}".format(self.username, self.db_password))
+                )
+            )
+            if code != 0:
+                self.logger.error("用户密码重置失败: {}".format(self.username))
+                return False
+            self.logger.info(
+                "用户 [{}] 已存在，已强制重置密码为当前配置值".format(self.username)
+            )
 
         if not self.configure_dbuser_sudoers():
             return False

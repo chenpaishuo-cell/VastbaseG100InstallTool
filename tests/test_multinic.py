@@ -149,9 +149,3 @@ def test_connect_node_same_ip_same_port_returns_main():
 
     result = inst._connect_node("192.168.1.1", port=22)
     assert result is main_ssh, "同IP同端口应返回主连接"
-
-
-def test_check_vastbase_password_method_exists():
-    """Installer 有 _check_vastbase_password 方法"""
-    from stages.install import Installer
-    assert hasattr(Installer, "_check_vastbase_password")

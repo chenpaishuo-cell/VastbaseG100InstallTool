@@ -4,17 +4,18 @@
 
 # 探测实际 PGDATA
 detect_pgdata() {
-    local pgdata="{DATA_DIR}/vastdata"
-    if [ ! -f "${pgdata}/postgresql.conf" ] && [ -f "{DATA_DIR}/postgresql.conf" ]; then
-        pgdata="{DATA_DIR}"
+    local pgdata="{{DATA_DIR}}/vastdata"
+    if [ ! -f "${pgdata}/postgresql.conf" ] && [ -f "{{DATA_DIR}}/postgresql.conf" ]; then
+        pgdata="{{DATA_DIR}}"
     fi
     echo "$pgdata"
 }
 PGDATA=$(detect_pgdata)
 
 # 备份 postgresql.conf
-cp "${PGDATA}/postgresql.conf" "${PGDATA}/postgresql.conf.$(date +"%Y%m%d")
+cp "${PGDATA}/postgresql.conf" "${PGDATA}/postgresql.conf.$(date +"%Y%m%d")"
 
+function SecureAccess(){
 vb_guc set -c "listen_addresses = '*'"
 vb_guc set -c "password_force_alter=off"
 vb_guc set -c "vastbase_login_info=false"
