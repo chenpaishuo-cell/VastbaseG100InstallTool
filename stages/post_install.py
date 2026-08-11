@@ -209,39 +209,88 @@ class PostInstall:
 
     def configure_stats_directory(self) -> bool:
         """
-        配置统计数据目录 (tmpfs) 并 reload 数据库参数
+        配置统计数据目录 (tmpfs) —— 标准化方案。
 
-        每个节点独立执行：先建 tmpfs 目录，再 gs_guc reload -D $PGDATA
+        每节点独立执行：
+          1. 独立 tmpfs 挂载点 /stat_tmp（不耦合 PGDATA，避免与数据目录相互遮蔽）
+          2. mkdir pg_stat_tmp 子目录（关键：数据库不主动创建 stats_temp_directory，
+             必须预建，否则报 "...pg_stat_tmp/pgstat.tmp: No such file"）
+          3. fstab 开机挂载 + systemd set_tmpfs_owner 开机 chown vastbase
+             （tmpfs 重启后 owner 重置为 root，必须 systemd 兜底，否则重启后 vastbase 写不进）
+          4. gs_guc reload stats_temp_directory=/stat_tmp/pg_stat_tmp
+
+        路径/大小可经 config 覆盖：STATS_TEMP_ROOT（默认 /stat_tmp）、STATS_TEMP_SIZE（默认 1G）。
         """
-        self.logger.info("开始配置统计数据目录...")
+        self.logger.info("开始配置统计数据目录（标准化 /stat_tmp tmpfs）...")
 
-        # 创建 tmpfs 挂载点（基于 PGDATA 而非 DATA_DIR）
-        stats_dir = f"{self.pgdata}/stats_temp"
-        self.cmd.mkdir(stats_dir, sudo=True)
-        self.cmd.chown(stats_dir, self.username, self.username, sudo=True)
+        stats_root = self.config.get('STATS_TEMP_ROOT', '/stat_tmp')   # tmpfs 挂载点
+        stats_dir = f"{stats_root}/pg_stat_tmp"                         # stats_temp_directory 指向
+        size = self.config.get('STATS_TEMP_SIZE', '1G')
+        u, g = self.username, self.username
 
-        # 添加到 fstab
-        fstab_entry = f"tmpfs {stats_dir} tmpfs size=512M,mode=1777 0 0"
+        # 1. 建挂载点 /stat_tmp（仅挂载点本身；pg_stat_tmp 必须在 mount 之后建，
+        #    否则 mount tmpfs 会遮蔽磁盘上预建的 pg_stat_tmp）
+        self.cmd.mkdir(stats_root, sudo=True)
 
-        stdout, stderr, code = self.ssh.execute(f"grep '{stats_dir}' /etc/fstab")
+        # 2. fstab 开机挂载 tmpfs
+        fstab_entry = f"tmpfs {stats_root} tmpfs defaults,size={size},noatime 1 1"
+        stdout, _, code = self.ssh.execute(
+            f"grep -qsE '^[^#]*[[:space:]]{stats_root}[[:space:]]' /etc/fstab"
+        )
         if code != 0:
             self.ssh.execute_sudo(f"echo '{fstab_entry}' >> /etc/fstab")
-            self.logger.info(f"已添加 fstab 条目: {fstab_entry}")
+            self.logger.info(f"已添加 fstab: {fstab_entry}")
 
-        # 挂载 tmpfs
-        self.ssh.execute_sudo(f"mount {stats_dir}")
+        # 3. 立即挂载（首次无需重启）
+        self.ssh.execute_sudo(f"mount {stats_root} 2>/dev/null || true")
 
-        # gs_guc reload（用探测到的 PGDATA）
+        # 3.5 mount 之后在 tmpfs 上建 pg_stat_tmp 子目录 + chown vastbase。
+        #     关键：必须在 mount 之后（否则被 tmpfs 遮蔽）；数据库不主动创建 stats_temp_directory。
+        #     tmpfs 重启清空，由下面 systemd 兜底重建。
+        self.cmd.mkdir(stats_dir, sudo=True)
+        self.cmd.chown(stats_dir, u, g, sudo=True)
+        # chmod 1777 消除 mkdir→chown 过渡窗口的 Permission denied
+        # （gs_guc reload 后 BACKEND 立即抢写，若 owner 尚未 chown 到 vastbase 则报错）
+        self.ssh.execute_sudo(f"chmod 1777 {stats_dir}")
+
+        # 4. systemd set_tmpfs_owner.service —— tmpfs 重启后清空 + owner 归 root，
+        #    开机自动 mkdir pg_stat_tmp + chown vastbase（数据库启动前确保目录就绪）。
+        #    Type=oneshot 支持多条 ExecStart 顺序执行。
+        service_content = (
+            "[Unit]\n"
+            "Description=Set tmpfs mount point owner to Vastbase\n"
+            "After=local-fs.target\n"
+            "Requires=local-fs.target\n"
+            "[Service]\n"
+            "Type=oneshot\n"
+            f"ExecStart=/bin/mkdir -p {stats_dir}\n"
+            f"ExecStart=/bin/chown -R {u}:{g} {stats_root}\n"
+            f"ExecStart=/bin/chmod 1777 {stats_dir}\n"
+            "[Install]\n"
+            "WantedBy=multi-user.target\n"
+        )
+        svc = "set_tmpfs_owner"
+        self.ssh.execute_sudo(
+            f"cat > /etc/systemd/system/{svc}.service << 'EOF'\n{service_content}EOF"
+        )
+        self.ssh.execute_sudo("systemctl daemon-reload")
+        self.ssh.execute_sudo(f"systemctl enable {svc} 2>/dev/null || true")
+        self.ssh.execute_sudo(f"systemctl start {svc}")
+
+        # 5. 首次 chown（systemd 已做，这里兜底确保当前 vastbase 可写）
+        self.cmd.chown(stats_root, u, g, sudo=True)
+
+        # 6. gs_guc reload stats_temp_directory（每节点本地 reload，集群/单机通用）
         pgdata = self.pgdata
         stdout, stderr, code = self.dbuser_ssh.execute(
             f"source ~/.Vastbase && gs_guc reload -D {pgdata} "
-            f"-c \"stats_temp_directory='{stats_dir}/pg_stat_tmp'\"",
+            f"-c \"stats_temp_directory='{stats_dir}'\"",
             timeout=60
         )
         if code != 0:
             self.logger.warning("gs_guc reload rc={}: {}".format(code, stderr.strip()))
         else:
-            self.logger.info("stats_temp_directory 已生效")
+            self.logger.info(f"stats_temp_directory='{stats_dir}' 已生效")
 
         self.logger.info("统计数据目录配置完成")
         return True

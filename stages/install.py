@@ -183,9 +183,12 @@ class Installer:
         # 兜底2：杀已知 vastbase 相关进程名（覆盖以 root 启动的 cm/om 进程）
         for proc in ["om_monitor", "has_agent", "has_server", "gaussdb", "cm_agent", "cm_server"]:
             self.ssh.execute_sudo(f"pkill -9 {proc} 2>/dev/null || true")
-        # 先 umount data_dir 下残留的 tmpfs 挂载（如 stats_temp_directory 配的 stats_temp），
-        # 否则 rm -rf 遇挂载点删不掉，残留 vastdata 空壳触发 _check_existing_db_safe 中止安装。
+        # 先 umount stats_temp 相关 tmpfs 挂载，否则 rm -rf 遇挂载点删不掉，
+        # 残留 vastdata 空壳触发 _check_existing_db_safe 中止安装。
+        # 覆盖：新方案 /stat_tmp + 旧方案 data_dir 下（PGDATA/stats_temp）。
+        stats_root = self.config.get('STATS_TEMP_ROOT', '/stat_tmp')
         self.ssh.execute_sudo(
+            f"umount {stats_root} 2>/dev/null; "
             f"mount -l -t tmpfs | awk '{{print $3}}' | grep -E '^{self.data_dir}(/|$)' "
             f"| xargs -r umount 2>/dev/null || true"
         )
