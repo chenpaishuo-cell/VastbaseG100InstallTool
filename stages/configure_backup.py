@@ -367,7 +367,6 @@ class ConfigureBackup:
             "__BACKUP_LOG__": self.backup_log,
             "__JOB_NUM__": self.job_num,
             "__RETENTION_WINDOW__": self.retention_window,
-            "__RETENTION_REDUNDANCY": self.retention_redundancy,
             "__RETENTION_REDUNDANCY__": self.retention_redundancy,
             "__WAL_DEPTH__": self.wal_depth,
             "__COMPRESS_ALGORITHM__": self.compress_algorithm,

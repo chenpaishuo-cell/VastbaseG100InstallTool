@@ -26,6 +26,6 @@
     "cleanup": true, "prepare": true, "preinstall": true, "install": true,
     "postinstall": true, "postcheck": true,
     "standardParams": true, "statsDir": true, "oswatch": true,
-    "systemd": false, "backup": false, "strictDeps": false
+    "systemd": false, "backup": true, "strictDeps": false
   }
 }

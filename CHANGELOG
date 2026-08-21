@@ -1,3 +1,13 @@
+## 2.0.6
+date: 2026-08-21
+
+### 备份配置模板替换 bug —— 客户现场两个问题同一根因（2026-08-21）
+- fix: `configure_backup.py` `create_backup_script` 的 replacements 字典存在多余错误占位符 `__RETENTION_REDUNDANCY`（缺尾部 `__`），且排在正确的 `__RETENTION_REDUNDANCY__` 之前执行 → 模板被替换成 `retention_redundancy="2__"`（非法值）→ `vb_probackup set-config` 整条命令报错失败 → **retention（0/0）与 compress（none/1）全部未持久化**（set-config 是一条命令，任一参数非法整条失败）
+- 影响①（客户现场：备份不删磁盘堆积）：retention-window=0 → 备份永不过期 → `delete --delete-expired` 永无过期概念 → 只增不删
+- 影响②（客户现场：压缩不生效）：compress-algorithm=none → backup 继承实例压缩配置（none）→ zratio≈1
+- 修复：删除错误占位符行（一行）。23/24 实测：show-config 持久化（retention-redundancy=2 / retention-window=7 / zlib / 5）+ 新备份 **zratio 0.94→1.03（压缩生效）** + delete 正确评估（REDUNDANCY=2 / WINDOW=7）+ WAL 清理（wal-depth 生效删 16MB）
+- 客户现场应急修复（DN 节点）：`sed -i 's/retention_redundancy="2__"/retention_redundancy="2"/' /home/vastbase/vbbackup/vb_backup.sh` → 重跑 set-config（retention/compress 正确参数）→ 手动 `vb_probackup delete --delete-expired --delete-wal --wal-depth 3` 清堆积
+
 ## 2.0.5
 date: 2026-07-27
 
