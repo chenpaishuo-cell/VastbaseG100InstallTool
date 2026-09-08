@@ -105,6 +105,81 @@ def test_xml_single_nic_unchanged():
     assert "sshIp1" not in xml, "单网卡不应有sshIp1"
 
 
+def test_validate_multi_nic_ips_rejects_duplicate_service_ip():
+    """多网卡业务 IP 重复 → 校验报错（客户现场 GAUSS-51400 根因防呆）"""
+    import web_app
+    importlib.reload(web_app)
+    machines = [
+        {"multiNic": True, "serviceIp": "192.168.0.181", "internalIp": "192.168.0.181"},
+        {"multiNic": True, "serviceIp": "192.168.0.181", "internalIp": "192.168.0.182"},
+        {"multiNic": True, "serviceIp": "192.168.0.181", "internalIp": "192.168.0.185"},
+    ]
+    errors = web_app.validate_multi_nic_ips(machines)
+    assert any("业务 IP" in e for e in errors), "业务 IP 重复应报错"
+    assert not any("内部 IP" in e for e in errors), "内部 IP 不重复不应报错"
+
+
+def test_validate_multi_nic_ips_passes_unique():
+    """各填各的 IP → 校验通过"""
+    import web_app
+    importlib.reload(web_app)
+    machines = [
+        {"multiNic": True, "serviceIp": "192.168.0.181", "internalIp": "192.168.0.181"},
+        {"multiNic": True, "serviceIp": "192.168.0.182", "internalIp": "192.168.0.182"},
+    ]
+    assert web_app.validate_multi_nic_ips(machines) == []
+
+
+def test_validate_multi_nic_ips_allows_empty_and_single():
+    """未填/单节点/未勾多网卡 → 不报错（不打扰正常场景）"""
+    import web_app
+    importlib.reload(web_app)
+    # 全空
+    assert web_app.validate_multi_nic_ips([
+        {"multiNic": True, "serviceIp": "", "internalIp": ""},
+        {"multiNic": True, "serviceIp": "", "internalIp": ""},
+    ]) == []
+    # 只有一台填了（其余空）→ filled 长度 1，不算重复
+    assert web_app.validate_multi_nic_ips([
+        {"multiNic": True, "serviceIp": "192.168.0.181", "internalIp": ""},
+        {"multiNic": True, "serviceIp": "", "internalIp": ""},
+    ]) == []
+    # 未勾多网卡 → 不参与
+    assert web_app.validate_multi_nic_ips([
+        {"multiNic": False, "serviceIp": "1.1.1.1", "internalIp": ""},
+        {"multiNic": False, "serviceIp": "1.1.1.1", "internalIp": ""},
+    ]) == []
+
+
+def test_api_install_rejects_duplicate_service_ip():
+    """/api/install 提交时拦截重复业务 IP（端到端）"""
+    import web_app
+    importlib.reload(web_app)
+    web_app.app.config["TESTING"] = True
+    with web_app.app.test_client() as client:
+        resp = client.post("/api/install", data={
+            "mode": "3cm2dn",
+            "machines": json.dumps([
+                {"ip": "183.36.179.52", "port": "8181", "rootPassword": "x", "hostname": "dxfserver-01",
+                 "changeHostname": True, "multiNic": True, "serviceIp": "192.168.0.181",
+                 "internalIp": "192.168.0.181"},
+                {"ip": "183.36.179.52", "port": "8182", "rootPassword": "x", "hostname": "dxfserver-02",
+                 "changeHostname": True, "multiNic": True, "serviceIp": "192.168.0.181",
+                 "internalIp": "192.168.0.182"},
+                {"ip": "183.36.179.52", "port": "8185", "rootPassword": "x", "hostname": "dxfserver-03",
+                 "changeHostname": True, "multiNic": True, "serviceIp": "192.168.0.181",
+                 "internalIp": "192.168.0.185"},
+            ]),
+            "username": "vastbase",
+            "dbPassword": "P",
+            "compatibility": "PostgreSQL",
+            "dataDir": "/data",
+        })
+        assert resp.status_code == 400, "重复业务 IP 应被 400 拒绝"
+        body = resp.get_json()
+        assert "业务 IP" in body["message"], f"错误消息应提示业务 IP 重复，实际: {body['message']}"
+
+
 def test_connect_node_uses_per_node_port():
     """_connect_node 用各节点端口，同IP不同端口不误判为主连接"""
     from unittest.mock import MagicMock, patch

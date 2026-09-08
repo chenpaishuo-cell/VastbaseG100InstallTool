@@ -314,6 +314,12 @@ class Installer:
         if not self.configure_dbuser_sudoers():
             return False
 
+        # 残留属主预检必须在任何 mkdir/chown 变更之前执行：
+        # 若 dataDir 落在别人的目录树上（如复用仲裁节点上旧集群的 vastbase 目录），
+        # 先中止，避免下面的 chown {data_dir} 把旧集群的父目录属主抢走。
+        if not self._check_residual_dirs_owner():
+            return False
+
         dirs_to_create = [
             (self.data_dir, "700"),
             (self.backup_dir, "700"),
@@ -329,9 +335,56 @@ class Installer:
             else:
                 dir_path = dir_info
                 mode = "700"
-            self.cmd.mkdir(dir_path, mode=mode, sudo=True)
-            self.cmd.chown(dir_path, self.username, self.groupname, sudo=True)
+            stdout, stderr, code = self.cmd.mkdir(dir_path, mode=mode, sudo=True)
+            if code != 0:
+                self.logger.error(
+                    "目录创建失败: {} ({})".format(dir_path, (stderr or stdout or "").strip())
+                )
+                return False
+            stdout, stderr, code = self.cmd.chown(
+                dir_path, self.username, self.groupname, sudo=True
+            )
+            if code != 0:
+                self.logger.error(
+                    "目录属主设置失败: {} ({})".format(dir_path, (stderr or stdout or "").strip())
+                )
+                return False
         self.logger.info("用户和目录创建完成")
+        return True
+
+    def _check_residual_dirs_owner(self) -> bool:
+        """预检：安装将写入的深层路径若已存在，属主必须是 vastbase。
+
+        gs_preinstall createDirs（PreInstallUtility prepareGivenPath）对已存在路径
+        只查属主可写，不修复属主——残留的 root 属主子目录会在这里报
+        GAUSS-50102 "not writable for vastbase"（如跳过清理旧安装重装时）。
+        在 Phase 1 提前暴露并给出修复指引，而不是等上传解压完 8 分钟后才在
+        gs_preinstall 炸。检查范围：XML 各节点路径的本地等价（vblogs/tmp/vastdata）。
+        """
+        subpaths = [
+            f"{self.data_dir}/vblogs",
+            f"{self.data_dir}/vblogs/vastbase",
+            f"{self.data_dir}/tmp",
+            f"{self.data_dir}/vastdata",
+        ]
+        bad = []
+        for path in subpaths:
+            stdout, stderr, code = self.ssh.execute(
+                "if [ -d {p} ]; then stat -c '%U' {p}; fi".format(p=shlex.quote(path))
+            )
+            if code == 0 and stdout.strip() and stdout.strip() != self.username:
+                bad.append((path, stdout.strip()))
+        if bad:
+            detail = "; ".join("{}={}".format(p, u) for p, u in bad)
+            self.logger.error(
+                "残留目录属主不是 {}：{}。gs_preinstall 会报 GAUSS-50102 "
+                "(not writable)。请勾选「清理旧安装」重装，或手工修复："
+                "chown -R {}:{} {}".format(
+                    self.username, detail, self.username, self.groupname,
+                    " ".join(shlex.quote(p) for p, _ in bad),
+                )
+            )
+            return False
         return True
 
     def configure_dbuser_sudoers(self) -> bool:

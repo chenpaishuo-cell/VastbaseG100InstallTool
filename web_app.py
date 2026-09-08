@@ -157,6 +157,29 @@ def normalized_multi_nic_list(machines, key):
     return values if any_multi else []
 
 
+def validate_multi_nic_ips(machines):
+    """多网卡场景校验 serviceIp/internalIp 不重复（每台机器应各填各的）。
+
+    NAT/端口映射批量复制粘贴时三张卡片易填成同一个值（如全是第一台的 IP），
+    XML 的 sshIp1 会全部指向同一节点 → gs_sshexkey 互信只分发到该节点 →
+    其余节点无互信 → gs_preinstall setHostIpEnv GAUSS-51400。
+    返回错误消息列表（空=通过）。
+    """
+    errors = []
+    for key, label in (("serviceIp", "机器业务 IP 地址"), ("internalIp", "机器内部 IP 地址")):
+        values = [m.get(key, "").strip() for m in machines if m.get("multiNic")]
+        filled = [v for v in values if v]
+        # ≥2 台填了该字段但去重后数量变少 → 存在重复
+        if len(filled) >= 2 and len(set(filled)) < len(filled):
+            duplicates = sorted({v for v in filled if filled.count(v) > 1})
+            errors.append(
+                f"多台机器的「{label}」重复（{', '.join(duplicates)}）："
+                f"每台机器应填写各自的{'业务' if key == 'serviceIp' else '内部'} IP，"
+                "不能填同一个地址，否则节点间互信建立失败（GAUSS-51400）"
+            )
+    return errors
+
+
 def parse_cpu_online(raw: str) -> int:
     """Parse Linux /sys/devices/system/cpu/online format, e.g. 0-3,8."""
     total = 0
@@ -588,6 +611,11 @@ def api_install():
     config = build_runtime_config()
     if not config.get("CLUSTER_IP"):
         return jsonify({"ok": False, "message": "请至少填写一台机器 IP"}), 400
+
+    # 多网卡 IP 重复校验（NAT 批量复制粘贴防呆，见 validate_multi_nic_ips 注释）
+    multi_nic_errors = validate_multi_nic_ips(config.get("_WEB_NODES", []))
+    if multi_nic_errors:
+        return jsonify({"ok": False, "message": "；".join(multi_nic_errors)}), 400
 
     flow = config.get("_INSTALL_FLOW", {})
     skip_flags = []

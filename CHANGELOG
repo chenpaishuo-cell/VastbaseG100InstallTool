@@ -1,3 +1,15 @@
+## 2.0.7
+date: 2026-09-08
+
+### 残留目录属主预检（客户现场 GAUSS-50102 防呆）
+- fix: 跳过「清理旧安装」重装时，残留的 root 属主子目录（如 /data/vastbase/vastdata/vblogs/vastbase）让 gs_preinstall createDirs 报 GAUSS-50102 "not writable for vastbase"（单节点 Failure，其余 Success），且要等上传解压完 8 分钟后才暴露。Phase 1 `create_user_and_directories` 新增 `_check_residual_dirs_owner`：data_dir 下 vblogs/vblogs/vastbase/tmp/vastdata 已存在且属主≠vastbase → 立即中止并给 chown 修复指引
+- fix: mkdir/chown 返回码此前不检查（静默失败），现在非 0 即中止并打错误日志
+- fix: 预检提前到 mkdir/chown 任何变更之前（复用仲裁节点场景：dataDir 若落旧集群目录树，chown {data_dir} 会先把旧集群父目录属主抢走——23 真机验证 vastbase2 撞旧 vastbase 目录被拦且旧属主未被改动）
+
+### 多网卡 IP 重复校验（客户现场 GAUSS-51400 防呆）
+- fix: NAT/端口映射场景（同 IP 不同端口，如 183.36.179.52:8181/8182/8185 → 内网 192.168.0.x）批量复制粘贴时，多张机器卡片的「机器业务 IP 地址」易填成同一个值 → XML 三个节点的 sshIp1 全指向第一台 → gs_sshexkey 互信只分发到第一台 → 其余节点无互信 → gs_preinstall setHostIpEnv 报 GAUSS-51400（sed /etc/profile Failure）
+- feat: `/api/install` 提交时校验多网卡场景 serviceIp/internalIp 重复（≥2 台非空且去重后变少 → 400 拒绝并提示每台填各自 IP），不打扰单网卡/未填场景
+
 ## 2.0.6
 date: 2026-08-21
 
