@@ -92,3 +92,58 @@ def test_mkdir_chown_failure_aborts():
     inst.cmd.mkdir.return_value = ("", "Read-only file system", 1)
     assert inst.create_user_and_directories() is False
     inst.logger.error.assert_called()
+
+
+def test_traversal_check_detects_blocked_parent():
+    """dbuser touch 失败（父目录 700 无 x）→ 预检报错并给 chmod 711 指引"""
+    inst = _make_installer()
+    inst.ssh = MagicMock()
+    # touch 失败；祖先定位返回 /data
+    inst.ssh.execute.side_effect = [
+        ("sh: /data/vb_g100/.vb_install_probe: Permission denied", "", 1),
+        ("/data\n", "", 0),
+    ]
+    assert inst._check_dbuser_path_traversal() is False
+    msg = inst.logger.error.call_args[0][0]
+    assert "GAUSS-50102" in msg
+    assert "chmod 711 /data" in msg, "应给出精确的 chmod 711 修复命令"
+
+
+def test_traversal_check_passes_when_writable():
+    """dbuser touch 成功 → 放行"""
+    inst = _make_installer()
+    inst.ssh = MagicMock()
+    inst.ssh.execute.return_value = ("", "", 0)
+    assert inst._check_dbuser_path_traversal() is True
+
+
+def test_traversal_integrated_in_create_user():
+    """集成：touch 失败时 create_user_and_directories 整体失败"""
+    from stages.install import Installer
+
+    inst = Installer.__new__(Installer)
+    inst.username = "vastbase3"
+    inst.groupname = "vastbase3"
+    inst.data_dir = "/data/vb_g100"
+    inst.backup_dir = "/backup"
+    inst.soft_site = "/soft"
+    inst.tool_site = "/tool"
+    inst.has_site = "/has"
+    inst.db_password = "pw12345678"
+    inst.config = {"SUDOERS_FULL_RANGE": True}
+    inst.logger = MagicMock()
+    inst.ssh = MagicMock()
+    inst.ssh.execute.return_value = ("", "", 0)
+    inst.ssh.execute_sudo.return_value = ("", "", 0)
+    inst.cmd = MagicMock()
+    inst.cmd.mkdir.return_value = ("", "", 0)
+    inst.cmd.chown.return_value = ("", "", 0)
+    # touch 命令失败（第 4 次 execute 调用是 traversal probe）
+    def execute_side_effect(cmd, timeout=None):
+        if ".vb_install_probe" in cmd:
+            return ("Permission denied", "", 1)
+        return ("", "", 0)
+    inst.ssh.execute.side_effect = execute_side_effect
+    assert inst.create_user_and_directories() is False
+    args = inst.logger.error.call_args[0][0]
+    assert "无法写入" in args

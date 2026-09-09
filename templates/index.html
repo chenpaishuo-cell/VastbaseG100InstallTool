@@ -146,6 +146,13 @@
               <label class="yum-field"><span>YUM 离线镜像源 <a class="help-icon" href="/docs/make-yum-offline-package" target="_blank" title="点击查看YUM离线镜像源构建教程">?</a></span><input type="file" name="yumRepo"></label>
               <label>OSWatcher<input type="file" name="oswatchPackage"></label>
             </div>
+            <div class="mt-2.5 rounded-md border border-dashed border-line bg-soft px-3 py-2.5">
+              <label class="switch-inline"><input type="checkbox" id="packagesOnTarget" name="packagesOnTarget"><span>安装包已在目标机器上（网络慢免上传，直接使用机器内安装包）</span></label>
+              <div id="remotePackageFields" class="form-grid mt-2 hidden">
+                <label>机器内数据库安装包路径<input name="remoteDbPackage" placeholder="如 /tmp/Vastbase-G100-3.0_Build9_31338-Linux-x86_64.tar.gz"></label>
+                <label>机器内 HAS 安装包路径<input name="remoteHasPackage" placeholder="如 /tmp/HAS-G100-3.6.1_7298-Linux-x86_64.tar.gz"></label>
+              </div>
+            </div>
           </div>
 
           <div class="panel rounded-lg border border-line bg-white p-4">

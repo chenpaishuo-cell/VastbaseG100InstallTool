@@ -260,7 +260,10 @@ def build_runtime_config(save_uploads: bool = True):
     internal_ssh_port = internal_ssh_ports[0] if internal_ssh_ports else ""
 
     username = request.form.get("username", "vastbase").strip() or "vastbase"
-    data_dir = request.form.get("dataDir", "/data").strip() or "/data"
+    # rstrip 尾斜杠：用户填 "/data/vastbase3/" 时 XML 会生成
+    # gaussdbLogPath=/data/vastbase3//vblogs（双斜杠），gs_preinstall 路径解析
+    # 存在不确定性（客户现场 GAUSS-50102 排查时发现）。统一去掉尾部斜杠。
+    data_dir = request.form.get("dataDir", "/data").strip().rstrip("/") or "/"
 
     config = dict(base)
     config.update(
@@ -348,6 +351,19 @@ def build_runtime_config(save_uploads: bool = True):
             path = package_path_from_upload(field) or package_path_from_saved_name(field)
         if path:
             config[config_key] = path
+
+    # 安装包已在目标机器上（scp 慢场景免上传）：远端路径覆盖本地包配置，
+    # 安装阶段跳过 SFTP，改为在目标机 cp + 解压
+    if bool_value("packagesOnTarget"):
+        remote_normal = request.form.get("remoteDbPackage", "").strip()
+        remote_has = request.form.get("remoteHasPackage", "").strip()
+        if remote_normal:
+            config["REMOTE_PACKAGES"] = True
+            config["REMOTE_PACKAGE_NORMAL"] = remote_normal
+            config["PACKAGE_NORMAL"] = remote_normal
+        if remote_has:
+            config["REMOTE_PACKAGE_HAS"] = remote_has
+            config["PACKAGE_HAS"] = remote_has
 
     return config
 

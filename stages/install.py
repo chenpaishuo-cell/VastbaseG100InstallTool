@@ -72,6 +72,11 @@ class Installer:
         self.cluster_ip = config.get('CLUSTER_IP', ['127.0.0.1'])
         self.package_normal = config.get('PACKAGE_NORMAL', '')
         self.package_has = config.get('PACKAGE_HAS', '')
+        # 远端安装包模式（scp 慢场景）：路径指向目标机内已有文件，
+        # 安装时跳过 SFTP 上传，改为远程 cp 到 soft 目录
+        self.remote_packages = bool(config.get('REMOTE_PACKAGES'))
+        self.remote_package_normal = config.get('REMOTE_PACKAGE_NORMAL', '')
+        self.remote_package_has = config.get('REMOTE_PACKAGE_HAS', '')
         self.license_file = config.get('LICENSE_FILE', '')
         self.mode = config.get('MODE', '1dn')
         from utils.xml_generator import parse_topology
@@ -349,6 +354,10 @@ class Installer:
                     "目录属主设置失败: {} ({})".format(dir_path, (stderr or stdout or "").strip())
                 )
                 return False
+        # dbuser 视角实测写入：root 建目录全成功不代表 dbuser 能穿越父目录
+        # （复用仲裁节点 /data=旧集群用户 700 的场景），gs_preinstall 才会炸
+        if not self._check_dbuser_path_traversal():
+            return False
         self.logger.info("用户和目录创建完成")
         return True
 
@@ -382,6 +391,60 @@ class Installer:
                 "chown -R {}:{} {}".format(
                     self.username, detail, self.username, self.groupname,
                     " ".join(shlex.quote(p) for p, _ in bad),
+                )
+            )
+            return False
+        return True
+
+    def _check_dbuser_path_traversal(self) -> bool:
+        """预检：dbuser 能否真实穿越父目录并写入 data_dir（dbuser 视角）。
+
+        工具全程 root 执行（root 无视权限穿越，mkdir/chown 都会成功），但
+        gs_preinstall createDirs 以 dbuser 身份 pssh 执行——Linux 访问深层路径
+        需要逐层父目录的 x 权限。客户现场实例：/data 属主是另一套集群的
+        vastbase2 且 700，复用仲裁节点上装新集群（vastbase3），工具 root 建
+        /data/vastbase3 + chown 全部成功，但 vastbase3 在 /data 无 x 权限 →
+        路径解析 EACCES → gs_preinstall GAUSS-50102 not writable（换用户/换
+        子路径/换端口都无效，因为共享同一个父目录）。
+        root 视角的 stat 检查发现不了这个问题，必须以 dbuser 实测 touch。
+        修复指引：chmod 711 <父目录>（o+x 只授穿越权不授浏览权，Oracle 多
+        实例共存的标准做法，不影响旧集群属主）。
+        """
+        probe = f"{self.data_dir}/.vb_install_probe"
+        # runuser 比 su 轻（不启动 login shell，不踩 .bashrc/.Vastbase 污染）
+        cmd = (
+            "runuser -u {u} -- sh -c 'touch {p} && rm -f {p}' 2>&1".format(
+                u=shlex.quote(self.username), p=shlex.quote(probe)
+            )
+        )
+        stdout, stderr, code = self.ssh.execute(cmd)
+        output = (stdout + stderr).strip()
+        if code != 0:
+            # 定位第一个 vastbase 无 x 权限的祖先目录，给出精确修复命令。
+            # 从 data_dir 的父目录开始向上探测：data_dir 自身刚被 chown 给
+            # vastbase（cd 必然成功），挡路的一定在更上层。
+            ancestor_cmd = (
+                "p=$(dirname {d}); while [ \"$p\" != \"/\" ]; do "
+                "runuser -u {u} -- sh -c \"cd '$p'\" 2>/dev/null || "
+                "{{ echo \\\"$p\\\"; break; }}; "
+                "p=$(dirname \"$p\"); done".format(
+                    u=shlex.quote(self.username), d=shlex.quote(self.data_dir)
+                )
+            )
+            a_out, _, _ = self.ssh.execute(ancestor_cmd)
+            blocker = a_out.strip().splitlines()[-1].strip().strip('"') if a_out.strip() else ""
+            fix = (
+                "chmod 711 {}".format(shlex.quote(blocker))
+                if blocker else
+                "chmod 711 {} 及其各级父目录".format(shlex.quote(self.data_dir))
+            )
+            self.logger.error(
+                "数据库用户 [{}] 无法写入 {}（{}）。gs_preinstall 会报 GAUSS-50102 "
+                "(not writable)——通常是父目录属主是其他用户且无 o+x（如复用节点上 "
+                "/data=旧集群用户 700）。修复：{}（o+x 只授穿越权，不影响原属主），"
+                "或为集群换一个不冲突的根目录。".format(
+                    self.username, self.data_dir, output or " Permission denied",
+                    fix,
                 )
             )
             return False
@@ -589,6 +652,59 @@ class Installer:
         _, _, code = self.ssh.execute(f"test -x {gs_preinstall_path}")
         return code == 0
 
+    def _stage_remote_packages(self, need_has: bool) -> bool:
+        """远端机内安装包模式：校验路径存在 → cp 到 soft 目录（免 SFTP 上传）。
+
+        客户场景：网络慢 scp 上传 250MB 需数分钟，客户提前把安装包（含 HAS）
+        直接拷贝到目标机器（如 /tmp/）。此模式下：
+        - 逐包校验机内路径存在（root 可读），不存在立即报错给出路径
+        - cp 到 soft 目录（cp 而非 mv——保留客户原始文件，soft 目录由工具管理）
+        - 后续解压流程与上传模式完全一致（通配 *Vastbase-G100*.tar.gz）
+        """
+        packages = [("数据库安装包", self.remote_package_normal or self.package_normal)]
+        if need_has:
+            packages.append(("HAS 安装包", self.remote_package_has or self.package_has))
+
+        for label, src in packages:
+            if not src:
+                self.logger.error(f"远端模式缺少{label}路径")
+                return False
+            stdout, stderr, code = self.ssh.execute(
+                "test -r {p} && echo FOUND".format(p=shlex.quote(src))
+            )
+            if code != 0 or "FOUND" not in stdout:
+                size_hint = ""
+                stdout2, _, _ = self.ssh.execute(
+                    "ls -lh {d}/*.tar.gz 2>/dev/null | head -5".format(
+                        d=shlex.quote(os.path.dirname(src) or "/")
+                    )
+                )
+                if stdout2.strip():
+                    size_hint = "\n该目录下可读的 tar.gz：\n" + stdout2.strip()
+                self.logger.error(
+                    "机器内{}路径不存在或不可读: {}{}。"
+                    "请检查路径拼写，或将安装包拷贝到目标机器后重试。".format(
+                        label, src, size_hint
+                    )
+                )
+                return False
+            self.logger.info(f"机器内{label}就绪: {src}")
+
+            dest = f"{self.soft_site}/{os.path.basename(src)}"
+            stdout, stderr, code = self.ssh.execute_sudo(
+                "cp -f {s} {d}".format(s=shlex.quote(src), d=shlex.quote(dest)),
+                timeout=600,
+            )
+            if code != 0:
+                self.logger.error(
+                    "{} 拷贝失败 {} -> {}: {}".format(
+                        label, src, dest, (stderr or stdout or "").strip()
+                    )
+                )
+                return False
+            self.logger.info(f"{label}已拷贝到解压目录: {dest}")
+        return True
+
     def extract_packages(self) -> bool:
         """
         解压安装包（HAS+普通包模式）
@@ -617,46 +733,58 @@ class Installer:
             )
             return True
 
-        # 2. 检查本地文件是否存在
-        self.logger.info(f"检查本地安装包: {self.package_normal}")
-        if not self.file_transfer.check_local_file(self.package_normal):
-            self.logger.error(f"本地安装包不存在: {self.package_normal}")
-            return False
-
-        if need_has:
-            self.logger.info(f"检查本地安装包: {self.package_has}")
-            if not self.file_transfer.check_local_file(self.package_has):
-                self.logger.error(f"本地安装包不存在: {self.package_has}")
+        # 2/3/4. 包获取：远端机内路径模式（免上传）或 本地检查+SFTP 上传
+        if self.remote_packages:
+            # 远端模式：先建目录清残留，再校验机内路径并 cp 到 soft
+            self.cmd.mkdir(self.soft_site, sudo=True)
+            self.ssh.execute_sudo(
+                f"rm -rf {self.soft_site}/vastbase-installer "
+                f"{self.soft_site}/*Vastbase-G100*.tar.gz "
+                f"{self.soft_site}/*HAS-G100*.tar.gz"
+            )
+            if not self._stage_remote_packages(need_has):
                 return False
-        
-        # 3. 创建远程目标目录
-        self.cmd.mkdir(self.soft_site, sudo=True)
-        self.ssh.execute_sudo(
-            f"rm -rf {self.soft_site}/vastbase-installer "
-            f"{self.soft_site}/*Vastbase-G100*.tar.gz "
-            f"{self.soft_site}/*HAS-G100*.tar.gz"
-        )
-        
-        # 4. SFTP上传安装包
-        self.logger.info("上传安装包到目标机器...")
+        else:
+            # 检查本地文件是否存在
+            self.logger.info(f"检查本地安装包: {self.package_normal}")
+            if not self.file_transfer.check_local_file(self.package_normal):
+                self.logger.error(f"本地安装包不存在: {self.package_normal}")
+                return False
 
-        normal_filename = os.path.basename(self.package_normal)
+            if need_has:
+                self.logger.info(f"检查本地安装包: {self.package_has}")
+                if not self.file_transfer.check_local_file(self.package_has):
+                    self.logger.error(f"本地安装包不存在: {self.package_has}")
+                    return False
 
-        # 上传 HAS 包（仅集群模式）
-        if need_has:
-            has_filename = os.path.basename(self.package_has)
-            self.logger.info(f"上传 HAS 包: {self.package_has}")
-            success, message = self.file_transfer.upload(self.package_has, f"{self.soft_site}/{has_filename}")
+            # 创建远程目标目录
+            self.cmd.mkdir(self.soft_site, sudo=True)
+            self.ssh.execute_sudo(
+                f"rm -rf {self.soft_site}/vastbase-installer "
+                f"{self.soft_site}/*Vastbase-G100*.tar.gz "
+                f"{self.soft_site}/*HAS-G100*.tar.gz"
+            )
+
+            # SFTP上传安装包
+            self.logger.info("上传安装包到目标机器...")
+
+            normal_filename = os.path.basename(self.package_normal)
+
+            # 上传 HAS 包（仅集群模式）
+            if need_has:
+                has_filename = os.path.basename(self.package_has)
+                self.logger.info(f"上传 HAS 包: {self.package_has}")
+                success, message = self.file_transfer.upload(self.package_has, f"{self.soft_site}/{has_filename}")
+                if not success:
+                    self.logger.error(f"HAS 包上传失败: {message}")
+                    return False
+
+            # 上传普通包
+            self.logger.info(f"上传普通包: {self.package_normal}")
+            success, message = self.file_transfer.upload(self.package_normal, f"{self.soft_site}/{normal_filename}")
             if not success:
-                self.logger.error(f"HAS 包上传失败: {message}")
+                self.logger.error(f"普通包上传失败: {message}")
                 return False
-
-        # 上传普通包
-        self.logger.info(f"上传普通包: {self.package_normal}")
-        success, message = self.file_transfer.upload(self.package_normal, f"{self.soft_site}/{normal_filename}")
-        if not success:
-            self.logger.error(f"普通包上传失败: {message}")
-            return False
 
         # 5. 远程解压
         self.logger.info("解压外层安装包...")

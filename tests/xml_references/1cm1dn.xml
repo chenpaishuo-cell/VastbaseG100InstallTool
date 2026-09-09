@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- v2.0.3+ 行为参考：1cm1dn 走 single_node 风格（cm_server 仅 node_count>=3 才配，
+     否则 GAUSS-51236）；单网卡默认端口不生成 sshPort（gs_preinstall 默认 22） -->
 <ROOT>
   <CLUSTER>
     <PARAM name="clusterName" value="vastbase" />
@@ -10,26 +12,17 @@
     <PARAM name="corePath" value="/backup/core_pattern"/>
     <PARAM name="backIp1s" value="192.168.100.1"/>
   </CLUSTER>
-  
+
   <DEVICELIST>
     <DEVICE sn="vdb1">
       <PARAM name="name" value="vdb1"/>
       <PARAM name="azName" value="AZ1"/>
       <PARAM name="azPriority" value="1"/>
       <PARAM name="backIp1" value="192.168.100.1"/>
-      <PARAM name="sshPort" value="22"/>
-   <!--CM Info-->
-      <PARAM name="cmsNum" value="1"/>
-      <PARAM name="cmDir" value="/home/vastbase/has"/>
-      <PARAM name="cmServerPortBase" value="15000"/>
-      <PARAM name="cmServerListenIp1" value="192.168.100.1"/>
-      <PARAM name="cmServerHaIp1" value="192.168.100.1"/>
-      <PARAM name="cmServerlevel" value="1"/>
-      <PARAM name="cmServerRelation" value="vdb1"/>
-    <!--DN Info-->
+    <!--DN Info（无 cm_server：single_node 风格）-->
       <PARAM name="dataNum" value="1"/>
       <PARAM name="dataPortBase" value="5432"/>
       <PARAM name="dataNode1" value="/data/vastdata"/>
     </DEVICE>
   </DEVICELIST>
-</ROOT>  
+</ROOT>

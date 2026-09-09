@@ -426,6 +426,16 @@ flowPostinstall.addEventListener("change", () => {
   postFlow.classList.toggle("hidden", !flowPostinstall.checked);
 });
 
+// 安装包已在目标机器上：勾选后展开远端路径输入（scp 慢场景免上传）
+const packagesOnTarget = document.querySelector("#packagesOnTarget");
+const remotePackageFields = document.querySelector("#remotePackageFields");
+if (packagesOnTarget && remotePackageFields) {
+  packagesOnTarget.addEventListener("change", () => {
+    remotePackageFields.classList.toggle("hidden", !packagesOnTarget.checked);
+    scheduleSaveDraft();
+  });
+}
+
 flowPrepare.addEventListener("change", () => {
   if (!flowPrepare.checked) {
     osPatchFlow.classList.add("hidden");

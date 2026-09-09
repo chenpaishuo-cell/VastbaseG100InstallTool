@@ -73,7 +73,9 @@ def generate_xml(config: dict, mode: str) -> str:
 
     # 路径配置
     home = config.get('HOME_SITE', '/home/vastbase')
-    data = config.get('DATA_DIR', '/data')
+    # 防御性 rstrip 尾斜杠（web 层已处理，CLI config 兜底）：
+    # 否则 XML 产出 /data/vastbase3//vblogs 双斜杠路径
+    data = config.get('DATA_DIR', '/data').rstrip('/') or '/'
     backup = config.get('BACKUP_DIR', '/backup/vastbase')
     tool = config.get('TOOL_SITE', '/home/vastbase/tool')
     has_dir = config.get('HAS_SITE', '/home/vastbase/has')
