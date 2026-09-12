@@ -315,6 +315,12 @@ class Installer:
             self.logger.info(
                 "用户 [{}] 已存在，已强制重置密码为当前配置值".format(self.username)
             )
+            # home 健康检查：已存在用户的 home 可能被手工清理整删（rm -rf /home/<user>）
+            # 或属主漂移（root）。无 home 时 ssh 登录异常 → gs_preinstall 建 dbuser
+            # 互信 SSH exception（GAUSS-51101）/ gs_preinstall GAUSS-50202（home 须空
+            # 且可写）。此处在 Phase 1 自动修复，而不是装到一半才炸。
+            if not self._ensure_user_home():
+                return False
 
         if not self.configure_dbuser_sudoers():
             return False
@@ -447,6 +453,71 @@ class Installer:
                     fix,
                 )
             )
+            return False
+        return True
+
+    def _ensure_user_home(self) -> bool:
+        """已存在用户的 home 健康检查与自动修复。
+
+        场景：用户名下无正在运行的库（安全检查已过），但 home 被整删
+        （rm -rf /home/<user>，用户还在）、属主漂移（root）、或 home 内容被
+        cleanup 清空后 .bashrc 缺失。后果：
+        - 无 home → ssh 登录异常 → gs_preinstall 建 dbuser 互信
+          SSH exception（GAUSS-51101）
+        - home 属主 root/不可写 → gs_preinstall GAUSS-50202/50205
+        - 无 .bashrc → gs_preinstall 注册 ssh-agent 时 sed .bashrc 报错
+          GAUSS-51632 "Failed to update env file"（cleanup rm -rf home/* 会删掉）
+        修复动作（保守，不清已有内容）：
+        - home 不存在 → mkdir + 拷 /etc/skel 模板 + chown + 700
+        - 属主错 → chown -R（不动内容）
+        - .bashrc/.bash_profile 缺失 → 从 /etc/skel 补
+        """
+        home = f"/home/{self.username}"
+        stdout, _, code = self.ssh.execute(f"test -d {home} && stat -c '%U' {home}")
+        out = stdout.strip()
+        if code != 0:
+            # 不存在 → 重建（useradd -m 的等价动作：目录 + skel 模板）
+            self.ssh.execute_sudo(
+                f"mkdir -p {home} && cp -r /etc/skel/. {home}/ 2>/dev/null || true"
+            )
+            self.ssh.execute_sudo(
+                f"chown -R {self.username}:{self.groupname} {home} && chmod 700 {home}"
+            )
+            self.logger.info(
+                "用户 [{}] 的 home 不存在，已重建（含 skel 模板）: {}".format(
+                    self.username, home
+                )
+            )
+        elif out != self.username:
+            # 存在但属主不对 → 修属主（不清内容）
+            self.ssh.execute_sudo(
+                f"chown -R {self.username}:{self.groupname} {home}"
+            )
+            self.logger.warning(
+                "用户 [{}] 的 home 属主是 [{}]（应为本人），已修正属主".format(
+                    self.username, out
+                )
+            )
+        # .bashrc/.bash_profile 兜底：cleanup rm -rf home/* 会连 skel 文件一起删，
+        # gs_preinstall 注册 ssh-agent 需要 sed /home/<u>/.bashrc（GAUSS-51632）。
+        # 注意不用 for..do..done：经 sudo -S 包装后外层 bash 会在顶层解析到
+        # 裸 do 关键字报语法错误（实测 23:29 24 节点），平铺命令最稳。
+        self.ssh.execute_sudo(
+            f"test -f {home}/.bashrc || cp /etc/skel/.bashrc {home}/.bashrc 2>/dev/null || true"
+        )
+        self.ssh.execute_sudo(
+            f"test -f {home}/.bash_profile || cp /etc/skel/.bash_profile {home}/.bash_profile 2>/dev/null || true"
+        )
+        self.ssh.execute_sudo(
+            f"chown {self.username}:{self.groupname} {home}/.bashrc {home}/.bash_profile 2>/dev/null || true"
+        )
+        # 复核
+        stdout, _, code = self.ssh.execute(
+            f"test -d {home} && test \"$(stat -c '%U' {home})\" = {shlex.quote(self.username)} "
+            f"&& test -f {home}/.bashrc && echo OK"
+        )
+        if code != 0 or "OK" not in stdout:
+            self.logger.error("用户 [{}] home 修复失败: {}".format(self.username, home))
             return False
         return True
 
@@ -1120,6 +1191,7 @@ export PGUSER={self.username}
         vastbase_content = (
             f"export PGPORT={self.pgport}\n"
             f"export PGUSER={self.username}\n"
+            f"export PGDATABASE=postgres\n"
             f"export PGDATA={pgdata}\n"
             f"export GAUSSHOME={self.home_site}\n"
             f"export PATH={self.home_site}/bin:$PATH\n"
@@ -1154,6 +1226,14 @@ export PGUSER={self.username}
             return False
         self.logger.info("vb_initdb 完成")
 
+        # 5.5 安装 license（单机路径必须：vb_initdb 不装 license，启动时按
+        # license_path 找不到会 "license reload failed → shutdown database"）。
+        # 集群路径由 gs_preinstall/gs_install 自动装到 /home/<u>/.license，
+        # 单机需自己来：本地 LICENSE_FILE 上传到 soft → cp 到 $HOME/.license
+        # → postgresql.conf 设 license_path（非默认用户/共存场景默认路径必错）。
+        if not self._install_single_license(pgdata):
+            return False
+
         # 6. vb_ctl start（dbuser）
         self.logger.info("========== 启动数据库 ==========")
         start_cmd = f"source {vastbase_rc} && vb_ctl -D {pgdata} start"
@@ -1166,4 +1246,47 @@ export PGUSER={self.username}
         self.logger.info("=" * 60)
         self.logger.info("1dn 单机安装完成（vb_initdb）")
         self.logger.info("=" * 60)
+        return True
+
+    def _install_single_license(self, pgdata: str) -> bool:
+        """单机（vb_initdb 路径）license 安装。
+
+        集群路径 gs_preinstall/gs_install 自动把 soft 的 license 装到
+        /home/<u>/.license 并设 license_path；单机路径两步都没有——启动时
+        gaussdb 按 license_path（默认 $HOME/.license）找文件，缺失则
+        "license reload failed: fopen error → shutdown database"。
+        共存场景（同机已有集群+新装单机）此前靠旧集群残留才能启动，属隐患。
+        """
+        home_license = f"/home/{self.username}/.license"
+        soft_license = f"{self.soft_site}/vastbase-installer/license"
+
+        # 1. 本地 LICENSE_FILE 存在则上传到 soft（集群路径同款落点）
+        if self.license_file and self.file_transfer.check_local_file(self.license_file):
+            success, msg = self.file_transfer.upload(self.license_file, soft_license)
+            if success:
+                self.cmd.chown(soft_license, self.username, self.groupname, sudo=True)
+                self.ssh.execute_sudo(f"chmod 644 {soft_license}")
+                self.logger.info(f"license 已上传: {soft_license}")
+
+        # 2. soft license 存在 → 装到 $HOME/.license
+        stdout, _, code = self.ssh.execute(f"test -f {soft_license}")
+        if code == 0:
+            self.ssh.execute_sudo(f"cp -f {soft_license} {home_license}")
+            self.ssh.execute_sudo(
+                f"chown {self.username}:{self.groupname} {home_license} && chmod 644 {home_license}"
+            )
+            self.logger.info(f"license 已安装: {home_license}")
+        else:
+            self.logger.warning(
+                f"未找到 license（soft={soft_license} 也不存在），单机可能无法启动——"
+                "请在 WebUI 上传授权文件后重试"
+            )
+            return False
+
+        # 3. postgresql.conf 设 license_path（幂等）
+        self.ssh.execute_sudo(
+            f"grep -q \"^license_path\" {pgdata}/postgresql.conf || "
+            f"echo \"license_path = '{home_license}'\" >> {pgdata}/postgresql.conf"
+        )
+        self.logger.info(f"license_path 已配置: {home_license}")
         return True

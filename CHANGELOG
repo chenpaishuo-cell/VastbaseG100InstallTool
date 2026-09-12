@@ -1,3 +1,22 @@
+## 2.0.9
+date: 2026-09-12
+
+### 单机定时备份三连 bug 修复（同事反馈"单机配置备份作业有问题"——属实，已根治）
+- fix①判主 vsql 缺 -d postgres：vsql 默认连"OS 用户名"库，vb_initdb 实例只有 postgres 库 → `FATAL: database "vastbase1" does not exist` → 判主结果为空 → 走 standby 分支 → **定时任务永远不做备份**（1dn 全中；1cm1dn 因 gs_install 恰好建同名库幸免）。模板判主与 clean_cbm（原硬编码 `vsql vastbase` 库名）统一改 `-d postgres`
+- fix②安装时不持久化 set-config：retention/compress 要等首次 cron 跑脚本才写入，期间目录停在 0/0/none——初始备份全部裸跑不压缩。ConfigureBackup 在 add-instance 后立即 set-config（2/7/zlib/5）
+- fix③缺 PGDATABASE：PGUSER=非默认用户时 vsql/vb_probackup 默认库名=用户名（不存在）→ backup --stream 连接失败。备份模板 load_backup_environment 钉死 `export PGDATABASE=postgres`；1dn 的 .Vastbase 同步补 `export PGDATABASE=postgres`
+- 验证（23/24/25 共存环境）：两套单机（1dn@23 vastbase1:15432 / 1cm1dn@24 vastbase1:15432+CM16000）六项全过——crontab/set-config(2/7/zlib/5)/手动备份 completed/zratio 1.12-1.13/delete 评估/env-i cron 最恶劣模拟。**实测实锤**：修复前 23 手动跑脚本只做清理不做备份（standby 分支）、装完 show-config=0/0/none、初始备份 compress=none
+
+### 共存安装支持（同机集群+单机互不影响）
+- feat: 1dn 路径新增 license 安装 `_install_single_license`（vb_initdb 不装 license，启动报 "license reload failed → shutdown"；此前靠旧集群残留才能启动）——上传到 soft → cp $HOME/.license → postgresql.conf 设 license_path
+- feat: `create_user_and_directories` 新增 home 健康检查 `_ensure_user_home`：已存在用户 home 被整删（rm -rf /home/<u>）→ 重建含 skel；属主漂移（root）→ chown 修正；.bashrc/.bash_profile 缺失（cleanup rm -rf home/* 误删）→ 从 /etc/skel 补。防 GAUSS-51101/50202/50205/51632 连环炸
+- 实测：3cm2dn 集群（23/24/25 vastbase:5432/CM15000）+ 1dn 单机（23 vastbase1:15432，远端包模式免上传）+ 1cm1dn 单机（24 vastbase1:15432/CM16000，HAS 3.6.1 单机 cm_ctl Normal）三层共存，集群全程 Normal，端口/目录/用户/crontab 完全隔离
+
+### 1cm1dn/2cm2dn 装后无 CM 监控修复（工程师反馈 cm_ctl 不可用）
+- fix: 工程师反馈 1cm1dn 装后 cm_ctl 报 "can't connect to has_server"。根因三层：①gs_install 的 startCluster 仅在 XML 配有 cm_server 时才拉起 CM 监控栈（cm_server num==0 → "No CM configuration" 直启数据库路径）；②v2.0.3 起 xml_generator 误判 cm_server 需 ≥3 节点（源码 DbClusterInfo.__check_cms_config 实为节点≥2 且 cm_server 总数≥2），导致 2cm2dn 也被错杀无 CM；③HAS 3.5.x 源码硬禁单节点 cm_server（GAUSS-51236），HAS 3.6.1 起新增豁免（cmscount==1 && nodes==1 → return 放行）
+- fix: xml_generator 按 HAS 包版本分流——2cm2dn 恢复 cm_server 全套（两种 HAS 版本均合法）；1cm1dn + HAS≥3.6 配 cm_server 全套（gs_install 启动 has_server+has_agent 单机监控，cm_ctl 可用）；1cm1dn + HAS 3.5.x 保持 cmDir-only（硬限制，cm_ctl 不可用属 HAS 版本限制）
+- 验证（23/24/25 真机）：1cm1dn+HAS3.6.1 → has_server/has_agent 进程运行 + cm_ctl query Normal + vsql 正常；2cm2dn+HAS3.5.1 → cm_server 全套恢复（详见测试记录）。5 新测试（test_cm_topology.py），回归 71 passed
+
 ## 2.0.8
 date: 2026-09-09
 

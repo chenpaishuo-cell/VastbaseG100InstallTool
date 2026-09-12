@@ -19,6 +19,11 @@ load_backup_environment() {
     [ -f "$vastbase_rc" ] && source "$vastbase_rc" 2>/dev/null
     [ -f "$bashrc" ] && source "$bashrc" 2>/dev/null
 
+    # 非默认用户/1dn 单机：vsql 与 vb_probackup 的默认库名=PGUSER（如 vastbase1），
+    # 但 vb_initdb 实例只有 postgres 库 → "database does not exist" → 判主失败走
+    # standby 分支（永不做备份）/ backup --stream 连接失败。统一钉死到 postgres。
+    export PGDATABASE=postgres
+
     if [ -z "$GAUSSHOME" ] && [ -z "$HOME_SITE" ]; then
         for path in "$HOME/vasthome" "/home/__USERNAME__/vasthome"; do
             if [ -d "$path/bin" ] && [ -f "$path/bin/vb_probackup" ]; then
@@ -54,7 +59,7 @@ cur_time=$(date +'%Y-%m-%d %H:%M:%S')
 week_day=$(date +%w)
 first_full_day=0
 
-primary_or_standby=$(vsql --pset=pager=off -q -A -t -c "select case when pg_is_in_recovery()='f' then 'primary' else 'standby' end;")
+primary_or_standby=$(vsql -d postgres --pset=pager=off -q -A -t -c "select case when pg_is_in_recovery()='f' then 'primary' else 'standby' end;")
 
 mkdir -p "$backup_log_path"
 [ ! -f "$node_log" ] && { touch "$node_log"; echo "$cur_time,init_time,none" >> "$node_log"; }
@@ -90,7 +95,7 @@ show_backup() {
 clean_cbm() {
     cbm_lsn=$(vb_probackup show -B "$backup_path" --instance "$instance_name" --format=json | \
               grep start-lsn | tail -1 | sed -e 's/"//g' -e 's/,//g' -e 's/ //g' | awk -F ":" '{print $2}')
-    vsql vastbase --pset=pager=off -f "$backup_log" -q -A -t -c \
+    vsql -d postgres --pset=pager=off -f "$backup_log" -q -A -t -c \
          "select clock_timestamp()::timestamp(0) ||',clean_cbm,'||pg_cbm_recycle_file('$cbm_lsn');"
 }
 
@@ -280,6 +285,29 @@ class ConfigureBackup:
         if code != 0:
             self.logger.error(f"添加备份实例失败: {stderr}")
             return False
+
+        # 安装时立即持久化保留策略+压缩（此前只在生成的 vb_backup.sh 里做，
+        # 目录一直停在 0/0/none：初始备份裸跑不压缩，保留策略要等首次 cron
+        # 才生效——同事反馈的"单机备份作业有问题"一部分即源于此）。
+        _, stderr, code = self._dbuser_cmd(
+            f'vb_probackup set-config -B "{self.backup_dir}" --instance "{self.instance_name}" '
+            f'--retention-window={self.retention_window} '
+            f'--retention-redundancy={self.retention_redundancy} '
+            f'--compress-algorithm {self.compress_algorithm} '
+            f'--compress-level {self.compress_level} '
+            f'--log-level-file=info '
+            f'--log-directory="{self.backup_log_path}" '
+            f'--log-filename="full_backup-%Y%m%d.log"'
+        )
+        if code != 0:
+            self.logger.warning(f"安装时 set-config 失败（将由备份脚本重试）: {stderr}")
+        else:
+            self.logger.info(
+                "备份策略已持久化: retention={}/{}, compress={}/{}".format(
+                    self.retention_redundancy, self.retention_window,
+                    self.compress_algorithm, self.compress_level,
+                )
+            )
 
         self.logger.info("备份目录和实例初始化完成")
         return True

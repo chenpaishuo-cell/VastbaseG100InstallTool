@@ -138,12 +138,61 @@ def test_traversal_integrated_in_create_user():
     inst.cmd = MagicMock()
     inst.cmd.mkdir.return_value = ("", "", 0)
     inst.cmd.chown.return_value = ("", "", 0)
-    # touch 命令失败（第 4 次 execute 调用是 traversal probe）
+    # touch 命令失败；home 健康检查/复核返回正确状态
     def execute_side_effect(cmd, timeout=None):
         if ".vb_install_probe" in cmd:
             return ("Permission denied", "", 1)
+        if "echo OK" in cmd:
+            return ("OK\n", "", 0)
+        if "stat -c '%U' /home/" in cmd:
+            return ("vastbase3\n", "", 0)
         return ("", "", 0)
     inst.ssh.execute.side_effect = execute_side_effect
     assert inst.create_user_and_directories() is False
     args = inst.logger.error.call_args[0][0]
     assert "无法写入" in args
+
+
+def test_ensure_user_home_healthy_passes():
+    """home 存在且属主正确 → 通过；bashrc 兜底仍执行（cleanup 可能删过内容）"""
+    inst = _make_installer()
+    inst.ssh = MagicMock()
+    # test -d && stat 返回正确属主；复核返回 OK
+    inst.ssh.execute.side_effect = [("vastbase\n", "", 0), ("OK\n", "", 0)]
+    assert inst._ensure_user_home() is True
+    # 不应有 mkdir 重建 / chown -R（home 健康，仅 bashrc 兜底）
+    sudo_cmds = [c[0][0] for c in inst.ssh.execute_sudo.call_args_list]
+    assert not any("mkdir" in c or "chown -R" in c for c in sudo_cmds), sudo_cmds
+
+
+def test_ensure_user_home_missing_recreates():
+    """home 不存在 → 重建（mkdir+skel+chown）并复核通过"""
+    inst = _make_installer()
+    inst.ssh = MagicMock()
+    # 第一次检查：不存在（rc=1）；复核：OK
+    inst.ssh.execute.side_effect = [("", "", 1), ("OK\n", "", 0)]
+    assert inst._ensure_user_home() is True
+    sudo_cmds = [c[0][0] for c in inst.ssh.execute_sudo.call_args_list]
+    assert any("mkdir -p /home/vastbase" in c and "skel" in c for c in sudo_cmds), \
+        f"应重建 home 含 skel 模板: {sudo_cmds}"
+
+
+def test_ensure_user_home_wrong_owner_fixed():
+    """home 属主 root → chown 修正（不清内容）"""
+    inst = _make_installer()
+    inst.ssh = MagicMock()
+    inst.ssh.execute.side_effect = [("root\n", "", 0), ("OK\n", "", 0)]
+    assert inst._ensure_user_home() is True
+    sudo_cmds = [c[0][0] for c in inst.ssh.execute_sudo.call_args_list]
+    assert any("chown -R vastbase:vastbase /home/vastbase" in c for c in sudo_cmds)
+    # 不应执行 mkdir 重建（home 有内容不能动）
+    assert not any("mkdir" in c for c in sudo_cmds)
+
+
+def test_ensure_user_home_repair_fails_aborts():
+    """修复后复核仍失败 → 返回 False"""
+    inst = _make_installer()
+    inst.ssh = MagicMock()
+    inst.ssh.execute.side_effect = [("", "", 1), ("", "", 1)]
+    assert inst._ensure_user_home() is False
+    assert inst.logger.error.called
