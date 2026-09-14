@@ -54,11 +54,14 @@ def generate_xml(config: dict, mode: str) -> str:
         raise ValueError(f"无效的拓扑模式: {mode}")
 
     # HAS 版本检测（决定 1cm1dn 单节点能否配 cm_server）：
-    # HAS 3.6.1 起 __check_cms_config 放行"单节点+1 cm_server"（cmscount==1 && nodes==1 → return），
-    # 3.5.x 仍报 GAUSS-51236。从 PACKAGE_HAS 文件名提取版本（如 HAS-G100-3.6.1_7298-...）。
+    # __check_cms_config 的"单节点+1 cm_server"豁免（cmscount==1 && nodes==1 → return）
+    # 从 HAS 3.5.2 开始加入（3.5.1 源码无此豁免仍报 GAUSS-51236；3.5.2/3.6.1 均实测有）。
+    # 从 PACKAGE_HAS 文件名提取三段版本（如 HAS-G100-3.5.2_6866-...），按补丁号比较。
     has_pkg = os.path.basename(str(config.get('PACKAGE_HAS', '')))
-    m = _re.search(r'HAS-G100-(\d+)\.(\d+)', has_pkg)
-    has_supports_single_cm = bool(m) and ((int(m.group(1)), int(m.group(2))) >= (3, 6))
+    m = _re.search(r'HAS-G100-(\d+)\.(\d+)\.(\d+)', has_pkg)
+    has_supports_single_cm = bool(m) and (
+        (int(m.group(1)), int(m.group(2)), int(m.group(3))) >= (3, 5, 2)
+    )
 
     ips = config.get('CLUSTER_IP', ['127.0.0.1'])
     if isinstance(ips, str):
@@ -137,11 +140,12 @@ def generate_xml(config: dict, mode: str) -> str:
 
     # CM 主。cm_server 校验规则（gs_install DbClusterInfo.__check_cms_config 源码）：
     #   节点数 < 2 配 cm_server → GAUSS-51236；cm_server 总数 < 2 → GAUSS-51236；
-    #   HAS ≥3.6 例外：单节点 + 1 个 cm_server 放行（3.5.x 不支持）。
-    # 故 2cm2dn（2 节点 2 CM）始终合法；1cm1dn 仅 HAS ≥3.6 时配 cm_server 全套
-    # （gs_install 才会启动 CM 监控栈，cm_ctl 可用）；HAS 3.5.x 的 1cm1dn 只配
+    #   HAS ≥3.5.2 例外：单节点 + 1 个 cm_server 放行（3.5.1 及更早不支持）。
+    # 故 2cm2dn（2 节点 2 CM）始终合法；1cm1dn 仅 HAS ≥3.5.2 时配 cm_server 全套
+    # （gs_install 才会启动 CM 监控栈，cm_ctl 可用）；更老 HAS 的 1cm1dn 只配
     # cmDir（cm_agent 部署点，但 gs_install startCluster 对 cmscount==0 不拉起 CM）。
     # 2026-09-11 修正：此前误判需 ≥3 节点，2cm2dn 被错杀无 CM 监控。
+    # 2026-09-14 修正：单节点豁免门槛从 ≥3.6 放宽到 ≥3.5.2（3.5.2 源码实测已有豁免）。
     single_with_cm = node_count == 1 and has_supports_single_cm
     if cm_count > 0 and (node_count >= 2 or single_with_cm):
         # 非多网卡 CM 节点也需 sshPort（多网卡已在上面 ssh_ips 块设过）
@@ -157,9 +161,9 @@ def generate_xml(config: dict, mode: str) -> str:
         _param(primary, 'cmServerRelation', cm_hosts)
         _param(primary, 'cmDir', has_dir)
     elif cm_count > 0:
-        # 单节点（1cm1dn）+ HAS 3.5.x：cm_server 硬限制（GAUSS-51236），
+        # 单节点（1cm1dn）+ HAS <3.5.2：cm_server 硬限制（GAUSS-51236），
         # 仅 cmDir。gs_install 不拉 CM——cm_ctl 在此组合下不可用（HAS 版本限制，
-        # 非配置问题），需 HAS ≥3.6 才有单机 CM 监控。
+        # 非配置问题），需 HAS ≥3.5.2 才有单机 CM 监控。
         _param(primary, 'cmDir', has_dir)
 
     # DN 主

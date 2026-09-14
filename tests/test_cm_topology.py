@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""CM 拓扑配置测试（2026-09-11 cm_ctl 缺失修复）：
+"""CM 拓扑配置测试（2026-09-11 cm_ctl 缺失修复，2026-09-14 门槛放宽）：
 - 2cm2dn：始终配 cm_server 全套（源码 ≥2 节点合法，此前误判 ≥3 被错杀）
-- 1cm1dn + HAS ≥3.6：配 cm_server（HAS 3.6.1 起单节点豁免）
-- 1cm1dn + HAS 3.5.x：只配 cmDir（GAUSS-51236 硬限制）
+- 1cm1dn + HAS ≥3.5.2：配 cm_server（单节点豁免自 3.5.2 起，源码实测）
+- 1cm1dn + HAS 3.5.1 及更早：只配 cmDir（GAUSS-51236 硬限制）
 """
 import sys
 import os
@@ -49,14 +49,25 @@ def test_1cm1dn_has36_gets_full_cm():
     assert 'cmDir' in xml
 
 
-def test_1cm1dn_has35_cmserver_forbidden():
-    """1cm1dn + HAS 3.5.1：GAUSS-51236 硬限制 → 只配 cmDir，无 cm_server"""
+def test_1cm1dn_has352_gets_full_cm():
+    """1cm1dn + HAS 3.5.2：单节点豁免自 3.5.2 起（源码实测）→ cm_server 全套"""
+    xml = generate_xml(_cfg(
+        PACKAGE_HAS='packages/HAS-G100-3.5.2_6866-Linux-x86_64.tar.gz',
+        CLUSTER_IP=['192.168.100.1'], NODE_NAMES=['vdb1'],
+    ), '1cm1dn')
+    assert 'cmsNum' in xml, 'HAS 3.5.2 的 1cm1dn 应配 cmsNum（豁免门槛 ≥3.5.2）'
+    assert 'cmServerRelation' in xml and 'vdb1' in xml
+    assert 'cmDir' in xml
+
+
+def test_1cm1dn_has351_cmserver_forbidden():
+    """1cm1dn + HAS 3.5.1：GAUSS-51236 硬限制（3.5.1 源码无豁免）→ 只配 cmDir"""
     xml = generate_xml(_cfg(
         PACKAGE_HAS='packages/HAS-G100-3.5.1_6112-Linux-x86_64.tar.gz',
         CLUSTER_IP=['192.168.100.1'], NODE_NAMES=['vdb1'],
     ), '1cm1dn')
     assert 'cmDir' in xml, '1cm1dn 应有 cmDir（cm_agent 部署点）'
-    assert 'cmsNum' not in xml and 'cmServer' not in xml, 'HAS 3.5 单节点不应配 cm_server（51236）'
+    assert 'cmsNum' not in xml and 'cmServer' not in xml, 'HAS 3.5.1 单节点不应配 cm_server（51236）'
 
 
 def test_1cm1dn_no_has_pkg_defaults_conservative():
