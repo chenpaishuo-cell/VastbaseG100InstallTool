@@ -396,8 +396,16 @@ def run_install_job(job_id, config, skip_flags):
         host = config.get("CLUSTER_IP", [""])[0] if config.get("CLUSTER_IP") else ""
         root_pw = config.get("ROOT_PASSWORD", "")
         password = root_pw[0] if isinstance(root_pw, list) else root_pw
-        cmd = [
-        str(BASE_DIR / "main.exe"),
+        # 入口自动探测：Windows 编译包（exe 同目录有 main.exe）直接跑 exe；
+        # 源码/Linux 包用解释器跑 main.py。此前 build-windows.ps1 会就地 patch
+        # 本文件为 main.exe 硬编码（v2.0.2 一次构建中断 patch 未还原被 commit，
+        # 导致 2.0.2~2.0.9 Linux 包 WebUI 全部启动 main.exe 失败）。
+        main_entry = BASE_DIR / "main.exe"
+        if main_entry.exists():
+            cmd = [str(main_entry)]
+        else:
+            cmd = [sys.executable, "-u", str(BASE_DIR / "main.py")]
+        cmd += [
             "--config",
             str(config_file),
             "--mode",

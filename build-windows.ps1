@@ -87,7 +87,6 @@ function Invoke-Python {
 
 $versionFile = Join-Path $scriptRoot "VERSION"
 $webAppFile = Join-Path $scriptRoot "web_app.py"
-$webAppBackupFile = Join-Path $scriptRoot "web_app.py.build-backup"
 $mainDistDir = Join-Path $scriptRoot "main.dist"
 $webAppDistDir = Join-Path $scriptRoot "web_app.dist"
 $versionOutputFile = Join-Path $scriptRoot ".version"
@@ -115,7 +114,7 @@ if ($Clean) {
         (Join-Path $scriptRoot "nuitka-crash-report.xml"),
         $outputZipPath,
         $versionOutputFile,
-        $webAppBackupFile
+        (Join-Path $scriptRoot "web_app.py.build-backup")
     ) | ForEach-Object { Remove-PathIfExists $_ }
 }
 
@@ -156,25 +155,16 @@ if ($VersionLabel) {
     $utf8NoBom
 )
 
-Write-Step "Patching web_app.py for compiled mode"
-Copy-Item -LiteralPath $webAppFile -Destination $webAppBackupFile -Force
-
+Write-Step "Verifying web_app.py entry auto-detection"
+# 不再就地 patch web_app.py（v2.0.2 曾因构建中断 patch 未还原被 commit，
+# 导致 2.0.2~2.0.9 Linux 包 WebUI 启动 main.exe 失败）。web_app.py 现为
+# 运行时自动探测：dist 里有 main.exe 用之，否则 sys.executable -u main.py。
+# 此处仅校验源码包含自动探测逻辑，防止回归。
 $webAppContent = [System.IO.File]::ReadAllText($webAppFile, $utf8NoBom)
-$patchedContent = $webAppContent -replace (
-    'cmd = \[\r?\n\s+sys\.executable,\r?\n\s+"-u",\r?\n\s+str\(BASE_DIR / "main\.py"\),',
-    "cmd = [`r`n        str(BASE_DIR / `"main.exe`"),"
-)
-
-if ($patchedContent -eq $webAppContent) {
-    # 源码已是 main.exe（已被预改为编译模式）则无需 patch，幂等跳过
-    if ($webAppContent -match 'str\(BASE_DIR / "main\.exe"\)') {
-        Write-Host "  web_app.py 已是编译模式(main.exe)，跳过 patch" -ForegroundColor Yellow
-    } else {
-        throw "Failed to patch web_app.py. Source pattern was not found."
-    }
+if ($webAppContent -notmatch 'main_entry = BASE_DIR / "main\.exe"') {
+    throw "web_app.py 缺少入口自动探测逻辑（main_entry），请检查源码。"
 }
-
-[System.IO.File]::WriteAllText($webAppFile, $patchedContent, $utf8NoBom)
+Write-Host "  入口自动探测逻辑就绪，无需 patch" -ForegroundColor Green
 
 try {
     Write-Step "Building main.exe"
@@ -279,7 +269,5 @@ try {
     Write-Step "Build completed"
     Write-Host "Archive: $outputZipPath" -ForegroundColor Green
 } finally {
-    if (Test-Path -LiteralPath $webAppBackupFile) {
-        Move-Item -LiteralPath $webAppBackupFile -Destination $webAppFile -Force
-    }
+    # web_app.py 不再被就地 patch（入口自动探测），无需还原备份
 }

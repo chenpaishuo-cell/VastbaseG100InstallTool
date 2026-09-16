@@ -1,5 +1,9 @@
+
 ## 2.0.9
-date: 2026-09-14（重新切片：2026-09-12 首发 + 09-14 门槛修复，未分发前合并重打）
+date: 2026-09-14（重新切片：2026-09-12 首发 + 09-14 门槛修复与 Linux 包修复，未分发前合并重打）
+
+### Linux 包 WebUI 启动 main.exe 失败修复（2026-09-14 二次重切片）
+- fix: 客户使用 Linux 版报 `[Errno 2] main.exe 不存在`。根因：v2.0.2 起 build-windows.ps1 打 Windows 包时就地 patch web_app.py 为 main.exe 硬编码（构建后还原），一次构建中断 patch 未还原被 commit——**2.0.2~2.0.9 全部 Linux 包 WebUI 均带伤**（此前无人实际使用 Linux 版 WebUI 未暴露）。修复：web_app.py 改为运行时自动探测入口（dist 有 main.exe 用之，否则 sys.executable -u main.py）；build-windows.ps1 删除 patch/backup/restore 机制（改为校验自动探测逻辑存在）。4 新测试（回归防护），80 passed
 
 ### HAS 单节点 CM 豁免门槛放宽 ≥3.6 → ≥3.5.2（2026-09-14，客户实测 1cm1dn+HAS3.5.2 cm_ctl 不可用）
 - fix: 客户在 23 用 HAS 3.5.2 装 1cm1dn 后 cm_ctl 不可用。复验定案：HAS 3.5.2 的 `__check_cms_config` 源码**已有**单节点豁免（cmscount==1 && nodes==1 → return；3.5.1 无、3.5.2 加入、3.6.1 继承），初版门槛 ≥3.6 过于保守 → 1cm1dn+3.5.2 只配了 cmDir → gs_install 不拉 CM → cm_ctl 永不可用。版本比较改为三段式（major.minor.patch ≥ 3.5.2）
