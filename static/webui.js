@@ -581,14 +581,20 @@ if (gucConf) {
     .then(data => {
       if (!data.ok || !data.scripts.length) return;
       gucConf.innerHTML = "";
+      // 自动匹配：按上传安装包版本+架构选脚本（2.2.19 按 PSU 段映射 308/309 系）
+      const autoOpt = document.createElement("option");
+      autoOpt.value = "auto";
+      autoOpt.textContent = "自动匹配（按安装包版本）";
+      gucConf.appendChild(autoOpt);
       data.scripts.forEach(path => {
         const opt = document.createElement("option");
         opt.value = path;
         opt.textContent = path.replace(/^config\//, "");
         gucConf.appendChild(opt);
       });
-      if (saved && [...gucConf.options].some(o => o.value === saved)) {
-        gucConf.value = saved;
+      const want = saved || "auto";
+      if ([...gucConf.options].some(o => o.value === want)) {
+        gucConf.value = want;
       }
     });
 }

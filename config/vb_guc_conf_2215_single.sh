@@ -1,8 +1,7 @@
 #!/bin/bash
-# 数据库参数配置脚本（V2215 单机）
-# 自动生成自标准化参数参考文件，含工具模板（detect_pgdata + 备份 + pg_hba）
+# 数据库参数配置脚本（2.2.15+Has3.2（单机v1.1.13/集群v2.2.6/2cm2dn v1.1.10） 单机）
+# 自动生成自官方标准化文档权威脚本 + 工具模板壳
 
-# 探测实际 PGDATA
 detect_pgdata() {
     local pgdata="{{DATA_DIR}}/vastdata"
     if [ ! -f "${pgdata}/postgresql.conf" ] && [ -f "{{DATA_DIR}}/postgresql.conf" ]; then
@@ -12,7 +11,6 @@ detect_pgdata() {
 }
 PGDATA=$(detect_pgdata)
 
-# 备份 postgresql.conf
 cp "${PGDATA}/postgresql.conf" "${PGDATA}/postgresql.conf.$(date +"%Y%m%d")"
 
 function SecureAccess(){
@@ -20,7 +18,7 @@ function SecureAccess(){
 command -v cm_ctl >/dev/null 2>&1 && cm_ctl set --param --server -k "datastorage_threshold_value_check=99"
 vb_guc set -c "listen_addresses = '*'"
 vb_guc set -c "password_force_alter=off"
-vb_guc set -c "vastbase_login_info=false"
+vb_guc set -c "vastbase_login_info=off"
 vb_guc set -c "session_timeout='30min'"
 }
 function WAL(){
@@ -35,19 +33,21 @@ vb_guc set -c "archive_dest='{{BACKUP_DIR}}/archive_wals/'"
 function replicationAndSlots(){
 vb_guc set -c "wal_keep_segments=128"
 vb_guc set -c "max_wal_senders=8"
-vb_guc set -c "most_available_sync=on"
+vb_guc set -c "most_available_sync=on" # 2CM2DN架构设为off，单机设为on
 vb_guc set -c "catchup2normal_wait_time=0"
 vb_guc set -c "wal_receiver_timeout=60s"
 vb_guc set -c "sync_config_strategy=none_node"
 vb_guc set -c "wal_sender_timeout=10s"
 vb_guc set -c "synchronous_commit=on"
-vb_guc set -c "synchronous_standby_names = '*'"
+#vb_guc set -c "synchronous_standby_names = '*'"
+vb_guc set -c "enable_slot_log=on"
 }
 function dbLog(){
 vb_guc set -c "log_duration=on"
 vb_guc set -c "log_line_prefix='%m %r %d %u [%x] [%p]'"
 vb_guc set -c "log_checkpoints=on"
 vb_guc set -c "log_statement='ddl'"
+vb_guc set -c "log_lock_waits=on"
 vb_guc set -c "log_timezone= 'PRC'"
 }
 function VACUUM(){
@@ -65,7 +65,7 @@ function perfStats(){
 vb_guc set -c "enable_instr_cpu_timer=on"
 vb_guc set -c "enable_stmt_track=on"
 vb_guc set -c "enable_resource_track=on"
-vb_guc set -c "enable_wdr_snapshot=on"
+vb_guc set -c "enable_wdr_snapshot=off"
 vb_guc set -c "enable_auto_clean_unique_sql=on"
 vb_guc set -c "instr_unique_sql_count=200000"
 vb_guc set -c "track_stmt_stat_level='off,L1'"
@@ -107,6 +107,7 @@ vb_guc set -c "enable_mergejoin=on"
 vb_guc set -c "enable_nestloop=off"
 vb_guc set -c "enable_pbe_optimization=off"
 vb_guc set -c "enable_asp=on"
+vb_guc set -c "asp_retention_days=7"
 vb_guc set -c "recovery_max_workers=4"
 vb_guc set -c "enable_alarm=off"
 vb_guc set -c "enable_codegen=off"
@@ -164,20 +165,22 @@ vb_guc set -c "work_mem=16MB"
 vb_guc set -c "maintenance_work_mem=512MB"
 vb_guc set -c "wal_buffers=128MB"
 vb_guc set -c "max_prepared_transactions=3000"
+else
+echo "There may be a problem with the script, please contact us for support"
 fi
 
-# pg_hba 放行远程连接（单机无 cluster_static_config，用 echo）
-grep -q "host all all 0.0.0.0/0 sha256" ${PGDATA}/pg_hba.conf 2>/dev/null || \
-echo "host all all 0.0.0.0/0 sha256" >> ${PGDATA}/pg_hba.conf
+# 跨版本参数（部分版本不存在，忽略报错继续）
+vb_guc set -c "vb_enable_compute_xid_horizon=off" 2>/dev/null || true
 
-# 执行所有配置函数
-SecureAccess
 WAL
 replicationAndSlots
 dbLog
 VACUUM
 perfStats
-audit
 otherKeyParams
+audit
+SecureAccess
 
-echo "数据库参数配置完成"
+# pg_hba 放行远程连接（单机无 cluster_static_config，用 echo）
+grep -q "host all all 0.0.0.0/0 sha256" ${PGDATA}/pg_hba.conf 2>/dev/null || \
+echo "host all all 0.0.0.0/0 sha256" >> ${PGDATA}/pg_hba.conf

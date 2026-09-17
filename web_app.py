@@ -365,6 +365,21 @@ def build_runtime_config(save_uploads: bool = True):
             config["REMOTE_PACKAGE_HAS"] = remote_has
             config["PACKAGE_HAS"] = remote_has
 
+    # 标准化脚本自动匹配（2026-09-17）：gucConf 为 auto/空 时按安装包版本+模式选。
+    # 2.2.19 按 build 阈值（<=29407=PSU0~4=308 系，>29407=309 系）；
+    # 2cm2dn 模式优先专属变体（2215/309）。见 utils/guc_match.py。
+    guc_selected = str(config.get("GUC_CONF", "")).strip()
+    if guc_selected in ("", "auto"):
+        import os as _os
+        from utils.guc_match import match_guc_script, describe_match
+        pkg_name = _os.path.basename(str(config.get("PACKAGE_NORMAL", "") or ""))
+        matched = match_guc_script(pkg_name, mode)
+        if matched:
+            config["GUC_CONF"] = matched
+            config["_GUC_AUTO_MATCHED"] = describe_match(pkg_name)
+        else:
+            config["GUC_CONF"] = base.get("GUC_CONF", "config/vb_guc_conf.sh")
+
     return config
 
 

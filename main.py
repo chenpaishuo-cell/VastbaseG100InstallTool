@@ -186,6 +186,24 @@ def main():
         ssh_password = args.password or (root_pw[0] if root_pw else '')
     else:
         ssh_password = args.password or root_pw
+
+    # 标准化脚本自动匹配（与 web 链路一致）：GUC_CONF 为 auto/空时
+    # 按安装包版本+模式选脚本（2219 按 build 阈值 29407 分 308/309 系）
+    import os as _os
+    _guc = str(config.get('GUC_CONF', '')).strip()
+    if _guc in ('', 'auto'):
+        from utils.guc_match import match_guc_script, describe_match
+        _pkg = _os.path.basename(str(config.get('PACKAGE_NORMAL', '') or ''))
+        _matched = match_guc_script(_pkg, args.mode)
+        if _matched:
+            config['GUC_CONF'] = _matched
+            logger.info(f"标准化脚本自动匹配: {_matched}（{_pkg}）")
+            _d = describe_match(_pkg)
+            if _d:
+                logger.info(f"  匹配依据: {_d}")
+        else:
+            config['GUC_CONF'] = 'config/vb_guc_conf.sh'
+            logger.warning(f"无法按包名自动匹配标准化脚本（{_pkg}），回退通用脚本")
     
     logger.info("=" * 60)
     logger.info("配置加载成功")

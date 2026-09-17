@@ -1,6 +1,12 @@
 
 ## 2.0.10
-date: 2026-09-17
+date: 2026-09-17（夜间重切片：+标准化脚本自动匹配，未分发前合并重打）
+
+### 标准化脚本自动匹配 + 官方文档权威重生成（2026-09-17 夜）
+- feat: **按安装包自动匹配标准化脚本**（utils/guc_match.py）——文件名解析版本族+build 号；**2219 PSU 阈值：build≤29407=308 系(PSU0~4)、>29407=309 系(PSU5~7+)**（对照 0=24875/1=26351/2=27185/3=28146/4=29407/5=30156/6=31338/7=32736；build 为跨线全局流水号，包内无 PSU 字段）；模式选变体（1dn/1cm1dn→single，2cm2dn→专属变体仅 2215/309，其余→cluster）。WebUI 下拉新增默认项"自动匹配（按安装包版本）"，**手动选定/编辑器脚本不受影响**；CLI GUC_CONF=auto 同样支持（main.py）
+- feat: **10 套脚本全部从官方标准化文档重生成**（{2215,308,309}×{single,cluster,2cm2dn}+2210_single）——补齐 audit 全家 12 项/qrw_inlist2join_optmode/enable_hashsaop/asp_retention_days；memory 分支 else+fi 兜底（旧缺 fi 根源=文档有而旧生成丢）；2215 most_available_sync 按拓扑（单机/集群=on，2cm2dn=off，文档指明）；309 系文档忠实保留 password_effect_time=0 与 recovery_optimization_mask 全零
+- 真机验证（23，客户同款 2219_31338+HAS3.6.2 1cm1dn，GUC_CONF=auto）：自动匹配日志实证"PSU6→309_single"；**9/9 PASS**——309 特有参数 5 项落盘 + **password_effect_time=0 在 2219-PSU6 合法落盘**（3.0.8 越界由自动匹配天然规避）+ cm_ctl Normal + 磁盘阈值 99 + pg_hba + chage -1 + 备份配置；10 套脚本 bash -n 全过
+- 6 新测试（test_guc_match.py 含阈值分界/2cm2dn 回退/web 端到端），90 passed
 
 ### 客户 0917 四问题修复（x86 + arm/UOS 两装实测，1cm1dn VB2.2.19+HAS3.6.2）
 - fix③（根因，牵连①DB层/④）：**308_single/309_single 参数脚本缺 `fi`**——v2.0.5 重新生成脚本时 memory if/elif 链漏了闭合，bash "unexpected end of file" 暴毙 → 40+ 参数静默漏配 + pg_hba 未放行，且安装仍显示成功。所谓"中文问题"系误诊（报错行距真凶 16 行，中文注释背锅）。两套脚本补 fi；23 实测脚本完整跑通（bash -n 过 + rc=0 + "数据库参数配置完成" + 关键参数写入 + pg_hba 放行）
