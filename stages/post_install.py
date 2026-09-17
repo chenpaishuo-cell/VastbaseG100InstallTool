@@ -138,6 +138,18 @@ class PostInstall:
         self.ssh.execute_sudo(f"chmod +x {script_path}")
         self.ssh.execute_sudo(f"chown {self.username}:{self.username} {script_path}")
 
+        # 语法门禁：bash -n 预检。2026-09-17 客户事故：308/309_single 模板
+        # 缺 fi → 脚本 "unexpected end of file" 暴毙 → 40+ 参数一条没写、
+        # pg_hba 也没放行，且安装仍显示成功（静默漏配）。此后语法错直接中止。
+        stdout, stderr, code = self.ssh.execute(f"bash -n {script_path} 2>&1")
+        if code != 0:
+            self.logger.error(
+                "参数脚本语法错误（中止，防止静默漏配）: {} | 模板: {}".format(
+                    (stdout or stderr).strip(), guc_conf
+                )
+            )
+            return False
+
         # 执行脚本
         self.logger.info("执行数据库参数配置脚本...")
         stdout, stderr, code = self.dbuser_ssh.execute(
@@ -154,7 +166,20 @@ class PostInstall:
             self.logger.error("数据库参数配置失败(rc={}): {}".format(code, stderr.strip()))
             return False
 
-        self.logger.info("数据库参数配置完成")
+        # 效果复核：关键参数必须已写入 postgresql.conf（防脚本"成功"但没写参）
+        conf = f"{self.pgdata}/postgresql.conf"
+        stdout, _, _ = self.ssh.execute(
+            f"grep -cE '^(session_timeout|password_effect_time|wal_level)' {conf}"
+        )
+        written = int(stdout.strip() or 0)
+        if written < 3:
+            self.logger.error(
+                "参数复核失败：postgresql.conf 关键参数只命中 {} 处（期望≥3），"
+                "脚本可能未真正写入，请检查 [vb_guc_conf] 日志".format(written)
+            )
+            return False
+
+        self.logger.info("数据库参数配置完成（关键参数复核通过）")
 
         # 重启数据库以应用参数
         self.logger.info("重启数据库以应用参数...")

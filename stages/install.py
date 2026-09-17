@@ -322,6 +322,21 @@ class Installer:
             if not self._ensure_user_home():
                 return False
 
+        # OS 密码永不过期（客户标准：数据库用户密码不过期）。Linux 默认 90 天过期，
+        # 过期后 gs_preinstall 建互信/运维 su 登录会在 90 天后突然失败。
+        # DB 层的 password_effect_time 由标准化参数脚本设置（SecureAccess）。
+        stdout, stderr, code = self.ssh.execute_sudo(
+            "chage -M -1 {}".format(shlex.quote(self.username))
+        )
+        if code != 0:
+            self.logger.warning(
+                "chage -M -1 失败（密码过期策略未改，可能 90 天后过期）: {}".format(
+                    (stderr or stdout or "").strip()
+                )
+            )
+        else:
+            self.logger.info("用户 [{}] 密码已设为永不过期".format(self.username))
+
         if not self.configure_dbuser_sudoers():
             return False
 

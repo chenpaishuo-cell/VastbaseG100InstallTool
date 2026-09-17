@@ -1,4 +1,14 @@
 
+## 2.0.10
+date: 2026-09-17
+
+### 客户 0917 四问题修复（x86 + arm/UOS 两装实测，1cm1dn VB2.2.19+HAS3.6.2）
+- fix③（根因，牵连①DB层/④）：**308_single/309_single 参数脚本缺 `fi`**——v2.0.5 重新生成脚本时 memory if/elif 链漏了闭合，bash "unexpected end of file" 暴毙 → 40+ 参数静默漏配 + pg_hba 未放行，且安装仍显示成功。所谓"中文问题"系误诊（报错行距真凶 16 行，中文注释背锅）。两套脚本补 fi；23 实测脚本完整跑通（bash -n 过 + rc=0 + "数据库参数配置完成" + 关键参数写入 + pg_hba 放行）
+- fix①：OS 层 vastbase 密码永不过期——create_user_and_directories 补 `chage -M -1`（Linux 默认 90 天过期，到期后互信/su 突然失败）；DB 层 password_effect_time 随③脚本生效（309=0/308=36500，2215 参考文档本无此参数属既定设计）
+- fix②：单机磁盘使用率阈值——三套 single 脚本补 `command -v cm_ctl && cm_ctl set --param --server -k "datastorage_threshold_value_check=99"`（有 CM 的 1cm1dn 生效、纯 1dn 无 cm_ctl 自动跳过；按客户要求 99，注意 cluster 脚本仍为 95，如需对齐告知）。23 实测落盘 cm_server.conf=99
+- fix④：工具加固双保险——configure_database_params 上传后先 `bash -n` 语法门禁（语法错中止安装并报模板名，杜绝再静默漏配）+ 执行后关键参数复核（postgresql.conf 命中<3 即报错）
+- 5 新测试（test_guc_scripts.py：if/fi 平衡/占位符/single 阈值/pg_hba 守护），回归 85 passed
+
 ## 2.0.9
 date: 2026-09-14（重新切片：2026-09-12 首发 + 09-14 门槛修复与 Linux 包修复，未分发前合并重打）
 

@@ -16,6 +16,8 @@ PGDATA=$(detect_pgdata)
 cp "${PGDATA}/postgresql.conf" "${PGDATA}/postgresql.conf.$(date +"%Y%m%d")"
 
 function SecureAccess(){
+# 磁盘使用率阈值（有 CM 时设置；1dn 纯单机无 cm_ctl 自动跳过）
+command -v cm_ctl >/dev/null 2>&1 && cm_ctl set --param --server -k "datastorage_threshold_value_check=99"
 vb_guc set -c "listen_addresses = '*'"
 vb_guc set -c "password_force_alter=off"
 vb_guc set -c "vastbase_login_info=false"

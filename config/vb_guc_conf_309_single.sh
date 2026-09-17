@@ -16,6 +16,8 @@ PGDATA=$(detect_pgdata)
 cp "${PGDATA}/postgresql.conf" "${PGDATA}/postgresql.conf.$(date +"%Y%m%d")"
 
 function SecureAccess(){
+# 磁盘使用率阈值（有 CM 时设置；1dn 纯单机无 cm_ctl 自动跳过）
+command -v cm_ctl >/dev/null 2>&1 && cm_ctl set --param --server -k "datastorage_threshold_value_check=99"
 vb_guc set -c "listen_addresses = '*'"
 vb_guc set -c "password_force_alter=off"
 vb_guc set -c "vastbase_login_info=false"
@@ -173,6 +175,7 @@ vb_guc set -c "work_mem=16MB"
 vb_guc set -c "maintenance_work_mem=512MB"
 vb_guc set -c "wal_buffers=128MB"
 vb_guc set -c "max_prepared_transactions=3000"
+fi
 
 # pg_hba 放行远程连接（单机无 cluster_static_config，用 echo）
 grep -q "host all all 0.0.0.0/0 sha256" ${PGDATA}/pg_hba.conf 2>/dev/null || \
