@@ -181,6 +181,13 @@ class PostInstall:
 
         self.logger.info("数据库参数配置完成（关键参数复核通过）")
 
+        # 集群模式：分发 pg_hba 0.0.0.0/0 到备 DN 节点（2026-09-18 修复）
+        # 根因：gs_guc set -h 只写主节点本地 pg_hba，备节点只有 OM 管理的逐 IP
+        # 条目（集群内部通信 OK），外部客户端直连备节点缺全放行条目。
+        # 此处在主节点参数配置完成后、重启前，SSH 到各备 DN 追加（幂等）。
+        if self.dn_count > 1:
+            self._distribute_pg_hba_to_standby()
+
         # 重启数据库以应用参数
         self.logger.info("重启数据库以应用参数...")
         if self.dn_count <= 1:
@@ -231,6 +238,65 @@ class PostInstall:
                 self.logger.info("[query] {}".format(line))
 
         return True
+
+    def _distribute_pg_hba_to_standby(self):
+        """集群模式：将 pg_hba 0.0.0.0/0 sha256 分发到备 DN 节点。
+
+        gs_guc set -h 只写主节点本地 pg_hba.conf；备节点由 OM 管理的条目
+        仅覆盖集群内部通信 IP，外部客户端直连备节点缺全放行。
+        此处 SSH 到各备 DN 节点追加（grep 幂等）。
+        """
+        from core.ssh_executor import SSHExecutor as _SSH
+
+        cluster_ips = self.config.get('CLUSTER_IP', [])
+        dn_ips = cluster_ips[:max(self.dn_count, 1)]
+        primary_ip = dn_ips[0] if dn_ips else ""
+        pg_hba_line = "host all all 0.0.0.0/0 sha256"
+        pgdata = self.pgdata  # 集群各节点 PGDATA 结构一致（同一 XML 生成）
+
+        root_pw = self.config.get('ROOT_PASSWORD', '')
+        if isinstance(root_pw, list):
+            root_pw = root_pw[0] if root_pw else ''
+
+        ssh_ports = self.config.get('SSH_PORTS', [])
+        distributed = 0
+        for standby_ip in dn_ips[1:]:
+            if standby_ip == primary_ip or standby_ip == self.ssh.host:
+                continue
+            try:
+                idx = cluster_ips.index(standby_ip)
+                port = int(ssh_ports[idx]) if idx < len(ssh_ports) and ssh_ports[idx] else 22
+            except (ValueError, IndexError):
+                port = 22
+            standby_ssh = _SSH(host=standby_ip, port=port, username="root",
+                               password=root_pw, timeout=30)
+            if not standby_ssh.connect():
+                self.logger.warning(
+                    "pg_hba 分发：备节点 {} SSH 连接失败，跳过".format(standby_ip))
+                continue
+            try:
+                cmd = (f'grep -q "{pg_hba_line}" {pgdata}/pg_hba.conf 2>/dev/null || '
+                       f'echo "{pg_hba_line}" >> {pgdata}/pg_hba.conf')
+                _, stderr, code = standby_ssh.execute_sudo(cmd)
+                if code != 0:
+                    self.logger.warning(
+                        "pg_hba 分发到 {} 失败: {}".format(standby_ip, (stderr or '').strip()))
+                else:
+                    # 复核
+                    stdout, _, rc = standby_ssh.execute(
+                        f'grep -c "{pg_hba_line}" {pgdata}/pg_hba.conf')
+                    if rc == 0 and stdout.strip() != "0":
+                        distributed += 1
+                        self.logger.info(
+                            "pg_hba 0.0.0.0/0 已分发到备节点: {}".format(standby_ip))
+                    else:
+                        self.logger.warning(
+                            "pg_hba 分发到 {} 复核失败".format(standby_ip))
+            finally:
+                standby_ssh.disconnect()
+        if distributed > 0:
+            self.logger.info(
+                "pg_hba 备节点分发完成: {}/{} 节点".format(distributed, len(dn_ips) - 1))
 
     def configure_stats_directory(self) -> bool:
         """
