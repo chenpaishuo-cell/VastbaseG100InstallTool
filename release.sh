@@ -24,6 +24,7 @@ INCLUDE_PATHS=(
   "packages"
   "dependencies"
   "pyruntime"
+  "scripts"
   "static"
   "templates"
   "main.py"
