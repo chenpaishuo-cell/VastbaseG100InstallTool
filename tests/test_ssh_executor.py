@@ -123,7 +123,12 @@ def test_execute_sudo_logs_debug_result(caplog, debug_logger):
         stdout, stderr, exit_code = ssh.execute_sudo("whoami", timeout=8)
 
     assert (stdout, stderr, exit_code) == ("root\n", "", 0)
-    assert ssh.client.commands == [("sudo -S whoami", 8)]
+    # v2.0.11：整条命令包 bash -c（非 root 登录时管道右侧也要提权执行）
+    assert len(ssh.client.commands) == 1
+    actual_cmd, actual_timeout = ssh.client.commands[0]
+    assert actual_cmd.startswith("sudo -S bash -c ")
+    assert "whoami" in actual_cmd
+    assert actual_timeout == 8
     assert ssh.client.stdin.writes == ["secret\n"]
     assert ssh.client.stdin.flushed is True
     assert "[command] cmd=whoami rc=0" in caplog.text
@@ -180,3 +185,46 @@ def test_ssh_connection():
         assert stdout.strip(), "系统信息为空"
     finally:
         ssh.disconnect()
+
+
+# ---------- v2.0.11 #9：非 root SSH + sudo 提权 ----------
+
+def test_maybe_sudo_root_passthrough():
+    """root 登录：命令原样返回（不包 sudo）"""
+    from unittest.mock import MagicMock
+    from core.expect_handler import ExpectHandler
+
+    ssh = MagicMock()
+    ssh.username = "root"
+    eh = ExpectHandler(ssh)
+    assert eh._maybe_sudo("cd /x && ./gs_preinstall") == "cd /x && ./gs_preinstall"
+
+
+def test_maybe_sudo_nonroot_wraps():
+    """非 root 登录：整条命令包 sudo -n bash -c（shlex 安全引用）"""
+    from unittest.mock import MagicMock
+    from core.expect_handler import ExpectHandler
+
+    ssh = MagicMock()
+    ssh.username = "ops"
+    eh = ExpectHandler(ssh)
+    wrapped = eh._maybe_sudo("su - vastbase -c 'echo hi'")
+    assert wrapped.startswith("sudo -n bash -c ")
+    # 原命令被安全引用保留（单引号经 shlex 转义，检查主体内容）
+    assert 'su - vastbase -c' in wrapped
+    assert 'echo hi' in wrapped
+
+
+def test_dbuser_executor_uses_sudo():
+    """DbUserExecutor 走 execute_sudo（su 需根权限，裸 execute 非 root 会卡密码）"""
+    from unittest.mock import MagicMock
+    from core.ssh_executor import DbUserExecutor
+
+    root_ssh = MagicMock()
+    root_ssh.execute_sudo.return_value = ("", "", 0)
+    ex = DbUserExecutor(root_ssh, "vastbase")
+    out, err, rc = ex.execute("vsql -c 'select 1'")
+    assert rc == 0
+    wrapped = root_ssh.execute_sudo.call_args[0][0]
+    assert wrapped.startswith("su - vastbase -c ")
+    root_ssh.execute.assert_not_called()

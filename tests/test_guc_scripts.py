@@ -69,3 +69,18 @@ def test_singles_have_pg_hba_and_password_effect():
             continue
         assert 'password_effect_time' in c, \
             f"{name} 缺 password_effect_time（DB 密码不过期）"
+
+
+def test_password_effect_time_not_zero():
+    """v2.0.11：password_effect_time=0 在 3.0.8 等版本有效域外（30~36500）被 vb_guc
+    静默拒绝，脚本意图不落盘（2026-09-17 客户实测）。所有脚本一律 36500。
+    """
+    import glob
+    base = os.path.join(os.path.dirname(__file__), '..', 'config')
+    for path in glob.glob(os.path.join(base, 'vb_guc_conf*.sh')):
+        name = os.path.basename(path)
+        c = _content(path)
+        if 'password_effect_time' not in c:
+            continue
+        assert 'password_effect_time=0"' not in c and "password_effect_time=0'" not in c, \
+            f"{name} password_effect_time=0 越界（vb_guc 静默拒绝），须用 36500"

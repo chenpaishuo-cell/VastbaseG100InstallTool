@@ -24,8 +24,9 @@ load_backup_environment() {
     # standby 分支（永不做备份）/ backup --stream 连接失败。统一钉死到 postgres。
     export PGDATABASE=postgres
 
-    if [ -z "$GAUSSHOME" ] && [ -z "$HOME_SITE" ]; then
-        for path in "$HOME/vasthome" "/home/__USERNAME__/vasthome"; do
+    if [ -z "$GAUSSHOME" ]; then
+        # v2.0.11：优先用安装时的真实 HOME_SITE（渲染写死），兼容非默认路径的 cron 环境
+        for path in "__HOME_SITE__" "$HOME/vasthome" "/home/__USERNAME__/vasthome"; do
             if [ -d "$path/bin" ] && [ -f "$path/bin/vb_probackup" ]; then
                 export GAUSSHOME="$path"
                 export PATH="$path/bin:$PATH"
@@ -156,6 +157,8 @@ class ConfigureBackup:
         self.username = config.get('USERNAME', 'vastbase')
         self.data_dir = config.get('DATA_DIR', '/data')
         self.pgport = config.get('PGPORT', '5432')
+        # v2.0.11：备份脚本环境兜底用（非默认 HOME_SITE 的 cron 环境探测）
+        self.home_site = config.get('HOME_SITE', f'/home/{self.username}/vasthome')
         from utils.xml_generator import parse_topology
         self.cm_count, self.dn_count = parse_topology(config.get('MODE', '1dn'))
 
@@ -167,7 +170,8 @@ class ConfigureBackup:
         _vastdata = _base + "/vastdata"
         self.vastdata_path = _vastdata  # 默认
         for _c in [_vastdata, _base]:
-            _, _, rc = ssh_executor.execute('test -f "{}/postgresql.conf"'.format(_c))
+            # v2.0.11 改提权：vastdata 目录 dbuser 700，非 root 登录用户 test 不了
+            _, _, rc = ssh_executor.execute_sudo('test -f "{}/postgresql.conf"'.format(_c))
             if rc == 0:
                 self.vastdata_path = _c
                 if _c != _vastdata:
@@ -389,6 +393,7 @@ class ConfigureBackup:
         script = BACKUP_SCRIPT_TEMPLATE
         replacements = {
             "__USERNAME__": self.username,
+            "__HOME_SITE__": self.home_site,
             "__BACKUP_DIR__": self.backup_dir,
             "__INSTANCE_NAME__": self.instance_name,
             "__BACKUP_LOG_PATH__": self.backup_log_path,
@@ -404,10 +409,14 @@ class ConfigureBackup:
             script = script.replace(placeholder, value)
 
         script_path = f"{self.backup_log_path}/vb_backup.sh"
-        # root 写文件（避开 su -c 传递大 here-doc 的引号风险），再 chown 给 dbuser
+        # 提权写文件（避开 su -c 传递大 here-doc 的引号风险），再 chown 给 dbuser。
+        # v2.0.11：vbbackup 目录 dbuser 属主，非 root 登录用户裸 cat > 无写权（静默失败）
         upload_cmd = f"cat > {script_path} << 'VB_BACKUP_EOF'\n{script}\nVB_BACKUP_EOF"
-        self.ssh.execute(upload_cmd)
-        self.ssh.execute(f"chmod +x {script_path} && chown {self.username}:{self.username} {script_path}")
+        _, _, rc = self.ssh.execute_sudo(upload_cmd)
+        if rc != 0:
+            self.logger.error(f"备份脚本写入失败: {script_path}")
+            return False
+        self.ssh.execute_sudo(f"chmod +x {script_path} && chown {self.username}:{self.username} {script_path}")
 
         self.logger.info(f"备份脚本已生成: {script_path}")
         return True
@@ -418,9 +427,10 @@ class ConfigureBackup:
         script_path = f"{self.backup_log_path}/vb_backup.sh"
         crontab_entry = f"0 1 * * * sh {script_path} >> {self.crontab_log} 2>&1"
 
-        # root 用 crontab -u 操作 vastbase 的 crontab（不经 su，here-doc 直接经 root 连接最可靠）
+        # crontab -u 是 root 专属命令（v2.0.11 改提权：非 root 登录用户无权 -u，
+        # 此前静默失败导致非默认用户定时备份缺失）；here-doc 经 bash -c 提权可靠传递
         u = self.username
-        stdout, _, _ = self.ssh.execute(f"crontab -u {u} -l 2>/dev/null")
+        stdout, _, _ = self.ssh.execute_sudo(f"crontab -u {u} -l 2>/dev/null")
         existing = stdout
 
         # 幂等：已有备份脚本条目则跳过，缺失才追加。
@@ -433,12 +443,15 @@ class ConfigureBackup:
             self.logger.info("备份 crontab 已存在，跳过")
             return True
 
-        # 用 here-doc 把"已有 crontab + 新条目"整体喂给 crontab（root 连接直接发，不经 su）
+        # 用 here-doc 把"已有 crontab + 新条目"整体喂给 crontab（提权执行）
         new_block = "\n".join(new_entries)
         install_cmd = (
             f"(crontab -u {u} -l 2>/dev/null; cat <<'CRON_EOF'\n{new_block}\nCRON_EOF\n) | crontab -u {u} -"
         )
-        self.ssh.execute(install_cmd)
+        _, _, rc = self.ssh.execute_sudo(install_cmd)
+        if rc != 0:
+            self.logger.error("备份 crontab 写入失败")
+            return False
         self.logger.info("备份 crontab 已添加（备份每天01:00）")
         return True
 
@@ -451,7 +464,7 @@ class ConfigureBackup:
             for line in stdout.strip().splitlines():
                 self.logger.info(f"  {line}")
 
-        stdout, _, _ = self.ssh.execute(f"crontab -u {self.username} -l 2>/dev/null")
+        stdout, _, _ = self.ssh.execute_sudo(f"crontab -u {self.username} -l 2>/dev/null")
         self.logger.info("当前 crontab:")
         for line in stdout.strip().splitlines():
             self.logger.info(f"  {line}")

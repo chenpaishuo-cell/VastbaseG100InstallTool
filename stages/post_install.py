@@ -52,7 +52,9 @@ class PostInstall:
         vastdata_sub = base + "/vastdata"
         candidates = [vastdata_sub, base]
         for candidate in candidates:
-            _, _, code = self.ssh.execute('test -f "{}/postgresql.conf"'.format(candidate))
+            # v2.0.11 改提权：vastdata 目录 dbuser 700，非 root 登录用户 test 不了
+            # （此前探测失败回退默认路径，导致后续参数配置连锁异常）
+            _, _, code = self.ssh.execute_sudo('test -f "{}/postgresql.conf"'.format(candidate))
             if code == 0:
                 if candidate != vastdata_sub:
                     self.logger.info(
@@ -141,7 +143,9 @@ class PostInstall:
         # 语法门禁：bash -n 预检。2026-09-17 客户事故：308/309_single 模板
         # 缺 fi → 脚本 "unexpected end of file" 暴毙 → 40+ 参数一条没写、
         # pg_hba 也没放行，且安装仍显示成功（静默漏配）。此后语法错直接中止。
-        stdout, stderr, code = self.ssh.execute(f"bash -n {script_path} 2>&1")
+        # v2.0.11 改提权：脚本在 dbuser 的 700 home 下，非 root 登录用户读不了
+        # （此前误报 Permission denied 当语法错，实测 25 机 ops 账户）。
+        stdout, stderr, code = self.ssh.execute_sudo(f"bash -n {script_path} 2>&1")
         if code != 0:
             self.logger.error(
                 "参数脚本语法错误（中止，防止静默漏配）: {} | 模板: {}".format(
@@ -166,9 +170,10 @@ class PostInstall:
             self.logger.error("数据库参数配置失败(rc={}): {}".format(code, stderr.strip()))
             return False
 
-        # 效果复核：关键参数必须已写入 postgresql.conf（防脚本"成功"但没写参）
+        # 效果复核：关键参数必须已写入 postgresql.conf（防脚本"成功"但没写参）。
+        # v2.0.11 改提权：conf 在 dbuser 700 目录下，非 root 登录用户 grep 不了
         conf = f"{self.pgdata}/postgresql.conf"
-        stdout, _, _ = self.ssh.execute(
+        stdout, _, _ = self.ssh.execute_sudo(
             f"grep -cE '^(session_timeout|password_effect_time|wal_level)' {conf}"
         )
         written = int(stdout.strip() or 0)
@@ -180,6 +185,23 @@ class PostInstall:
             return False
 
         self.logger.info("数据库参数配置完成（关键参数复核通过）")
+
+        # v2.0.11 兜底：确保主库可写。2.2 系安装包（实测 2.2_31338）的 gs_install
+        # 对 1cm1dn 单 DN 会在初始配置段写 default_transaction_read_only=on，
+        # 装完库只读无法写入（create/insert 报 read-only transaction；3.0_28146
+        # 包无此行为）。标准化文档预期主库可写，统一强制 off（对正常包幂等无害）。
+        if self.dn_count <= 1:
+            ro_cmd = ("source ~/.Vastbase && vb_guc set -D {} "
+                      "-c default_transaction_read_only=off").format(self.pgdata)
+        else:
+            ro_cmd = ("source ~/.Vastbase && vb_guc set -N all -I all "
+                      "-c default_transaction_read_only=off")
+        out, err, rc = self.dbuser_ssh.execute(ro_cmd, timeout=120)
+        if rc == 0:
+            self.logger.info("已确保 default_transaction_read_only=off（主库可写兜底）")
+        else:
+            self.logger.warning("default_transaction_read_only=off 兜底失败(rc={}): {}".format(
+                rc, (err or out or "").strip()[:200]))
 
         # 集群模式：分发 pg_hba 0.0.0.0/0 到备 DN 节点（2026-09-18 修复）
         # 根因：gs_guc set -h 只写主节点本地 pg_hba，备节点只有 OM 管理的逐 IP
@@ -254,9 +276,10 @@ class PostInstall:
         pg_hba_line = "host all all 0.0.0.0/0 sha256"
         pgdata = self.pgdata  # 集群各节点 PGDATA 结构一致（同一 XML 生成）
 
-        root_pw = self.config.get('ROOT_PASSWORD', '')
-        if isinstance(root_pw, list):
-            root_pw = root_pw[0] if root_pw else ''
+        # v2.0.11：凭据与工具主连接一致（此前硬编码 root，非 root 登录[堡垒机
+        # 禁 root]时连不上备节点，pg_hba 分发静默跳过）
+        ssh_user = getattr(self.ssh, "username", "root")
+        ssh_pw = self.ssh.password
 
         ssh_ports = self.config.get('SSH_PORTS', [])
         distributed = 0
@@ -265,11 +288,11 @@ class PostInstall:
                 continue
             try:
                 idx = cluster_ips.index(standby_ip)
-                port = int(ssh_ports[idx]) if idx < len(ssh_ports) and ssh_ports[idx] else 22
+                port = int(ssh_ports[idx]) if idx < len(ssh_ports) and ssh_ports[idx] else self.ssh.port
             except (ValueError, IndexError):
-                port = 22
-            standby_ssh = _SSH(host=standby_ip, port=port, username="root",
-                               password=root_pw, timeout=30)
+                port = self.ssh.port
+            standby_ssh = _SSH(host=standby_ip, port=port, username=ssh_user,
+                               password=ssh_pw, timeout=30)
             if not standby_ssh.connect():
                 self.logger.warning(
                     "pg_hba 分发：备节点 {} SSH 连接失败，跳过".format(standby_ip))
@@ -282,8 +305,8 @@ class PostInstall:
                     self.logger.warning(
                         "pg_hba 分发到 {} 失败: {}".format(standby_ip, (stderr or '').strip()))
                 else:
-                    # 复核
-                    stdout, _, rc = standby_ssh.execute(
+                    # 复核（pg_hba.conf 在 dbuser 700 目录，提权 grep）
+                    stdout, _, rc = standby_ssh.execute_sudo(
                         f'grep -c "{pg_hba_line}" {pgdata}/pg_hba.conf')
                     if rc == 0 and stdout.strip() != "0":
                         distributed += 1
@@ -360,7 +383,8 @@ class PostInstall:
             "[Install]\n"
             "WantedBy=multi-user.target\n"
         )
-        svc = "set_tmpfs_owner"
+        # v2.0.11：单元名按 username 命名（多实例共存时不再互相覆盖）
+        svc = "set_tmpfs_owner_{}".format(self.username)
         self.ssh.execute_sudo(
             f"cat > /etc/systemd/system/{svc}.service << 'EOF'\n{service_content}EOF"
         )
@@ -691,22 +715,26 @@ WantedBy=multi-user.target
         dn_data = self.pgdata
 
         def _query_primary():
-            """解析当前 Datanode Primary 节点的 IP。
+            """解析当前 Datanode Primary 的 (node_ip, node序号列表)。
 
             用 gs_om -t status --detail 的 Datanode State 段，输出形如：
                 1  vdb1 172.17.148.23 6001 /data/vastdata P Primary Normal
                 2  vdb2 172.17.148.24 6002 /data/vastdata S Standby Normal
-            Primary 行含 'P Primary'，取其 node_ip（第3列）。
-            返回 node_ip 或 None。
+            Primary 行含 'Primary'，取其 node_ip；同时收集全部 DN 的序号
+            （v2.0.11：switchover -n 需要备库序号，不能硬编码 2——主可能
+            已漂移到 node2，此时备是 node1）。
+            返回 (primary_ip, primary_id, all_node_ids) 或 (None, None, [])。
             """
             stdout, _, code = self.dbuser_ssh.execute(
                 "source ~/.Vastbase && gs_om -t status --detail", timeout=120
             )
             if code != 0:
                 self.logger.warning(f"gs_om status 失败:\n{stdout[:300]}")
-                return None
-            # 找 Datanode State 段里的 Primary 行：行尾含 'Primary'，且含 data_path(/data/vastdata)
+                return None, None, []
             in_datanode = False
+            primary_ip = None
+            primary_id = None
+            node_ids = []
             for line in stdout.splitlines():
                 if "Datanode State" in line:
                     in_datanode = True
@@ -714,32 +742,66 @@ WantedBy=multi-user.target
                 if in_datanode:
                     if line.strip().startswith("[") or (line.strip() and "node" in line and "state" in line):
                         continue
-                    # Datanode 行：node idx name ip instance data_path P/S Primary/Standby Normal
-                    if "Primary" in line and self.data_dir in line:
-                        parts = line.split()
-                        # parts: [1, vdb1, 172.17.148.23, 6001, /data/vastdata, P, Primary, Normal]
-                        # node_ip 是第3个字段（含.的IP）
-                        for p in parts:
-                            if all(c.isdigit() or c == "." for c in p) and "." in p:
-                                return p
-            self.logger.warning("未能从 gs_om status 解析出 Datanode Primary 节点")
-            return None
+                    if not line.strip():
+                        continue
+                    parts = line.split()
+                    # parts: [1, vdb1, 172.17.148.23, 6001, /data/vastdata, P, Primary, Normal]
+                    if parts and parts[0].isdigit() and self.data_dir in line:
+                        node_ids.append(parts[0])
+                        if "Primary" in line and primary_ip is None:
+                            primary_id = parts[0]
+                            for p in parts:
+                                if all(c.isdigit() or c == "." for c in p) and "." in p:
+                                    primary_ip = p
+                                    break
+            if primary_ip is None:
+                self.logger.warning("未能从 gs_om status 解析出 Datanode Primary 节点")
+            return primary_ip, primary_id, node_ids
 
         # 1. 查原主
         self.logger.info("查询当前主节点...")
-        original_primary = _query_primary()
+        original_primary, original_primary_id, dn_node_ids = _query_primary()
         if not original_primary:
             self.logger.warning("无法确定原主节点，跳过主备切换测试")
             return True
-        self.logger.info(f"当前主节点: {original_primary}")
+        self.logger.info(
+            f"当前主节点: {original_primary}（序号 {original_primary_id}，"
+            f"DN 序号: {dn_node_ids}）")
 
         # 2. switchover 切到备库
-        #    cm_ctl switchover -n <备库node序号> -D <主data_dir>
-        #    在当前主库执行。备库 node 序号这里用 2（典型 vdb1主/vdb2备 拓扑），
-        #    若集群拓扑不同需调用方确认。-D 用主库 data 目录。
+        #    cm_ctl switchover -n <备库node序号> -D <主data_dir> 必须在【当前主库】执行。
+        #    v2.0.11：主可能不在本机（CM 启动提升的节点与预期不同，实测 3cm2dn
+        #    主落在 node2），此前在本机盲切报 "can not do switchover at current
+        #    role" 直接跳过。改为：主在本机→本机执行；否则 SSH 到实际主节点执行。
         self.logger.info("执行 switchover 切换到备库...")
-        sw_cmd = f'source ~/.Vastbase && cm_ctl switchover -n 2 -D {dn_data}'
-        stdout, stderr, code = self.dbuser_ssh.execute(sw_cmd, timeout=300)
+
+        def _exec_on_node(node_ip, cmd):
+            """在指定节点上以 dbuser 身份执行命令（root/非 root 登录通用）。"""
+            if node_ip == self.ssh.host:
+                return self.dbuser_ssh.execute(cmd, timeout=300)
+            from core.ssh_executor import SSHExecutor, DbUserExecutor
+            # 凭据与工具主连接一致（root 登录=root 密码；堡垒机 ops 登录=ops 密码）
+            _pw = self.ssh.password
+            _user = getattr(self.ssh, "username", "root")
+            _node_ssh = SSHExecutor(host=node_ip, port=self.ssh.port,
+                                    username=_user, password=_pw, timeout=30)
+            if not _node_ssh.connect():
+                self.logger.warning(f"无法连接节点 {node_ip} 执行命令")
+                return "", f"connect {node_ip} failed", -1
+            try:
+                _dbu = DbUserExecutor(_node_ssh, self.username, self.logger)
+                return _dbu.execute(cmd, timeout=300)
+            finally:
+                _node_ssh.disconnect()
+
+        # 备库 node 序号：DN 序号里除主行外的第一个（主漂移到 node2 时备是 node1）
+        standby_ids = [n for n in dn_node_ids if n != original_primary_id]
+        if not standby_ids:
+            self.logger.warning("未找到备 DN 节点序号，跳过主备切换测试")
+            return True
+        sw_cmd = (f'source ~/.Vastbase && cm_ctl switchover -n {standby_ids[0]} '
+                  f'-D {dn_data}')
+        stdout, stderr, code = _exec_on_node(original_primary, sw_cmd)
         for line in stdout.strip().splitlines():
             self.logger.info(f"[switchover] {line}")
         if code != 0:
@@ -748,7 +810,7 @@ WantedBy=multi-user.target
 
         # 3. 等待并确认主已变更
         self.logger.info("等待切换完成，重新查询主节点...")
-        new_primary = _query_primary()
+        new_primary, _, _ = _query_primary()
         if new_primary and new_primary != original_primary:
             self.logger.info(f"主已切换: {original_primary} -> {new_primary}")
         else:
@@ -757,33 +819,24 @@ WantedBy=multi-user.target
 
         # 4. 切回原主 —— ⚠️ 关键：必须在【新主库】上执行 switchover，
         #    因为此时原主已变备库，在备库上 switchover 会报 "can not do switchover at current role"。
-        #    新建到 new_primary 的 root SSH 会话，再用 su - <user> 执行（不依赖 dbuser 密码）。
+        #    v2.0.11：复用 _exec_on_node（凭据与主连接一致，非 root 登录通用）；
+        #    -n 用原主的序号（不再硬编码 1）。
         self.logger.info(f"切回原主 {original_primary}（在新主 {new_primary} 上执行）...")
         try:
-            from core.ssh_executor import SSHExecutor, DbUserExecutor
-            root_pw = self.config.get('ROOT_PASSWORD', '')
-            root_pw = root_pw[0] if isinstance(root_pw, list) else root_pw
-            back_root = SSHExecutor(host=new_primary, port=self.ssh.port, username="root", password=root_pw, timeout=30)
-            if not back_root.connect():
-                self.logger.warning(f"无法连接新主 {new_primary}（root）执行切回，请人工切回")
+            sw_back_cmd = (f'source ~/.Vastbase && cm_ctl switchover '
+                           f'-n {original_primary_id} -D {dn_data}')
+            stdout, stderr, code = _exec_on_node(new_primary, sw_back_cmd)
+            for line in stdout.strip().splitlines():
+                self.logger.info(f"[switchover-back] {line}")
+            if code != 0:
+                self.logger.warning(f"切回主失败(rc={code}): {stderr.strip()[:500]}")
                 return True
-            try:
-                back_dbuser = DbUserExecutor(back_root, self.username, self.logger)
-                sw_back_cmd = f'source ~/.Vastbase && cm_ctl switchover -n 1 -D {dn_data}'
-                stdout, stderr, code = back_dbuser.execute(sw_back_cmd, timeout=300)
-                for line in stdout.strip().splitlines():
-                    self.logger.info(f"[switchover-back] {line}")
-                if code != 0:
-                    self.logger.warning(f"切回主失败(rc={code}): {stderr.strip()[:500]}")
-                    return True
-            finally:
-                back_root.disconnect()
         except Exception as e:
             self.logger.warning(f"切回操作异常: {e}，请人工确认集群主备状态")
             return True
 
         # 5. 确认主已恢复
-        restored = _query_primary()
+        restored, _, _ = _query_primary()
         if restored == original_primary:
             self.logger.info(f"主备切换测试完成，主已恢复: {original_primary}")
         else:

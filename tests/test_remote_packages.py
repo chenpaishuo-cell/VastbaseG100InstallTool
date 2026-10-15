@@ -76,25 +76,31 @@ def test_stage_remote_packages_copies():
     """路径存在 → cp 到 soft 目录成功"""
     inst = _make_installer()
     inst.ssh = MagicMock()
-    # 成功路径：每个包只调一次 execute（test -r FOUND），ls hint 不触发
-    inst.ssh.execute.side_effect = [("FOUND\n", "", 0), ("FOUND\n", "", 0)]
-    inst.ssh.execute_sudo.return_value = ("", "", 0)
+    # v2.0.11：test -r 与 cp 均走提权（包常在 root 目录下，非 root 登录读不了）
+    def sudo_side(cmd, timeout=None):
+        if "test -r" in cmd:
+            return ("FOUND\n", "", 0)
+        return ("", "", 0)
+    inst.ssh.execute_sudo.side_effect = sudo_side
     assert inst._stage_remote_packages(need_has=True) is True
-    # 两次 cp（normal + has）
-    assert inst.ssh.execute_sudo.call_count == 2
-    cp_cmd = inst.ssh.execute_sudo.call_args_list[0][0][0]
-    assert "cp -f /tmp/Vastbase-G100-test.tar.gz /data/soft" in cp_cmd
+    # 两次 test -r + 两次 cp（normal + has）
+    assert inst.ssh.execute_sudo.call_count == 4
+    cp_cmds = [c[0][0] for c in inst.ssh.execute_sudo.call_args_list]
+    assert any("cp -f /tmp/Vastbase-G100-test.tar.gz /data/soft" in c for c in cp_cmds)
 
 
 def test_stage_remote_packages_missing_path_fails():
     """机内路径不存在 → 报错（含路径提示）并中止"""
     inst = _make_installer()
     inst.ssh = MagicMock()
-    # test -r 失败 → ls hint 列目录
-    inst.ssh.execute.side_effect = [
-        ("", "No such file", 1),
-        ("-rw------- 1 root root 253M /tmp/other.tar.gz\n", "", 0),
-    ]
+    # test -r 失败（sudo）→ ls hint 列目录（sudo）
+    def sudo_side(cmd, timeout=None):
+        if "test -r" in cmd:
+            return ("", "No such file", 1)
+        if "ls -lh" in cmd:
+            return ("-rw------- 1 root root 253M /tmp/other.tar.gz\n", "", 0)
+        return ("", "", 0)
+    inst.ssh.execute_sudo.side_effect = sudo_side
     assert inst._stage_remote_packages(need_has=False) is False
     msg = inst.logger.error.call_args[0][0]
     assert "/tmp/Vastbase-G100-test.tar.gz" in msg

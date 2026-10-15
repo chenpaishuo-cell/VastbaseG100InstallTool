@@ -6,6 +6,7 @@ Vastbase 自动安装 WebUI
 
 import json
 import os
+import platform
 import queue
 import subprocess
 import sys
@@ -280,6 +281,8 @@ def build_runtime_config(save_uploads: bool = True):
             "ROOT_PASSWORD": passwords if bool_value("asyncPassword") else first_non_empty(passwords, request.form.get("rootPassword", "")),
             "USERNAME": username,
             "GROUPNAME": request.form.get("groupname", "vastbase").strip() or "vastbase",
+            # v2.0.11：SSH 登录用户（默认 root；堡垒机禁 root 时填运维账户+sudo 提权）
+            "SSH_USER": (request.form.get("sshUser") or "root").strip() or "root",
             "OS_PASSWORD": request.form.get("dbPassword", ""),
             "DB_PASSWORD": request.form.get("dbPassword", ""),
             "DB_COMPATIBILITY": COMPATIBILITY_MAP.get(
@@ -428,7 +431,7 @@ def run_install_job(job_id, config, skip_flags):
             "--port",
             str(port),
             "--user",
-            "root",
+            config.get("SSH_USER", "root"),
             "--password",
             password,
         ]
@@ -498,7 +501,7 @@ def api_connect():
     ssh = SSHExecutor(
         host=data.get("ip", ""),
         port=int(data.get("port") or 22),
-        username="root",
+        username=data.get("sshUser") or "root",
         password=data.get("rootPassword", ""),
         timeout=8,
     )
@@ -612,10 +615,14 @@ def api_guc_editor_save():
         return jsonify({"ok": False, "message": "基础脚本不存在"}), 404
 
     doc = parse_script_full(base_abs.read_text(encoding="utf-8"))
-    # 用 items 覆盖（按 key 匹配；pg_hba 用 is_hba 标识）
+    # v2.0.11：items 分两类——已有参数按 key 覆盖；is_new=1 的为新增参数，
+    # 校验后按所属分组插入到该组最后一条命令之后。
     overrides = {}
+    new_items = []
     for it in items:
-        if it.get("is_hba"):
+        if it.get("is_new"):
+            new_items.append(it)
+        elif it.get("is_hba"):
             overrides[("__hba__", "pg_hba")] = it.get("value", "")
         else:
             overrides[("__kv__", it["key"])] = it.get("value", "")
@@ -630,6 +637,60 @@ def api_guc_editor_save():
             new_val = overrides.get(("__kv__", ln["key"]))
             if new_val is not None:
                 ln["value"] = new_val
+
+    # 新增参数：校验 + 定位插入
+    if new_items:
+        _guc_name_re = re.compile(r"^[a-zA-Z0-9_][a-zA-Z0-9_.]*$")
+        for ni in new_items:
+            key = (ni.get("key") or "").strip()
+            value = (ni.get("value") or "").strip()
+            if not key or not _guc_name_re.match(key):
+                return jsonify({"ok": False, "message": "新增参数名非法: {!r}（仅字母数字下划线和点）".format(key)}), 400
+            if '"' in value or "`" in value or "$(" in value:
+                return jsonify({"ok": False, "message": "新增参数值含非法字符（引号/反引号/$()）: {}".format(key)}), 400
+            dup = any(ln["type"] == "cmd" and not ln["is_hba"] and ln["key"] == key for ln in doc)
+            if dup:
+                return jsonify({"ok": False, "message": "参数已存在于基础脚本: {}（请直接修改原行）".format(key)}), 400
+
+        # 逐个插入：每次现场查找该组最后一条 cmd（doc 已插入行会导致索引
+        # 漂移，预计算的索引不可靠；doc 为小列表，现场扫描无性能顾虑）
+        for ni in new_items:
+            key = ni["key"].strip()
+            value = ni["value"].strip()
+            group = ni.get("group") or ""
+            insert_after = None
+            template = None
+            for idx, ln in enumerate(doc):
+                if ln["type"] == "cmd" and ln["group"] == group:
+                    insert_after = idx
+                    template = ln
+            if template is None:
+                # 组内无命令：模板取全脚本第一条 vb_guc -c 命令；位置=组函数头之后
+                for ln in doc:
+                    if ln["type"] == "cmd" and not ln["is_hba"]:
+                        template = ln
+                        break
+                if insert_after is None:
+                    for idx, ln in enumerate(doc):
+                        if ln["type"] == "context":
+                            fm = re.match(r"^function\s+(\w+)\s*\(\)\s*\{", ln["text"].strip())
+                            if fm and fm.group(1) == group:
+                                insert_after = idx
+                                break
+            if template is None:
+                return jsonify({"ok": False, "message": "基础脚本无可参照的 vb_guc 命令行"}), 400
+            if insert_after is None:
+                # 找不到组信息：追加到最后一条命令后（或文档末尾）
+                insert_after = max(
+                    (idx for idx, ln in enumerate(doc) if ln["type"] == "cmd"),
+                    default=len(doc) - 1,
+                )
+            doc.insert(insert_after + 1, {
+                "type": "cmd", "group": group,
+                "indent": template["indent"], "tool": template["tool"],
+                "prefix": template["prefix"], "flag": "c",
+                "key": key, "sep": "=", "value": value, "is_hba": False,
+            })
 
     new_rel = "config/vb_guc_conf_{}.sh".format(new_name)
     new_abs = BASE_DIR / new_rel
@@ -658,7 +719,8 @@ def api_install():
 
     flow = config.get("_INSTALL_FLOW", {})
     skip_flags = []
-    if not flow.get("cleanup", True):
+    # v2.0.11：cleanup 默认不勾（防误删，与 WebUI checkbox 默认一致）
+    if not flow.get("cleanup", False):
         skip_flags.append("--skip-cleanup")
     if not flow.get("prepare", True):
         skip_flags.append("--skip-prepare")
@@ -885,4 +947,12 @@ def api_changelog():
 
 if __name__ == "__main__":
     port = int(os.environ.get("WEBUI_PORT", "5000"))
+    # v2.0.11：Windows（web_app.exe 双击形态）启动后自动弹出浏览器；
+    # Linux 端不触发（headless 服务器无浏览器可开）。运行时平台判断，
+    # 不走 build 脚本 patch 源码的方式（v2.0.9 教训：就地 patch 中断会污染源码树）。
+    if platform.system() == "Windows":
+        import webbrowser as _webbrowser
+        _url = f"http://127.0.0.1:{port}"
+        threading.Timer(1.5, lambda: _webbrowser.open(_url)).start()
+        print(f"[提示] 浏览器将自动打开 {_url}（未弹出可手动访问）")
     app.run(host="0.0.0.0", port=port, threaded=True)

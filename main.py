@@ -133,6 +133,12 @@ def main():
         help='跳过清理旧安装（cleanup_old_installation：停服务/杀进程/清目录）'
     )
     parser.add_argument(
+        '--force-cleanup',
+        action='store_true',
+        help='豁免跨集群保护：检测到异集群 VastBase/GaussDB 进程仍执行清理'
+             '（pkill 按进程名全局杀，可能影响同机其它实例/旧集群仲裁，风险自负）'
+    )
+    parser.add_argument(
         '--skip-prepare',
         action='store_true',
         help='跳过装前准备（create_user + 防火墙/SELinux/依赖包/内核参数等 OS 级配置）'
@@ -179,6 +185,8 @@ def main():
     # 命令行参数覆盖配置文件
     config['MODE'] = args.mode
     config['_PROJECT_ROOT'] = project_root
+    if args.force_cleanup:
+        config['_FORCE_CLEANUP'] = True
     cluster_ip = config.get('CLUSTER_IP', ['127.0.0.1'])
     ssh_host = args.host or (cluster_ip[0] if isinstance(cluster_ip, list) else cluster_ip)
     root_pw = config.get('ROOT_PASSWORD', '')
@@ -432,6 +440,9 @@ def main():
 
             # --- Phase 3: 装后配置 ---
             if not args.skip_postinstall:
+                # v2.0.11：装后配置各步骤成败汇总（需求3：失败项一眼可见）
+                phase3_results = []
+
                 # 环境变量：所有节点
                 for i, ip in enumerate(cluster_ips):
                     logger.info(f"\n阶段 3: 配置环境变量 [{ip}] ({i+1}/{len(cluster_ips)})")
@@ -441,6 +452,10 @@ def main():
                     try:
                         node_inst = Installer(node_ssh, config)
                         node_inst.add_bashrc()
+                        phase3_results.append((ip, "配置环境变量", "成功"))
+                    except Exception as e:
+                        phase3_results.append((ip, "配置环境变量", f"异常: {e}"))
+                        raise
                     finally:
                         release_node(node_ssh)
 
@@ -454,10 +469,18 @@ def main():
                         post = PostInstall(node_ssh, config)
                         try:
                             post.run_all_nodes()
+                            for _n, _s in post.results.items():
+                                phase3_results.append((ip, _n, _s))
 
                             flow = config.get('_INSTALL_FLOW', {})
                             if flow.get('systemd', False) and config.get('MODE', '1dn') == '1dn':
-                                post.configure_systemd()
+                                try:
+                                    if post.configure_systemd():
+                                        phase3_results.append((ip, "配置 systemd 服务", "成功"))
+                                    else:
+                                        phase3_results.append((ip, "配置 systemd 服务", "失败"))
+                                except Exception as e:
+                                    phase3_results.append((ip, "配置 systemd 服务", f"异常: {e}"))
                         finally:
                             post.close()
                     finally:
@@ -471,10 +494,16 @@ def main():
                     try:
                         if not post.configure_database_params():
                             logger.warning("数据库参数配置失败")
+                            phase3_results.append((dn_ips[0], "刷入标准化参数", "失败"))
                         else:
                             logger.info("数据库参数配置: 成功")
+                            phase3_results.append((dn_ips[0], "刷入标准化参数", "成功"))
+                    except Exception as e:
+                        phase3_results.append((dn_ips[0], "刷入标准化参数", f"异常: {e}"))
                     finally:
                         post.close()
+                else:
+                    phase3_results.append(("-", "刷入标准化参数", "跳过（flow.standardParams=False）"))
 
                 # vbadmin 密码仅在主 DN 节点配置（受 flow.vbadmin 控制）
                 if flow.get('vbadmin', True):
@@ -483,12 +512,29 @@ def main():
                     try:
                         if not post.configure_vbadmin_password():
                             logger.warning("vbadmin 密码配置失败")
+                            phase3_results.append((dn_ips[0], "配置 vbadmin 密码", "失败"))
                         else:
                             logger.info("vbadmin 密码配置: 成功")
+                            phase3_results.append((dn_ips[0], "配置 vbadmin 密码", "成功"))
+                    except Exception as e:
+                        phase3_results.append((dn_ips[0], "配置 vbadmin 密码", f"异常: {e}"))
                     finally:
                         post.close()
                 else:
                     logger.info("跳过 vbadmin 密码配置（flow.vbadmin=False）")
+                    phase3_results.append(("-", "配置 vbadmin 密码", "跳过（flow.vbadmin=False）"))
+
+                # 汇总表（需求3）
+                logger.info("\n" + "=" * 60)
+                logger.info("装后配置汇总:")
+                failed = [r for r in phase3_results if r[2] not in ("成功",) and not r[2].startswith("跳过")]
+                for node, step, status in phase3_results:
+                    logger.info(f"  [{node}] {step}: {status}")
+                if failed:
+                    logger.warning(f"  ⚠ 有 {len(failed)} 个失败/异常项（详见上方各步骤日志）")
+                else:
+                    logger.info("  ✓ 全部成功（或按 flow 跳过）")
+                logger.info("=" * 60)
             else:
                 logger.info("跳过装后配置")
 

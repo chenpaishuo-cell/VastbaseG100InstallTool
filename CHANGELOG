@@ -1,4 +1,42 @@
 
+## 2.0.11
+date: 2026-09-23
+
+### BUG 修复（4）
+- fix: **309 系脚本 password_effect_time=0 越界**（v2.0.10 遗留，3.0_Build8 实测有效域 30~36500，`=0` 被 vb_guc 静默拒绝不落盘）——309_single/309_cluster/309_2cm2dn + 通用脚本四处改 36500；新增 test_password_effect_time_not_zero 防回归
+- fix: **sudoers 规则文件按 username 命名**（原硬编码 /etc/sudoers.d/vastbase，多实例共存时第二实例覆盖第一实例规则）
+- fix: **set_tmpfs_owner.service 单元名按 username 命名**（原硬编码，多实例覆盖；此前靠 statsDir=false 规避）
+- fix: **vb_backup.sh 环境兜底优先真实 HOME_SITE**（load_backup_environment 渲染时写死安装路径，非默认 HOME_SITE 的 cron 环境兜底不再失效；同时修正模板内 PATH/LD_LIBRARY_PATH 拼接）
+
+### 新需求（9）
+- feat: **SSH 非 root 账户 + sudo 提权**（堡垒机禁 root 场景）——WebUI 用户配置新增「SSH 登录用户名」（默认 root）；DbUserExecutor/runuser/traversal 统一走 execute_sudo（sudo -S su/runuser）；gs_preinstall/gs_install 非 root 时包 `sudo -n bash -c`（运维账户需 NOPASSWD sudo）；SFTP 上传非 root 走 /tmp 中转 + sudo mv；CLI --user 既有
+- feat: **web_app.exe 启动自动弹浏览器**（仅 Windows，platform 运行时判断 + Timer 延迟打开；Linux 端零影响，不走 build patch 源码模式）
+- feat: **GUC 编辑器支持新增参数**——每组「+ 添加参数」按钮；后端按所属分组插入组内最后一条命令后（前缀/缩进继承）；参数名/值校验（防注入）+ 重名拒绝；4 新测试含往返解析
+- feat: **cleanup 跨集群保护**——pkill 前检测异集群 VastBase/GaussDB 进程（HOME_SITE/PGDATA 带边界正则判定归属，vastbase 不误匹配 vastbase1），命中即中止；CLI --force-cleanup / config _FORCE_CLEANUP 豁免；WebUI 勾选清理时二次 confirm
+- feat: **复用仲裁前置校验**——PGPORT/CM_SERVER_PORT 被异实例占用（ss -lntp + 进程命令行归属判定）提前报错，不再装到 gs_install 才炸；本实例残留占用放行
+- feat: **「清理旧安装」默认不勾选**（防误删；复用仲裁/共存场景安全）+ 勾选时 confirm
+- feat: **「依赖包安装失败时中止」默认不勾选**（strictDeps 前后端两级默认 False 同步）
+- feat: **装后配置汇总表**——Phase 3 各步骤（环境变量/stats/oswatch/vb_tool/日志清理/systemd/参数/vbadmin）按节点汇总成败，失败项一眼可见
+- feat: **Linux 内置 Python 运行时（start.sh）**——内网无 Python 环境一键启动：优先 runtime/python 便携解释器（manylinux2014 基线 CPython 3.9）建目录内 venv；回退系统 python3 + install.sh；解释器/venv/依赖全隔离在工具目录，零系统侵入
+- chore: 多网卡「机器业务 IP」placeholder 提示"每台各填各的，NAT 填内网 IP"
+
+### cleanup 范围收窄 + 主库可写兜底（2026-10-15，backlog #2 定案实施）
+- feat: **cleanup 精准化**——不再清 DATA_DIR 全目录内容（默认 /data 下会删同机其它实例/客户文件/安装包源）与 /home/用户名 全目录内容（删 vbbackup 备份）。精准清单：vastdata/vblogs/tmp + soft 下 vastbase-installer（客户安装包保留）+ home_site/tool_site/has_site + /home/用户/vastbase_版本后缀目录 + .Vastbase + 工具产物文件；备份与用户其它文件保留。25 机真机重装实证：客户资产 md5 一致、备份保留、端到端成功。4 新测试（test_cleanup_narrow.py）
+- fix: **vastbase_版本后缀目录挡重装**——gs_preinstall 另建的 OM 工具目录（如 vasthome_31338）残留致 GAUSS-50202 must be empty（真机首跑发现），清理清单补齐
+- fix: **2.2 系包 1cm1dn 装完库只读**——gs_install 初始配置段写 default_transaction_read_only=on（create/insert 报 read-only transaction；3.0_28146 包无此行为；v2.0.10 的 1cm1dn 验证只测读没测写故未暴露）。装后参数阶段统一兜底强制 off，实测修复后 cluster Normal 可写
+
+### 真机全量测试与非 root 链路修复（2026-10-15，23/24/25，ops 账户 1cm1dn + 3cm2dn 全过）
+- 真机实证：非 root SSH（堡垒机场景）1cm1dn@25 与 3cm2dn@23/24/25 端到端安装成功（ops+NOPASSWD sudo）；跨集群保护降级（识别 vastbase 异用户进程→仅按用户清理）、端口前置校验两度真拦截（16002 撞 vastbase1 has_agent、15434 撞旧实例）、password_effect_time=36500 落盘、sudoers/set_tmpfs_owner 按用户命名、装后汇总表、主备切换测试（切去+切回）全部实证
+- fix: **execute_sudo 管道提权缺陷**——`sudo -S A | B` 只提权管道左侧，非 root 登录时 B 在登录 shell 跑（无权限+PATH 缺 /usr/sbin，chpasswd/useradd not found）。整条命令改包 `sudo -S bash -c '<cmd>'`
+- fix: 非 root 登录在 dbuser 700 目录（home/vastdata/soft）下的 13 处裸 execute 读检查/写入全部改提权：home 健康复核、安全检查 ls、机内包 test/cp、.tar.bz2 检查、vb_initdb/license 存在性、bash -n 语法门禁、参数效果复核、PGDATA 探测（post_install + configure_backup）、备份脚本写入、crontab -u（root 专属命令）、crontab 展示
+- fix: **非默认用户定时备份缺失**——crontab -u/脚本写入裸 execute 静默失败（root 无感），加 rc 检查
+- fix: **pg_hba 备节点分发硬编码 root 凭据**——非 root 登录时连不上备节点静默跳过；凭据改与主连接一致
+- fix: **主备切换测试三缺陷**——正向切换假设主在本机（cm_ctl 报 can not do switchover at current role）、-n 硬编码 2/1、切回用 root 凭据；改为按 gs_om 实查主节点/序号互切、凭据与主连接一致
+- fix: 警告文案 ⚠ 字符在 GBK console 触发 UnicodeEncodeError
+- fix: FileTransfer.upload 非 root 走 /tmp 中转 + sudo mv；SFTP stat 校验改提权 stat
+- 单测 106 → 107 passed（新场景回归全绿）
+### 测试
+- 单测 90 → 106 passed（新增：GUC 新增参数 4、跨集群保护 5、端口校验 3、非 root 提权 3、password_effect_time 防回归 1）
 ## 2.0.10
 date: 2026-09-17（夜间重切片：+标准化脚本自动匹配，未分发前合并重打）
 

@@ -20,7 +20,7 @@ vb_guc set -c "listen_addresses = '*'"
 vb_guc set -c "password_force_alter=off"
 vb_guc set -c "vastbase_login_info=off"
 vb_guc set -c "session_timeout='30min'"
-vb_guc set -c "password_effect_time=0"
+vb_guc set -c "password_effect_time=36500"
 }
 function WAL(){
 vb_guc set -c "wal_level=hot_standby"

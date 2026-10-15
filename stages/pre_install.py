@@ -28,8 +28,9 @@ class PreInstall:
         self.file_transfer = FileTransfer(ssh_executor, config.get('_PROJECT_ROOT', ''))
         self.logger = get_logger()
 
-        # 依赖安装失败处理策略：True=失败即中止（默认），False=失败只警告继续
-        self.strict_deps = config.get('_INSTALL_FLOW', {}).get('strictDeps', True)
+        # 依赖安装失败处理策略：True=失败即中止，False=失败只警告继续
+        # v2.0.11 起默认 False（WebUI 默认不勾，两级保持一致）
+        self.strict_deps = config.get('_INSTALL_FLOW', {}).get('strictDeps', False)
 
         # 结果字典
         self.results: Dict[str, bool] = {

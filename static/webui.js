@@ -233,6 +233,7 @@ async function connectMachine(card) {
     ip: card.querySelector(".machine-ip").value.trim(),
     port: card.querySelector(".machine-port").value.trim() || "22",
     rootPassword: card.querySelector(".machine-password").value,
+    sshUser: (document.querySelector('input[name="sshUser"]') || {}).value || "root",
   };
 
   try {
@@ -542,6 +543,15 @@ configBtn.addEventListener("click", async () => {
 submitBtn.addEventListener("click", async () => {
   const { data, machines } = buildFormData();
   if (!validateMachineIps(machines)) return;
+
+  // v2.0.11：勾了「清理旧安装」时二次确认（默认不勾；清理会 pkill/删目录，
+  // 复用仲裁/同机多实例场景可能误杀旧集群）
+  const cleanupChecked = document.querySelector('input[name="flowCleanup"]');
+  if (cleanupChecked && cleanupChecked.checked) {
+    if (!confirm("已勾选「清理旧安装」：将停止并清除目标机上的既有 VastBase 安装产物（进程/目录/环境变量）。\n\n如果目标机上运行着其它集群或实例（如复用仲裁节点），清理可能将其误杀（脑裂风险）。\n确认继续吗？")) {
+      return;
+    }
+  }
 
   submitBtn.disabled = true;
   submitBtn.textContent = "正在创建任务...";

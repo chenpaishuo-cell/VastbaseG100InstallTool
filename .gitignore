@@ -34,3 +34,7 @@ release/
 config/runtime/
 
 packages/*license*
+
+# v2.0.11 内置便携解释器（50MB 二进制不进 git，release.sh 打包含）
+pyruntime/
+

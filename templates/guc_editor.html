@@ -52,21 +52,46 @@
             <td class="py-1 pr-3 font-mono text-sm align-top" style="min-width:300px;white-space:nowrap">${it.key}${it.is_hba ? ' (pg_hba)' : ''}</td>
             <td class="py-1 w-full"><input class="border px-2 py-1 rounded font-mono text-sm" style="width:100%" data-g="${g.name}" data-i="${i}" value="${(it.value||'').replace(/"/g,'&quot;')}"></td>
           </tr>`).join('');
-        card.innerHTML = `<h3 class="font-bold mb-2">${g.name} <span class="text-muted text-xs">(${g.items.length})</span></h3><table style="width:100%;border-collapse:collapse"><tbody>${rows}</tbody></table>`;
+        // v2.0.11：新增参数行容器（默认隐藏的模板由按钮克隆）+ 添加按钮
+        card.innerHTML = `<h3 class="font-bold mb-2">${g.name} <span class="text-muted text-xs">(${g.items.length})</span></h3>
+<table style="width:100%;border-collapse:collapse"><tbody>${rows}</tbody></table>
+<table class="mt-2 new-rows" data-group="${g.name}" style="width:100%;border-collapse:collapse"><tbody></tbody></table>
+<button type="button" class="ghost link-button text-sm mt-1" data-addgroup="${g.name}">+ 添加参数</button>`;
         app.appendChild(card);
       }
+      app.querySelectorAll('button[data-addgroup]').forEach(btn => {
+        btn.onclick = () => {
+          const tbody = app.querySelector(`table.new-rows[data-group="${CSS.escape(btn.dataset.addgroup)}"] tbody`);
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td class="py-1 pr-3 align-top" style="min-width:300px;white-space:nowrap"><input class="border px-2 py-1 rounded font-mono text-sm new-key" style="width:100%" placeholder="参数名 如 enable_audit"></td>
+            <td class="py-1 w-full"><input class="border px-2 py-1 rounded font-mono text-sm new-val" style="width:100%" placeholder="值 如 off"></td>
+            <td class="py-1 pl-2"><button type="button" class="ghost link-button del-row">✕</button></td>`;
+          tr.querySelector('.del-row').onclick = () => tr.remove();
+          tbody.appendChild(tr);
+        };
+      });
     }
     function collect() {
-      const inputs = document.querySelectorAll('#guc-editor-app input');
-      // 重新对齐：从 original 取 is_hba，按 group/i 顺序覆盖 value
       const out = [];
       const byGroup = {};
       for (const g of original) byGroup[g.name] = g.items;
-      for (const inp of inputs) {
+      // 已有参数：value 输入框（data-g/data-i 对齐 original）
+      document.querySelectorAll('#guc-editor-app input[data-i]').forEach(inp => {
         const g = inp.dataset.g, i = parseInt(inp.dataset.i);
         const it = byGroup[g][i];
         out.push({key: it.key, value: inp.value, is_hba: !!it.is_hba});
-      }
+      });
+      // v2.0.11 新增参数：group 由所在 table 决定
+      document.querySelectorAll('#guc-editor-app table.new-rows').forEach(tbl => {
+        const gname = tbl.dataset.group;
+        tbl.querySelectorAll('tr').forEach(tr => {
+          const key = (tr.querySelector('.new-key') || {}).value || '';
+          const val = (tr.querySelector('.new-val') || {}).value || '';
+          if (!key.trim() && !val.trim()) return; // 空行不提交
+          out.push({key: key.trim(), value: val.trim(), is_hba: false, is_new: true, group: gname});
+        });
+      });
       return out;
     }
     document.getElementById('saveBtn').onclick = async () => {

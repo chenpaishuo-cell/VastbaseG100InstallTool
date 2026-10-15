@@ -80,6 +80,8 @@ def test_mkdir_chown_failure_aborts():
     inst.soft_site = "/soft"
     inst.tool_site = "/tool"
     inst.has_site = "/has"
+    inst.home_site = "/home/vastbase/vasthome"
+    inst.pgport = "5432"
     inst.db_password = "pw12345678"
     inst.config = {"SUDOERS_FULL_RANGE": True}
     inst.logger = MagicMock()
@@ -98,8 +100,8 @@ def test_traversal_check_detects_blocked_parent():
     """dbuser touch 失败（父目录 700 无 x）→ 预检报错并给 chmod 711 指引"""
     inst = _make_installer()
     inst.ssh = MagicMock()
-    # touch 失败；祖先定位返回 /data
-    inst.ssh.execute.side_effect = [
+    # touch 失败；祖先定位返回 /data（v2.0.11 起 runuser 走 execute_sudo 提权）
+    inst.ssh.execute_sudo.side_effect = [
         ("sh: /data/vb_g100/.vb_install_probe: Permission denied", "", 1),
         ("/data\n", "", 0),
     ]
@@ -113,7 +115,7 @@ def test_traversal_check_passes_when_writable():
     """dbuser touch 成功 → 放行"""
     inst = _make_installer()
     inst.ssh = MagicMock()
-    inst.ssh.execute.return_value = ("", "", 0)
+    inst.ssh.execute_sudo.return_value = ("", "", 0)
     assert inst._check_dbuser_path_traversal() is True
 
 
@@ -129,6 +131,8 @@ def test_traversal_integrated_in_create_user():
     inst.soft_site = "/soft"
     inst.tool_site = "/tool"
     inst.has_site = "/has"
+    inst.home_site = "/home/vastbase3/vasthome"
+    inst.pgport = "5432"
     inst.db_password = "pw12345678"
     inst.config = {"SUDOERS_FULL_RANGE": True}
     inst.logger = MagicMock()
@@ -148,6 +152,9 @@ def test_traversal_integrated_in_create_user():
             return ("vastbase3\n", "", 0)
         return ("", "", 0)
     inst.ssh.execute.side_effect = execute_side_effect
+    # v2.0.11 起 runuser/traversal 走 execute_sudo（su/runuser 需根权限），
+    # 两个通道配同一 side_effect 保持语义
+    inst.ssh.execute_sudo.side_effect = execute_side_effect
     assert inst.create_user_and_directories() is False
     args = inst.logger.error.call_args[0][0]
     assert "无法写入" in args
@@ -157,8 +164,11 @@ def test_ensure_user_home_healthy_passes():
     """home 存在且属主正确 → 通过；bashrc 兜底仍执行（cleanup 可能删过内容）"""
     inst = _make_installer()
     inst.ssh = MagicMock()
-    # test -d && stat 返回正确属主；复核返回 OK
-    inst.ssh.execute.side_effect = [("vastbase\n", "", 0), ("OK\n", "", 0)]
+    # test -d && stat 返回正确属主（execute）；复核返回 OK（v2.0.11 起复核走提权）
+    inst.ssh.execute.side_effect = [("vastbase\n", "", 0)]
+    inst.ssh.execute_sudo.side_effect = [
+        ("", "", 0), ("", "", 0), ("", "", 0), ("OK\n", "", 0)
+    ]
     assert inst._ensure_user_home() is True
     # 不应有 mkdir 重建 / chown -R（home 健康，仅 bashrc 兜底）
     sudo_cmds = [c[0][0] for c in inst.ssh.execute_sudo.call_args_list]
@@ -169,8 +179,14 @@ def test_ensure_user_home_missing_recreates():
     """home 不存在 → 重建（mkdir+skel+chown）并复核通过"""
     inst = _make_installer()
     inst.ssh = MagicMock()
-    # 第一次检查：不存在（rc=1）；复核：OK
-    inst.ssh.execute.side_effect = [("", "", 1), ("OK\n", "", 0)]
+    # 第一次检查：不存在（rc=1，execute）；后续 sudo 操作全成功、复核返回 OK
+    inst.ssh.execute.side_effect = [("", "", 1)]
+
+    def sudo_side(cmd, timeout=None):
+        if "echo OK" in cmd:
+            return ("OK\n", "", 0)
+        return ("", "", 0)
+    inst.ssh.execute_sudo.side_effect = sudo_side
     assert inst._ensure_user_home() is True
     sudo_cmds = [c[0][0] for c in inst.ssh.execute_sudo.call_args_list]
     assert any("mkdir -p /home/vastbase" in c and "skel" in c for c in sudo_cmds), \
@@ -181,7 +197,13 @@ def test_ensure_user_home_wrong_owner_fixed():
     """home 属主 root → chown 修正（不清内容）"""
     inst = _make_installer()
     inst.ssh = MagicMock()
-    inst.ssh.execute.side_effect = [("root\n", "", 0), ("OK\n", "", 0)]
+    inst.ssh.execute.side_effect = [("root\n", "", 0)]
+
+    def sudo_side(cmd, timeout=None):
+        if "echo OK" in cmd:
+            return ("OK\n", "", 0)
+        return ("", "", 0)
+    inst.ssh.execute_sudo.side_effect = sudo_side
     assert inst._ensure_user_home() is True
     sudo_cmds = [c[0][0] for c in inst.ssh.execute_sudo.call_args_list]
     assert any("chown -R vastbase:vastbase /home/vastbase" in c for c in sudo_cmds)
@@ -193,6 +215,13 @@ def test_ensure_user_home_repair_fails_aborts():
     """修复后复核仍失败 → 返回 False"""
     inst = _make_installer()
     inst.ssh = MagicMock()
-    inst.ssh.execute.side_effect = [("", "", 1), ("", "", 1)]
+    # 第一次检查不存在（execute）；修复走 sudo；复核仍失败（echo OK 判定失败）
+    inst.ssh.execute.side_effect = [("", "", 1)]
+
+    def sudo_side(cmd, timeout=None):
+        if "echo OK" in cmd:
+            return ("", "", 1)
+        return ("", "", 0)
+    inst.ssh.execute_sudo.side_effect = sudo_side
     assert inst._ensure_user_home() is False
     assert inst.logger.error.called

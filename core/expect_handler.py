@@ -14,6 +14,17 @@ class ExpectHandler:
     def __init__(self, ssh_executor):
         self.ssh = ssh_executor
 
+    def _maybe_sudo(self, cmd):
+        """v2.0.11 非 root SSH（堡垒机禁 root）时把整条命令包 sudo -n bash -c。
+
+        用 -n（非交互）：密码式 sudo 会吃 stdin，与 expect 的交互应答冲突；
+        堡垒机运维账户按约定应配 NOPASSWD。root 登录原样返回。
+        """
+        if getattr(self.ssh, "username", "root") == "root":
+            return cmd
+        import shlex
+        return "sudo -n bash -c {}".format(shlex.quote(cmd))
+
     def gs_preinstall_interact(
         self,
         script_dir,
@@ -66,7 +77,7 @@ class ExpectHandler:
             ]
 
         stdout, stderr, exit_code = self.ssh.execute_interactive(
-            cmd, prompts, timeout=timeout, log_prefix="gs_preinstall"
+            self._maybe_sudo(cmd), prompts, timeout=timeout, log_prefix="gs_preinstall"
         )
 
         if "Preinstallation succeeded" in stdout:
@@ -110,7 +121,7 @@ class ExpectHandler:
         ]
 
         stdout, stderr, exit_code = self.ssh.execute_interactive(
-            cmd, prompts, timeout=timeout, log_prefix="gs_install"
+            self._maybe_sudo(cmd), prompts, timeout=timeout, log_prefix="gs_install"
         )
 
         if "Successfully installed application" in stdout:
@@ -119,6 +130,6 @@ class ExpectHandler:
 
     def run_command_as_user(self, username, command, timeout=300):
         # type: (str, str, int) -> Tuple[str, str, int]
-        """以指定用户身份执行命令"""
+        """以指定用户身份执行命令（v2.0.11：su 需根权限，统一走 execute_sudo）"""
         cmd = 'su - {u} -c "{c}"'.format(u=username, c=command)
-        return self.ssh.execute(cmd, timeout=timeout)
+        return self.ssh.execute_sudo(cmd, timeout=timeout)

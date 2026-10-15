@@ -81,12 +81,12 @@ class FileTransfer:
         logger = get_logger()
 
         try:
-            # 确保远程目录存在
+            # 确保远程目录存在（sudo：目录可能 dbuser 700，非 root sftp.stat 抛 IOError）
             remote_dir = os.path.dirname(remote_path)
-            try:
-                self.sftp.stat(remote_dir)
-            except FileNotFoundError:
-                self.ssh.execute_sudo(f"mkdir -p {remote_dir}")
+            if remote_dir:
+                self.ssh.execute_sudo(
+                    f"test -d {remote_dir} || mkdir -p {remote_dir}"
+                )
 
             filename = os.path.basename(full_path)
             transferred = [0]
@@ -111,7 +111,25 @@ class FileTransfer:
                     logged[0] = True
 
             with open(full_path, 'rb') as f:
-                self.sftp.putfo(f, remote_path, callback=_cb)
+                if getattr(self.ssh, "username", "root") == "root":
+                    self.sftp.putfo(f, remote_path, callback=_cb)
+                    put_path = remote_path
+                else:
+                    # v2.0.11：非 root 登录（堡垒机禁 root）无权直写目标目录
+                    # （soft 等目录 dbuser 700）——先传 /tmp 中转再 sudo mv
+                    import posixpath as _pp
+                    tmp_path = "/tmp/.vb_upload_{}".format(
+                        _pp.basename(remote_path).replace("/", "_")
+                    )
+                    self.sftp.putfo(f, tmp_path, callback=_cb)
+                    out, err, rc = self.ssh.execute_sudo(
+                        "mv -f {t} {r}".format(t=tmp_path, r=remote_path)
+                    )
+                    if rc != 0:
+                        self.ssh.execute_sudo("rm -f {t}".format(t=tmp_path))
+                        return False, "上传失败(sudo mv): {e}".format(
+                            e=(err or out or "").strip()[:200])
+                    put_path = remote_path
 
             elapsed = time.time() - start_time[0]
             if logged[0]:
@@ -123,10 +141,16 @@ class FileTransfer:
                     f"{self._fmt_size(speed)}/s)"
                 )
 
-            # 验证上传
-            remote_stat = self.sftp.stat(remote_path)
-            if remote_stat.st_size != local_size:
-                return False, f"文件大小不匹配: 本地 {local_size}, 远程 {remote_stat.st_size}"
+            # 验证上传（700 目录下 sftp.stat 会 Permission denied，提权 stat 校验）
+            out, _, rc = self.ssh.execute_sudo(
+                "stat -c %s {r}".format(r=put_path)
+            )
+            try:
+                remote_size = int(out.strip())
+            except ValueError:
+                remote_size = -1
+            if remote_size != local_size:
+                return False, f"文件大小不匹配: 本地 {local_size}, 远程 {remote_size}"
 
             return True, f"上传成功: {full_path} -> {remote_path}"
 

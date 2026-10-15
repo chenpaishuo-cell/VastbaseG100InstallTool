@@ -6,6 +6,7 @@
 """
 
 import os
+import re
 import shlex
 from typing import Dict, Optional
 from core.ssh_executor import SSHExecutor, connect_dbuser
@@ -164,9 +165,143 @@ class Installer:
         self.config['NODE_NAMES'] = hostnames
         return True
     
+    def _own_instance_pattern(self):
+        """本实例路径归属正则：HOME_SITE 或 PGDATA(DATA_DIR/vastdata) 出现且后随非 \\w 字符。
+        边界很重要：/home/vastbase 不能匹配 /home/vastbase1（'1' 是 \\w，被 (?!\w) 排除），
+        避免把共存实例误判为本实例。DATA_DIR 用 /vastdata 子路径精确匹配
+        （裸 /data 太宽：复用仲裁场景旧实例 PGDATA 常也挂在 /data 下）。
+        注：与本次配置同 HOME_SITE 或同 PGDATA 的实例无法区分——共存部署本就
+        要求换用户/目录/端口隔离（backlog 方案 A），不满足隔离原则的场景不保护。
+        """
+        pgdata = self.data_dir.rstrip("/") + "/vastdata"
+        return re.compile(
+            re.escape(self.home_site) + r"(?!\w)|" + re.escape(pgdata) + r"(?!\w)"
+        )
+
+    def _check_foreign_cluster_processes(self) -> bool:
+        """v2.0.11 #3 跨集群保护：cleanup pkill 前检测异集群 VastBase/GaussDB 进程。
+
+        场景：复用仲裁/多实例共存。cleanup 的 pkill 按进程名全局杀（om_monitor/
+        has_agent/has_server/gaussdb/cm_agent/cm_server），不分用户不分实例——
+        勾了清理 = 杀掉旧集群仲裁（脑裂风险）/ 杀掉同机另一套实例。
+        判定：进程命令行不含本次 HOME_SITE/PGDATA（带边界）→ 异集群。
+
+        分级处置（self._cleanup_scope = 'full' | 'user-only'）：
+        - 无异集群进程 → full（原样全局清理）
+        - 异集群进程均在其它 OS 用户下（用户隔离部署）→ user-only：降级为
+          仅按 username pkill + fuser 定向杀端口，异实例不受影响，强警告后继续
+        - 异集群进程与本次 username 同用户（同用户多实例，无法区分）→ 中止；
+          _FORCE_CLEANUP=True 时豁免为 full（风险自负）
+        """
+        self._cleanup_scope = "full"
+        out, _, _ = self.ssh.execute(
+            "ps -eo user:32,args | grep -E '/bin/(vastbase|gaussdb|has_server|"
+            "has_agent|cm_server|cm_agent|om_monitor)( |$)' | grep -v grep || true"
+        )
+        if not out.strip():
+            return True
+        own_pat = self._own_instance_pattern()
+        foreign = [ln.strip() for ln in out.splitlines()
+                   if ln.strip() and not own_pat.search(ln)]
+        if not foreign:
+            self.logger.info("跨集群保护：检测到的 VastBase 进程均属于本实例（可安全清理）")
+            return True
+
+        same_user = [ln for ln in foreign if ln.split(None, 1)[0].rstrip('+') == self.username]
+        force = _to_bool(self.config.get("_FORCE_CLEANUP", False), default=False)
+
+        if same_user:
+            # 同用户异实例：按用户杀也会误杀，只能中止（或用户显式豁免）
+            if force:
+                self.logger.warning(
+                    "[跨集群保护] 检测到与本实例同用户 [{}] 的 {} 条异实例进程，"
+                    "已按 _FORCE_CLEANUP 豁免（将全局清理，误杀风险自负）：".format(
+                        self.username, len(same_user))
+                )
+                for ln in same_user[:10]:
+                    self.logger.warning("  " + ln[:160])
+                return True
+            self.logger.error(
+                "跨集群保护：检测到 {} 条异集群 VastBase/GaussDB 进程（其中 {} 条与"
+                "本实例同用户 [{}]，清理无法区分归属）。已中止清理。异集群进程：".format(
+                    len(foreign), len(same_user), self.username)
+            )
+            for ln in foreign[:10]:
+                self.logger.error("  " + ln[:160])
+            self.logger.error(
+                "处理建议：① 新集群整体换 用户/目录/端口 隔离后不勾清理；"
+                "② 确认可杀时，CLI 加 --force-cleanup 或 config 加 "
+                "\"_FORCE_CLEANUP\": true 重新执行。"
+            )
+            return False
+
+        # 异集群进程全在其它用户下：降级为仅按用户清理，异实例安全
+        self._cleanup_scope = "user-only"
+        self.logger.warning(
+            "[跨集群保护] 检测到 {} 条异集群 VastBase/GaussDB 进程（均属其它用户，"
+            "与本实例用户隔离）。清理降级为仅按用户 [{}] 定向清理，全局 pkill 已跳过，"
+            "异实例不受影响。异集群进程：".format(len(foreign), self.username)
+        )
+        for ln in foreign[:10]:
+            self.logger.warning("  " + ln[:160])
+        return True
+
+    def _check_port_conflicts(self) -> bool:
+        """v2.0.11 #4 复用仲裁前置校验：目标端口被占用时提前报错。
+
+        PGPORT / CM_SERVER_PORT 被占用时（ss -lntp），取占用进程完整命令行
+        判定归属：属于本实例（HOME_SITE/DATA_DIR 匹配）→ 放行（重装场景，
+        后续 cleanup / _check_existing_db_safe 处理）；否则报错中止
+        （异实例端口冲突，装到 gs_install 才炸太晚）。
+        """
+        ports = {}
+        # getattr 兼容 Installer.__new__ 直造（单测）缺属性的构造方式
+        pgport_val = str(getattr(self, "pgport", "") or self.config.get("PGPORT", "") or "")
+        if pgport_val:
+            ports[pgport_val] = "数据库端口(PGPORT)"
+        cm_port = str(self.config.get("CM_SERVER_PORT", "15000"))
+        if cm_port and cm_port != str(self.pgport):
+            ports[cm_port] = "CM 端口"
+        own_pat = self._own_instance_pattern()
+        for port, label in ports.items():
+            if not port:
+                continue
+            # ss 可能不在登录用户 PATH（非 root 形态实测 /usr/sbin 缺失）——
+            # 绝对路径 + 相对名 + netstat 三重回退
+            out, _, _ = self.ssh.execute(
+                "(/usr/sbin/ss -lntp 2>/dev/null || ss -lntp 2>/dev/null "
+                "|| netstat -lntp 2>/dev/null) | grep -E ':{p} ' || true".format(p=port)
+            )
+            if not out.strip():
+                continue
+            pids = re.findall(r"pid=(\d+)", out)
+            args_all = ""
+            for pid in pids[:5]:
+                a, _, _ = self.ssh.execute("ps -p {0} -o args= 2>/dev/null".format(pid))
+                args_all += "\n" + (a or "")
+            if own_pat.search(args_all):
+                self.logger.info(
+                    "{} {} 被本实例残留进程占用（后续 cleanup/安全检查处理）".format(label, port)
+                )
+                continue
+            self.logger.error(
+                "端口校验失败：{} {} 已被其它进程占用，继续安装会在核心安装阶段失败"
+                "（GAUSS-50601/端口冲突）。占用详情：{}".format(label, port, out.strip()[:300])
+            )
+            if args_all.strip():
+                self.logger.error("占用进程命令行：{}".format(args_all.strip()[:300]))
+            self.logger.error(
+                "处理建议：换端口（PGPORT/CM_SERVER_PORT），或停掉占用进程后重试。"
+            )
+            return False
+        return True
+
     def cleanup_old_installation(self) -> bool:
         """清理旧安装"""
         self.logger.info("开始清理旧安装...")
+        # v2.0.11 #3：pkill 前跨集群保护（异集群进程存在即中止，防杀旧集群仲裁）
+        if not self._check_foreign_cluster_processes():
+            return False
         stdout, stderr, code = self.ssh.execute("systemctl is-active vastbase")
         if code == 0:
             self.ssh.execute_sudo("systemctl stop vastbase")
@@ -181,13 +316,18 @@ class Installer:
         # 按 PGPORT 定向杀占用端口的进程（最可靠：无论进程属于哪个用户、叫什么名，
         # 只要占用 vastbase 端口就杀掉）。解决 gs_install GAUSS-50601 port occupied。
         # 覆盖非默认用户(vastbase1)/root 启动的残留进程——pkill -u 只杀指定用户有盲区。
+        # （端口归属已由 _check_port_conflicts 预检：异实例占端口会提前中止，
+        #  能走到这里的端口占用者只可能是本实例残留。）
         self.ssh.execute_sudo(f"fuser -k {self.pgport}/tcp 2>/dev/null || true")
         # 兜底1：杀 vastbase 用户所有进程（清理非端口监听的残留，如 om_monitor）
         if self.username:
             self.ssh.execute_sudo(f"pkill -9 -u {self.username} 2>/dev/null || true")
-        # 兜底2：杀已知 vastbase 相关进程名（覆盖以 root 启动的 cm/om 进程）
-        for proc in ["om_monitor", "has_agent", "has_server", "gaussdb", "cm_agent", "cm_server"]:
-            self.ssh.execute_sudo(f"pkill -9 {proc} 2>/dev/null || true")
+        # 兜底2：杀已知 vastbase 相关进程名（覆盖以 root 启动的 cm/om 进程）。
+        # v2.0.11 跨集群保护降级（user-only）时跳过——全局 pkill 会误杀同机
+        # 其它用户的异实例（复用仲裁/共存场景）
+        if getattr(self, "_cleanup_scope", "full") == "full":
+            for proc in ["om_monitor", "has_agent", "has_server", "gaussdb", "cm_agent", "cm_server"]:
+                self.ssh.execute_sudo(f"pkill -9 {proc} 2>/dev/null || true")
         # 先 umount stats_temp 相关 tmpfs 挂载，否则 rm -rf 遇挂载点删不掉，
         # 残留 vastdata 空壳触发 _check_existing_db_safe 中止安装。
         # 覆盖：新方案 /stat_tmp + 旧方案 data_dir 下（PGDATA/stats_temp）。
@@ -197,23 +337,60 @@ class Installer:
             f"mount -l -t tmpfs | awk '{{print $3}}' | grep -E '^{self.data_dir}(/|$)' "
             f"| xargs -r umount 2>/dev/null || true"
         )
-        dirs_to_clean = [self.data_dir, self.home_site, self.soft_site, self.has_site, self.tool_site]
-        for dir_path in dirs_to_clean:
-            stdout, stderr, code = self.ssh.execute(f"test -d {dir_path}")
-            if code == 0:
-                self.ssh.execute_sudo(f"rm -rf {dir_path}/*")
+        # v2.0.11 #2 收窄：只清本实例拥有的路径（不再 rm -rf DATA_DIR/* 与 /home/<u>/*）。
+        # 原范围在共享目录场景是灾难：DATA_DIR=/data（默认）时 rm -rf /data/* 会删掉
+        # 同机其它实例目录/客户文件/安装包源；rm -rf /home/<u>/* 会连 vbbackup 备份一起删。
+        # 重装真正的依赖项（实测+历史事故核定）：
+        #   - vastdata/vblogs/tmp：本实例数据/日志/socket 目录（vastdata 非空会撞
+        #     _check_existing_db_safe；vblogs 残留旧 OM 状态）
+        #   - soft/vastbase-installer：残留旧版 installer 会被 _packages_already_extracted
+        #     幂等检查复用（版本混杂）；soft 根下的客户安装包（REMOTE_PACKAGES 源）保留
+        #   - home_site/tool_site/has_site：本实例专属目录，整删由后续流程重建
+        #   - /home/<u>/vasthome_<build>：gs_preinstall 另建的带版本后缀 OM 工具目录
+        #     （GPHOME，含 script/pssh/gspylib），残留致 GAUSS-50202 must be empty
+        #     （2026-10-15 真机实测发现）
+        #   - .Vastbase：残留致 GAUSS-50219（历史事故实证）
+        #   - /home/<u> 下工具产物（vb_guc_conf.sh/precheck 报告）；
+        #     vbbackup（备份！）与用户其它文件保留；.bashrc 只 sed 删工具块
+        precise_targets = [
+            "{}/vastdata".format(self.data_dir),
+            "{}/vblogs".format(self.data_dir),
+            "{}/tmp".format(self.data_dir),
+            "{}/vastbase-installer".format(self.soft_site),
+            self.home_site,
+            self.tool_site,
+            self.has_site,
+        ]
+        for target in precise_targets:
+            self.ssh.execute_sudo("rm -rf {}".format(shlex.quote(target)))
         if self.username:
-            self.ssh.execute_sudo(f"rm -rf /home/{self.username}/*")
-            # 清理隐藏文件（rm -rf * 不匹配点开头的隐藏文件）：
-            # .Vastbase 是 gs_preinstall 的 mpprcFile，重装时残留（含工具写的标记）
-            # 会导致 GAUSS-50219 "Failed to obtain # BEGIN Vastbase 配置"。
+            home = "/home/{}".format(self.username)
+            # vasthome_<build> 版本后缀目录（glob 在 bash -c 提权 shell 内展开）
+            self.ssh.execute_sudo(
+                "rm -rf {h}/vasthome_* 2>/dev/null || true".format(h=shlex.quote(home))
+            )
+            self.ssh.execute_sudo(
+                "rm -f {h}/.Vastbase {h}/vb_guc_conf.sh "
+                "{h}/precheck.sh {h}/precheck_*.html 2>/dev/null || true".format(h=shlex.quote(home))
+            )
             # .bashrc 里工具写的环境变量块用 sed 精准删除（保留用户其他配置）。
-            self.ssh.execute_sudo(f"rm -f /home/{self.username}/.Vastbase")
             self.ssh.execute_sudo(
                 f"sed -i '/# BEGIN Vastbase 配置/,/# END Vastbase 配置/d' "
                 f"/home/{self.username}/.bashrc 2>/dev/null || true"
             )
-        self.logger.info("旧安装清理完成")
+            # v2.0.11 stats tmpfs 单元按用户命名，一并停用清理
+            svc = "set_tmpfs_owner_{}".format(self.username)
+            self.ssh.execute_sudo(
+                "systemctl disable {s} 2>/dev/null; systemctl stop {s} 2>/dev/null; "
+                "rm -f /etc/systemd/system/{s}.service; systemctl daemon-reload || true".format(s=svc)
+            )
+        self.logger.info(
+            "旧安装清理完成（收窄模式：仅清本实例路径 "
+            "[{}/vastdata {}/vblogs {}/tmp installer/home/tool/has/.Vastbase]，"
+            "DATA_DIR 与 /home/<用户>/ 下的其它内容（含备份 vbbackup）未动）".format(
+                self.data_dir, self.data_dir, self.data_dir
+            )
+        )
         return True
     
     def _check_existing_db_safe(self) -> bool:
@@ -241,9 +418,10 @@ class Installer:
             )
             return False
 
-        # 信号2：数据目录 vastdata 存在且非空（已装且 cleanup 未覆盖）
+        # 信号2：数据目录 vastdata 存在且非空（已装且 cleanup 未覆盖）。
+        # v2.0.11 改提权执行：vastdata 属 dbuser 700，非 root 登录用户 ls 不进去
         vastdata = "{}/vastdata".format(self.data_dir)
-        stdout, _, code = self.ssh.execute(
+        stdout, _, code = self.ssh.execute_sudo(
             'test -d "{}" && ls -A "{}" 2>/dev/null | head -1'.format(vastdata, vastdata)
         )
         if code == 0 and stdout.strip():
@@ -262,6 +440,9 @@ class Installer:
     def create_user_and_directories(self) -> bool:
         """创建用户和目录"""
         self.logger.info("开始创建用户和目录...")
+        # v2.0.11 #4：端口前置校验（cleanup 未勾选时也拦截异实例端口冲突）
+        if not self._check_port_conflicts():
+            return False
         stdout, stderr, code = self.ssh.execute(
             "getent group {}".format(shlex.quote(self.groupname))
         )
@@ -432,13 +613,14 @@ class Installer:
         实例共存的标准做法，不影响旧集群属主）。
         """
         probe = f"{self.data_dir}/.vb_install_probe"
-        # runuser 比 su 轻（不启动 login shell，不踩 .bashrc/.Vastbase 污染）
+        # runuser 比 su 轻（不启动 login shell，不踩 .bashrc/.Vastbase 污染）；
+        # runuser 需根权限，v2.0.11 统一走 execute_sudo（非 root 提权兼容）
         cmd = (
             "runuser -u {u} -- sh -c 'touch {p} && rm -f {p}' 2>&1".format(
                 u=shlex.quote(self.username), p=shlex.quote(probe)
             )
         )
-        stdout, stderr, code = self.ssh.execute(cmd)
+        stdout, stderr, code = self.ssh.execute_sudo(cmd)
         output = (stdout + stderr).strip()
         if code != 0:
             # 定位第一个 vastbase 无 x 权限的祖先目录，给出精确修复命令。
@@ -452,7 +634,7 @@ class Installer:
                     u=shlex.quote(self.username), d=shlex.quote(self.data_dir)
                 )
             )
-            a_out, _, _ = self.ssh.execute(ancestor_cmd)
+            a_out, _, _ = self.ssh.execute_sudo(ancestor_cmd)
             blocker = a_out.strip().splitlines()[-1].strip().strip('"') if a_out.strip() else ""
             fix = (
                 "chmod 711 {}".format(shlex.quote(blocker))
@@ -526,8 +708,8 @@ class Installer:
         self.ssh.execute_sudo(
             f"chown {self.username}:{self.groupname} {home}/.bashrc {home}/.bash_profile 2>/dev/null || true"
         )
-        # 复核
-        stdout, _, code = self.ssh.execute(
+        # 复核（v2.0.11 改提权执行：home 是 700，非 root 登录用户无权 test -f）
+        stdout, _, code = self.ssh.execute_sudo(
             f"test -d {home} && test \"$(stat -c '%U' {home})\" = {shlex.quote(self.username)} "
             f"&& test -f {home}/.bashrc && echo OK"
         )
@@ -543,7 +725,8 @@ class Installer:
         sudoers_file = "/etc/sudoers"
         sudoers_dir = "/etc/sudoers.d"
         include_line = "#includedir /etc/sudoers.d"
-        rule_file = "{}/vastbase".format(sudoers_dir)
+        # v2.0.11：规则文件按 username 命名（多实例共存时不再互相覆盖）
+        rule_file = "{}/{}".format(sudoers_dir, self.username)
         full_range = _to_bool(self.config.get("SUDOERS_FULL_RANGE", True), default=True)
         if full_range:
             rule_content = "{} ALL=(ALL) NOPASSWD: ALL".format(self.username)
@@ -560,7 +743,7 @@ class Installer:
                 self.username, ",".join(limited_commands)
             )
         backup_sudoers = "/etc/sudoers.auto-install.bak"
-        backup_rule = "{}/vastbase.auto-install.bak".format(sudoers_dir)
+        backup_rule = "{}/{}.auto-install.bak".format(sudoers_dir, self.username)
 
         stdout, stderr, code = self.ssh.execute(
             "grep -Eq {} {}".format(
@@ -755,12 +938,14 @@ class Installer:
             if not src:
                 self.logger.error(f"远端模式缺少{label}路径")
                 return False
-            stdout, stderr, code = self.ssh.execute(
+            # v2.0.11 改提权检查：包常在 root 放置的目录（如 /data 700 vastbase），
+            # 非 root 登录用户（堡垒机禁 root）无穿越权限 → 裸 test -r 误报不存在
+            stdout, stderr, code = self.ssh.execute_sudo(
                 "test -r {p} && echo FOUND".format(p=shlex.quote(src))
             )
             if code != 0 or "FOUND" not in stdout:
                 size_hint = ""
-                stdout2, _, _ = self.ssh.execute(
+                stdout2, _, _ = self.ssh.execute_sudo(
                     "ls -lh {d}/*.tar.gz 2>/dev/null | head -5".format(
                         d=shlex.quote(os.path.dirname(src) or "/")
                     )
@@ -912,7 +1097,8 @@ class Installer:
         
         # 集群（cm_count>0）：重命名 HAS + 解压 OM（gs_preinstall 需要 script/）
         # 1dn（cm_count==0）：走 vb_initdb 路径，不需 OM/script，只验证 .tar.bz2 存在
-        stdout, stderr, code = self.ssh.execute(
+        # v2.0.11 改提权：soft 目录 dbuser 700，非 root 登录用户 ls 不进去
+        stdout, stderr, code = self.ssh.execute_sudo(
             f"ls {self.soft_site}/vastbase-installer/*.tar.bz2 2>/dev/null || echo 'NOT_FOUND'"
         )
         if "NOT_FOUND" in stdout or code != 0:
@@ -950,7 +1136,7 @@ exit 0
                 return False
 
             # 验证 script 目录
-            stdout, stderr, code = self.ssh.execute(f"test -d {self.soft_site}/vastbase-installer/script")
+            stdout, stderr, code = self.ssh.execute_sudo(f"test -d {self.soft_site}/vastbase-installer/script")
             if code != 0:
                 self.logger.error(f"解压后未找到 script 目录")
                 return False
@@ -1019,7 +1205,7 @@ exit 0
         log_path = f"{self.soft_site}/install.log"
         env_file = f"/home/{self.username}/.Vastbase"
 
-        stdout, stderr, code = self.ssh.execute(f"test -d {script_dir}")
+        stdout, stderr, code = self.ssh.execute_sudo(f"test -d {script_dir}")
         if code != 0:
             self.logger.error(f"未找到预安装脚本目录: {script_dir}")
             return False
@@ -1055,7 +1241,7 @@ exit 0
         script_dir = f"{self.soft_site}/vastbase-installer/script"
         xml_path = f"{self.soft_site}/vastbase-installer/cluster_config.xml"
         
-        _, _, code = self.ssh.execute(f"test -d {script_dir}")
+        _, _, code = self.ssh.execute_sudo(f"test -d {script_dir}")
         if code != 0:
             self.logger.error(f"未找到安装脚本目录: {script_dir}")
             return False
@@ -1079,7 +1265,7 @@ exit 0
         import time
         time.sleep(10)
         
-        _, _, code = self.ssh.execute(f"test -d {self.data_dir}/vastdata/base")
+        _, _, code = self.ssh.execute_sudo(f"test -d {self.data_dir}/vastdata/base")
         if code != 0:
             self.logger.error("数据库数据目录未正确生成")
             return False
@@ -1188,7 +1374,7 @@ export PGUSER={self.username}
         )
         if not self._run_sudo_step("解压 .tar.bz2 到 HOME_SITE", extract_bz2, timeout=180):
             return False
-        _, _, code = self.ssh.execute(f"test -x {self.home_site}/bin/vb_initdb")
+        _, _, code = self.ssh.execute_sudo(f"test -x {self.home_site}/bin/vb_initdb")
         if code != 0:
             self.logger.error(f"解压后未找到 {self.home_site}/bin/vb_initdb")
             return False
@@ -1284,7 +1470,7 @@ export PGUSER={self.username}
                 self.logger.info(f"license 已上传: {soft_license}")
 
         # 2. soft license 存在 → 装到 $HOME/.license
-        stdout, _, code = self.ssh.execute(f"test -f {soft_license}")
+        stdout, _, code = self.ssh.execute_sudo(f"test -f {soft_license}")
         if code == 0:
             self.ssh.execute_sudo(f"cp -f {soft_license} {home_license}")
             self.ssh.execute_sudo(

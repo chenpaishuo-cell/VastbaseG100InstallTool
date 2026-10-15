@@ -164,8 +164,20 @@ class SSHExecutor:
             
             # 使用 SFTP 上传
             sftp = self._get_sftp()
-            sftp.put(local_path, remote_path, callback=callback)
-            
+            if self.username == "root":
+                sftp.put(local_path, remote_path, callback=callback)
+            else:
+                # v2.0.11：非 root 登录（堡垒机禁 root）无权直写目标目录，
+                # 先传 /tmp 中转再 sudo mv（mv 跨文件系统自动回退 cp+rm）
+                tmp_path = "/tmp/.vb_upload_{}".format(
+                    os.path.basename(remote_path).replace("/", "_")
+                )
+                sftp.put(local_path, tmp_path, callback=callback)
+                out, err, rc = self.execute_sudo(f"mv -f {tmp_path} {remote_path}")
+                if rc != 0:
+                    self.execute_sudo(f"rm -f {tmp_path}")
+                    return "", f"上传失败(sudo mv): {err or out}", -1
+
             # 设置文件权限
             self.execute_sudo(f"chmod 644 {remote_path}")
             
@@ -223,10 +235,18 @@ class SSHExecutor:
     def execute_sudo(self, cmd: str, sudo_password: Optional[str] = None,
                      timeout: Optional[int] = None) -> Tuple[str, str, int]:
         """
-        执行 sudo 命令，自动处理密码输入
+        执行 sudo 命令，自动处理密码输入。
+
+        v2.0.11：整条命令包 `sudo -S bash -c '<cmd>'`（shlex.quote 安全引用）。
+        此前 `sudo -S A | B` 只提权管道左侧——root 登录无感，非 root 登录
+        （堡垒机禁 root 场景）时 B 在登录用户 shell 里跑：无权限 + PATH 缺
+        /usr/sbin（chpasswd/useradd 等 not found，实测 25 机 ops 账户复现）。
+        bash -c 包装后管道/重定向/&&/here-doc 全部在提权 shell（sudo
+        secure_path 含 sbin）中执行，两种登录形态行为一致。
         """
+        import shlex
         password = sudo_password if sudo_password else self.password
-        sudo_cmd = f"sudo -S {cmd}"
+        sudo_cmd = "sudo -S bash -c {}".format(shlex.quote(cmd))
 
         if not self.client:
             if not self.connect():
@@ -360,14 +380,17 @@ class DbUserExecutor:
         self.port = root_ssh.port
 
     def execute(self, cmd, timeout=None):
-        """以 dbuser 身份执行命令（root 连接 + su - <user> -c）。
+        """以 dbuser 身份执行命令（提权 + su - <user> -c）。
 
+        v2.0.11：改走 execute_sudo（sudo -S su - ...）。root 登录时 sudo 免密
+        直接通过；非 root 登录（堡垒机禁 root 场景）时 sudo 提权后再 su，
+        两种形态同一条链路。su 需要根权限，裸 execute 在非 root 下会卡密码。
         用 shlex.quote 安全包裹命令，处理含双引号/单引号/&&/here-doc 等特殊字符。
         返回 (stdout, stderr, exit_code)，与 SSHExecutor.execute 一致。
         """
         import shlex
         wrapped = "su - {} -c {}".format(shlex.quote(self.username), shlex.quote(cmd))
-        return self.root_ssh.execute(wrapped, timeout=timeout)
+        return self.root_ssh.execute_sudo(wrapped, timeout=timeout)
 
     def disconnect(self):
         """复用 root 连接，无需单独断开（no-op）。"""

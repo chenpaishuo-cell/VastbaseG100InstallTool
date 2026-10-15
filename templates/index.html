@@ -87,6 +87,7 @@
             <h3 class="mb-3.5 text-base font-bold">用户配置</h3>
             <div class="form-grid">
               <label>安装用户名<input name="username" id="username" value="vastbase"></label>
+              <label>SSH 登录用户名<input name="sshUser" value="root" title="默认 root；堡垒机禁止 root 登录时填运维账户（须有 sudo 权限），工具全程自动 sudo 提权"></label>
               <label>安装组名<input name="groupname" value="vastbase"></label>
               <label>数据库初始用户密码<input name="dbPassword" value="Vbase@admin"></label>
               <label>数据库 vbadmin 密码<input name="vbadminPassword" value=""></label>
@@ -182,11 +183,11 @@
           <div class="panel rounded-lg border border-line bg-white p-4">
             <h3 class="mb-3.5 text-base font-bold">安装流程</h3>
             <div class="flow-list">
-              <label><input type="checkbox" name="flowCleanup" value="1" checked>清理旧安装</label>
+              <label><input type="checkbox" name="flowCleanup" value="1">清理旧安装（勾选将清除既有安装产物，复用仲裁/共存场景慎用）</label>
               <label><input type="checkbox" name="flowPrepare" value="1" checked>安装前操作系统配置（创建用户/防火墙/依赖包等）</label>
               <div class="sub-flow hidden" id="osPatchFlow"></div>
               <div class="sub-flow hidden" id="strictDepsFlow">
-                <label><input type="checkbox" name="strictDeps" value="1" checked>依赖包安装失败时中止（取消则失败仅警告）</label>
+                <label><input type="checkbox" name="strictDeps" value="1">依赖包安装失败时中止（默认不勾：失败仅警告继续）</label>
               </div>
               <label><input type="checkbox" name="flowPreinstall" value="1" checked>预安装（gs_preinstall）</label>
               <label><input type="checkbox" name="flowInstall" value="1" checked>安装数据库（gs_install）</label>
@@ -225,7 +226,7 @@
       <label>root 密码<input class="machine-password" type="password" placeholder="必填"></label>
       <label class="switch-inline">多网卡架构<input class="machine-multi" type="checkbox"></label>
       <div class="nic-fields hidden">
-        <label>机器业务 IP 地址<input class="machine-service-ip"></label>
+        <label>机器业务 IP 地址<input class="machine-service-ip" placeholder="每台各填各的，NAT 场景填内网 IP"></label>
         <label>机器内部 IP 地址<input class="machine-internal-ip"></label>
         <label>内部 SSH 端口（不填用机器端口）<input class="machine-internal-ssh-port" placeholder="如 4422"></label>
       </div>
