@@ -278,11 +278,28 @@ def build_runtime_config(save_uploads: bool = True):
             "SSH_INTERNAL_PORT": internal_ssh_port or first_non_empty(ports),
             "SSH_IP_LIST": ssh_ip_list,
             "DATA_LISTEN_IPS": data_listen_ips,
-            "ROOT_PASSWORD": passwords if bool_value("asyncPassword") else first_non_empty(passwords, request.form.get("rootPassword", "")),
+            # ROOT_PASSWORD 语义 = 节点 root 的真密码（gs_preinstall 集群互信应答用）。
+            # v2.0.11 修正：SSH 登录用户非 root（堡垒机场景）时两套密码不同——
+            # 机器卡片的「SSH 登录密码」随登录用户走（--password），此处优先取
+            # 用户配置区的「节点 root 密码」（仅同步模式；异步模式保持机器密码
+            # 列表语义，勿让全局值覆盖丢列表）；root 登录时两者一致（留空回退）。
+            "ROOT_PASSWORD": (
+                passwords if bool_value("asyncPassword")
+                else (
+                    request.form.get("sshRootPassword", "").strip()
+                    or first_non_empty(passwords, request.form.get("rootPassword", ""))
+                )
+            ),
             "USERNAME": username,
             "GROUPNAME": request.form.get("groupname", "vastbase").strip() or "vastbase",
             # v2.0.11：SSH 登录用户（默认 root；堡垒机禁 root 时填运维账户+sudo 提权）
             "SSH_USER": (request.form.get("sshUser") or "root").strip() or "root",
+            # v2.0.11：SSH 登录密码（机器卡片「SSH 登录密码」，随登录用户名走；
+            # 与 ROOT_PASSWORD[节点 root 真密码，gs_preinstall 集群互信用]分离）
+            "SSH_LOGIN_PASSWORD": (
+                passwords if bool_value("asyncPassword")
+                else first_non_empty(passwords, request.form.get("rootPassword", ""))
+            ),
             "OS_PASSWORD": request.form.get("dbPassword", ""),
             "DB_PASSWORD": request.form.get("dbPassword", ""),
             "DB_COMPATIBILITY": COMPATIBILITY_MAP.get(
@@ -412,8 +429,10 @@ def run_install_job(job_id, config, skip_flags):
         port = int(config.get("SSH_PORT") or 22)
         ssh_ports = config.get("SSH_PORTS", [])
         host = config.get("CLUSTER_IP", [""])[0] if config.get("CLUSTER_IP") else ""
-        root_pw = config.get("ROOT_PASSWORD", "")
-        password = root_pw[0] if isinstance(root_pw, list) else root_pw
+        # v2.0.11：--password 是 SSH 登录密码（随登录用户名走），不是节点 root
+        # 密码（ROOT_PASSWORD 仅供 gs_preinstall 集群互信应答）
+        login_pw = config.get("SSH_LOGIN_PASSWORD", "")
+        password = login_pw[0] if isinstance(login_pw, list) else login_pw
         # 入口自动探测：Windows 编译包（exe 同目录有 main.exe）直接跑 exe；
         # 源码/Linux 包用解释器跑 main.py。此前 build-windows.ps1 会就地 patch
         # 本文件为 main.exe 硬编码（v2.0.2 一次构建中断 patch 未还原被 commit，

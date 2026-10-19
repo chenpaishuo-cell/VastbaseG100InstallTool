@@ -44,6 +44,49 @@ def test_remote_packages_config_flow():
     assert config["REMOTE_PACKAGE_HAS"] == "/tmp/HAS-G100-3.6.1_7298.tar.gz"
 
 
+def test_password_semantics_root_login():
+    """v2.0.11 密码语义：root 登录（默认）→ ROOT_PASSWORD = SSH 登录密码（行为不变）"""
+    import web_app
+    importlib.reload(web_app)
+    web_app.app.config["TESTING"] = True
+    with web_app.app.test_request_context(
+        "/api/install", method="POST",
+        data=_form_data(sshUser="root"),
+    ):
+        config = web_app.build_runtime_config(save_uploads=False)
+    assert config["SSH_USER"] == "root"
+    assert config["SSH_LOGIN_PASSWORD"] == "x"
+    assert config["ROOT_PASSWORD"] == "x"   # 留空回退：root 登录两套一致
+
+
+def test_password_semantics_ops_login_separated():
+    """v2.0.11 密码语义：非 root 登录 + 填节点 root 密码 → 两套密码分离"""
+    import web_app
+    importlib.reload(web_app)
+    web_app.app.config["TESTING"] = True
+    with web_app.app.test_request_context(
+        "/api/install", method="POST",
+        data=_form_data(sshUser="ops", sshRootPassword="rootpw99"),
+    ):
+        config = web_app.build_runtime_config(save_uploads=False)
+    assert config["SSH_USER"] == "ops"
+    assert config["SSH_LOGIN_PASSWORD"] == "x"          # 机器卡片密码=登录密码
+    assert config["ROOT_PASSWORD"] == "rootpw99"        # gs_preinstall 互信用 root 真密码
+
+
+def test_password_semantics_ops_login_no_root_pw_fallback():
+    """非 root 登录但未填节点 root 密码 → 回退登录密码（单机场景可用，集群互信会失败）"""
+    import web_app
+    importlib.reload(web_app)
+    web_app.app.config["TESTING"] = True
+    with web_app.app.test_request_context(
+        "/api/install", method="POST",
+        data=_form_data(sshUser="ops"),
+    ):
+        config = web_app.build_runtime_config(save_uploads=False)
+    assert config["ROOT_PASSWORD"] == "x"
+
+
 def test_remote_packages_not_checked_unchanged():
     """未勾选 → 不产生 REMOTE_PACKAGES（行为不变）"""
     import web_app

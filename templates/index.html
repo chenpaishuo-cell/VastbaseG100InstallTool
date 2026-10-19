@@ -56,7 +56,7 @@
           <h3 class="mb-3.5 text-base font-bold">机器信息</h3>
           <label class="checkline">
             <input id="asyncPassword" name="asyncPassword" type="checkbox" value="1">
-            <span>root 密码异步</span>
+            <span>SSH 登录密码异步</span>
           </label>
         </div>
         <div class="alert hidden" id="osWarn" role="alert">
@@ -88,6 +88,7 @@
             <div class="form-grid">
               <label>安装用户名<input name="username" id="username" value="vastbase"></label>
               <label>SSH 登录用户名<input name="sshUser" value="root" title="默认 root；堡垒机禁止 root 登录时填运维账户（须有 sudo 权限），工具全程自动 sudo 提权"></label>
+              <label>节点 root 密码（集群互信用）<input name="sshRootPassword" type="password" placeholder="SSH 登录为 root 时留空" title="仅 SSH 登录用户名非 root 时需要：gs_preinstall 集群互信要求节点 root 的真密码；留空则等同 SSH 登录密码"></label>
               <label>安装组名<input name="groupname" value="vastbase"></label>
               <label>数据库初始用户密码<input name="dbPassword" value="Vbase@admin"></label>
               <label>数据库 vbadmin 密码<input name="vbadminPassword" value=""></label>
@@ -223,7 +224,7 @@
       </div>
       <label>机器 IP 地址<input class="machine-ip" placeholder="192.168.1.10"></label>
       <label>机器 SSH 端口<input class="machine-port" value="22"></label>
-      <label>root 密码<input class="machine-password" type="password" placeholder="必填"></label>
+      <label>SSH 登录密码<input class="machine-password" type="password" placeholder="必填（上方 SSH 登录用户名对应的密码）"></label>
       <label class="switch-inline">多网卡架构<input class="machine-multi" type="checkbox"></label>
       <div class="nic-fields hidden">
         <label>机器业务 IP 地址<input class="machine-service-ip" placeholder="每台各填各的，NAT 场景填内网 IP"></label>
