@@ -581,12 +581,30 @@ WantedBy=multi-user.target
         self.ssh.execute_sudo(f"chmod +x {dest_path}")
         self.ssh.execute_sudo(f"chown {self.username}:{self.username} {dest_path}")
 
-        # 校验部署结果
+        # v2.0.11：软链接到 /usr/local/bin（root 执行，幂等 -sf 覆盖旧链），
+        # 任意用户任意目录可直接 vb_tool 调用（vb_tool 部署标准步骤）
+        self.ssh.execute_sudo(
+            f"ln -sf {dest_path} /usr/local/bin/vb_tool"
+        )
+
+        # 校验部署结果：可执行 + vb_tool list 首行输出（部署即验）
         stdout, _, code = self.dbuser_ssh.execute(f"test -x {dest_path} && echo OK")
         if code == 0 and "OK" in stdout:
-            self.logger.info(f"vb_tool 配置完成: {dest_path}")
+            self.logger.info(f"vb_tool 配置完成: {dest_path}（软链 /usr/local/bin/vb_tool）")
         else:
             self.logger.warning(f"vb_tool 可执行权限校验失败: {dest_path}")
+            return True
+        # 部署验证：vb_tool list 能跑通（超时保护，输出首行进日志）
+        out, err, rc = self.dbuser_ssh.execute(
+            f"timeout 30 vb_tool list 2>&1 | head -3", timeout=45
+        )
+        if rc == 0 and out.strip():
+            first = out.strip().splitlines()[0]
+            self.logger.info(f"vb_tool 验证通过: {first[:120]}")
+        else:
+            self.logger.warning(
+                "vb_tool list 验证未通过（rc={}）: {}".format(rc, (out or err or "").strip()[:200])
+            )
         return True
 
     def configure_log_cleanup(self) -> bool:

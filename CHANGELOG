@@ -1,5 +1,17 @@
 
 ## 2.0.11
+date: 2026-09-23（2026-10-19 二次重切片：vb_tool v2.5.14 + remote 包源自噬修复）
+
+### vb_tool v2.5.14 + 部署增强（2026-10-19）
+- feat: **vb_tool 更新至 v2.5.14**（packages/vb_tool_v2.5.14，旧版保留回滚）；部署路径按安装用户名（/home/<用户名>/vb_tool，去版本号稳定引用）
+- feat: **软链接 /usr/local/bin/vb_tool**（ln -sf 幂等）——任意用户任意目录直接 vb_tool 调用；**部署即验**：vb_tool list 首行输出进安装日志
+- 确认：vb_tool 仅在 DN 节点配置（run_all_nodes 挂 dn_ips 循环），纯 CM 节点不配（实测 25 正确不配）
+
+### remote 包源与 SOFT_SITE 同目录组合修复（2026-10-19 耦合测试发现）
+- fix: **预清理自噬**——包源在 SOFT_SITE 下（如默认 /data/soft 放包）时，remote 模式预清理 `rm soft/*Vastbase-G100*.tar.gz` 把源包一并删除 → `test -r 源` 失败中止。此前被"已有解压残留→幂等跳过"掩盖，清残留后暴露。预清理改 find 排除机内源文件
+- fix: **cp: same file**——源与目标同路径时 cp 拒绝执行，跳过拷贝直接复用
+
+
 date: 2026-09-23（2026-10-19 重切片：WebUI 密码语义修正）
 
 ### 耦合测试轮 1 修复（2026-10-19，1cm1dn 全量清理安装暴露）

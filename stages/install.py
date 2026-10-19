@@ -962,18 +962,22 @@ class Installer:
             self.logger.info(f"机器内{label}就绪: {src}")
 
             dest = f"{self.soft_site}/{os.path.basename(src)}"
-            stdout, stderr, code = self.ssh.execute_sudo(
-                "cp -f {s} {d}".format(s=shlex.quote(src), d=shlex.quote(dest)),
-                timeout=600,
-            )
-            if code != 0:
-                self.logger.error(
-                    "{} 拷贝失败 {} -> {}: {}".format(
-                        label, src, dest, (stderr or stdout or "").strip()
-                    )
+            if src.rstrip("/") == dest.rstrip("/"):
+                # v2.0.11：包源本就在 SOFT_SITE 下（cp 同文件报错），跳过拷贝
+                self.logger.info(f"{label}已在解压目录，无需拷贝: {dest}")
+            else:
+                stdout, stderr, code = self.ssh.execute_sudo(
+                    "cp -f {s} {d}".format(s=shlex.quote(src), d=shlex.quote(dest)),
+                    timeout=600,
                 )
-                return False
-            self.logger.info(f"{label}已拷贝到解压目录: {dest}")
+                if code != 0:
+                    self.logger.error(
+                        "{} 拷贝失败 {} -> {}: {}".format(
+                            label, src, dest, (stderr or stdout or "").strip()
+                        )
+                    )
+                    return False
+                self.logger.info(f"{label}已拷贝到解压目录: {dest}")
         return True
 
     def extract_packages(self) -> bool:
@@ -1006,12 +1010,24 @@ class Installer:
 
         # 2/3/4. 包获取：远端机内路径模式（免上传）或 本地检查+SFTP 上传
         if self.remote_packages:
-            # 远端模式：先建目录清残留，再校验机内路径并 cp 到 soft
+            # 远端模式：先建目录清残留，再校验机内路径并 cp 到 soft。
+            # v2.0.11 修自噬：包源可能与 SOFT_SITE 同目录（如默认 /data/soft 放包），
+            # 预清理的 *Vastbase-G100*.tar.gz 会把源包删掉 → test -r 源失败
+            # （此前被"已有解压残留→幂等跳过"掩盖，清残留后暴露）。预清理排除源文件。
             self.cmd.mkdir(self.soft_site, sudo=True)
+            _remote_srcs = [
+                self.remote_package_normal or self.package_normal or "",
+                (self.remote_package_has or self.package_has or "") if need_has else "",
+            ]
+            _excl = "".join(
+                "! -name {} ".format(shlex.quote(os.path.basename(s)))
+                for s in _remote_srcs if s
+            )
             self.ssh.execute_sudo(
-                f"rm -rf {self.soft_site}/vastbase-installer "
-                f"{self.soft_site}/*Vastbase-G100*.tar.gz "
-                f"{self.soft_site}/*HAS-G100*.tar.gz"
+                "rm -rf {soft}/vastbase-installer; "
+                "find {soft} -maxdepth 1 \\( -name '*Vastbase-G100*.tar.gz' "
+                "-o -name '*HAS-G100*.tar.gz' \\) {excl}-exec rm -f {{}} + "
+                "2>/dev/null || true".format(soft=shlex.quote(self.soft_site), excl=_excl)
             )
             if not self._stage_remote_packages(need_has):
                 return False
