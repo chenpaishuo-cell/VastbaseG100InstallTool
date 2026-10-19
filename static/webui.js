@@ -131,6 +131,7 @@ function renderMachines() {
     node.querySelector("h4").textContent = machineTitle(index, old);
     node.querySelector(".machine-ip").value = old.ip || "";
     node.querySelector(".machine-port").value = old.port || "22";
+    node.querySelector(".machine-user").value = old.user || "root";
     node.querySelector(".machine-password").value = old.rootPassword || previous[0]?.rootPassword || "";
     node.querySelector(".machine-service-ip").value = old.serviceIp || "";
     node.querySelector(".machine-internal-ip").value = old.internalIp || "";
@@ -192,6 +193,7 @@ function collectMachines() {
   return [...document.querySelectorAll(".machine-card")].map(card => ({
     ip: card.querySelector(".machine-ip").value.trim(),
     port: card.querySelector(".machine-port").value.trim() || "22",
+    user: (card.querySelector(".machine-user") || {}).value?.trim() || "root",
     rootPassword: card.querySelector(".machine-password").value,
     multiNic: card.querySelector(".machine-multi").checked,
     serviceIp: card.querySelector(".machine-service-ip").value.trim(),
@@ -233,7 +235,7 @@ async function connectMachine(card) {
     ip: card.querySelector(".machine-ip").value.trim(),
     port: card.querySelector(".machine-port").value.trim() || "22",
     rootPassword: card.querySelector(".machine-password").value,
-    sshUser: (document.querySelector('input[name="sshUser"]') || {}).value || "root",
+    sshUser: (card.querySelector(".machine-user") || {}).value?.trim() || "root",
   };
 
   try {

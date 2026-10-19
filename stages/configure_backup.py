@@ -274,7 +274,10 @@ class ConfigureBackup:
         # 备份实例目录由 dbuser 自己创建（确保属主与权限正确，vb_probackup init 需可写）
         self._dbuser_cmd(f'mkdir -p "{self.backup_dir}"')
 
-        if not self.cmd.directory_exists(self.vastdata_path):
+        # v2.0.11 改提权检查：vastdata 目录 dbuser 700，非 root 登录用户
+        # 裸 test -d 误报"不存在"（实测 23 机 ops 账户 3cm2dn 场景）
+        _, _, rc = self.ssh.execute_sudo('test -d "{p}"'.format(p=self.vastdata_path))
+        if rc != 0:
             self.logger.error(f"数据库数据目录不存在: {self.vastdata_path}")
             return False
 

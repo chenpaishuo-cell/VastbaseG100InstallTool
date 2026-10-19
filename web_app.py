@@ -292,8 +292,9 @@ def build_runtime_config(save_uploads: bool = True):
             ),
             "USERNAME": username,
             "GROUPNAME": request.form.get("groupname", "vastbase").strip() or "vastbase",
-            # v2.0.11：SSH 登录用户（默认 root；堡垒机禁 root 时填运维账户+sudo 提权）
-            "SSH_USER": (request.form.get("sshUser") or "root").strip() or "root",
+            # v2.0.11：SSH 登录用户（每台机器卡片填写，默认 root；堡垒机禁 root
+            # 时填运维账户+sudo 提权）。工具按全局单用户连接（取第一台非空值）
+            "SSH_USER": next((m.get("user") for m in machines if m.get("user")), "root"),
             # v2.0.11：SSH 登录密码（机器卡片「SSH 登录密码」，随登录用户名走；
             # 与 ROOT_PASSWORD[节点 root 真密码，gs_preinstall 集群互信用]分离）
             "SSH_LOGIN_PASSWORD": (
@@ -520,7 +521,7 @@ def api_connect():
     ssh = SSHExecutor(
         host=data.get("ip", ""),
         port=int(data.get("port") or 22),
-        username=data.get("sshUser") or "root",
+        username=data.get("user") or data.get("sshUser") or "root",
         password=data.get("rootPassword", ""),
         timeout=8,
     )

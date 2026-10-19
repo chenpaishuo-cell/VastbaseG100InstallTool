@@ -2,6 +2,10 @@
 ## 2.0.11
 date: 2026-09-23（2026-10-19 重切片：WebUI 密码语义修正）
 
+### 耦合测试轮 1 修复（2026-10-19，1cm1dn 全量清理安装暴露）
+- fix: **1cm1dn 装完只读的根因补完**——read_only=off 兜底已执行且 conf 生效，但 restart 按 dn_count<=1 走 vb_ctl（绕过 CM），CM 持有旧角色认知把重启后的 DN 压成 ReadOnly。restart 分支改按 cm_count 判断：无 CM（1dn）用 vb_ctl，有 CM（1cm1dn/集群）一律 cm_ctl stop && start 全栈重启。实测 25 机 1cm1dn：Normal + read_only=off + create/insert/drop 全过
+- ui: SSH 登录用户名挪进每台机器卡片（SSH 登录密码上方，用户反馈位置错误）；节点 root 密码（互信）放用户配置；webui.js/collectMachines/connectMachine 同步 .machine-user；后端 SSH_USER 从 machines JSON 取
+
 ### WebUI 密码语义修正（2026-10-19，用户测试发现）
 - fix: **「root 密码」框名不符实**——SSH 登录用户名填运维账户（堡垒机场景）时，机器卡片的密码框实际是该账户的登录密码（SSH 连接+sudo 提权），框名误导。改标签为「SSH 登录密码」（随登录用户名走）
 - fix: **非 root 登录 + 集群模式 WebUI 走不通**——gs_preinstall 建 root 互信需要节点 root 真密码，此前 WebUI 无处可填（与登录密码共用必失败）。新增「节点 root 密码（集群互信用）」字段：仅 SSH 登录用户非 root 时需要；root 登录留空=同登录密码（行为不变）；异步密码模式不受影响（全局值不覆盖机器密码列表）

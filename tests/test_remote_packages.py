@@ -60,13 +60,19 @@ def test_password_semantics_root_login():
 
 
 def test_password_semantics_ops_login_separated():
-    """v2.0.11 密码语义：非 root 登录 + 填节点 root 密码 → 两套密码分离"""
+    """v2.0.11 密码语义：非 root 登录 + 填节点 root 密码 → 两套密码分离。
+    v2.0.11 修正后 SSH 登录用户名在机器卡片（machines JSON 的 user 字段）。"""
+    import json as _json
     import web_app
     importlib.reload(web_app)
     web_app.app.config["TESTING"] = True
+    machines = [_json.dumps([
+        {"ip": "10.0.0.1", "port": "22", "rootPassword": "x", "hostname": "n1",
+         "changeHostname": True, "user": "ops"},
+    ])]
     with web_app.app.test_request_context(
         "/api/install", method="POST",
-        data=_form_data(sshUser="ops", sshRootPassword="rootpw99"),
+        data=_form_data(sshRootPassword="rootpw99", machines=machines),
     ):
         config = web_app.build_runtime_config(save_uploads=False)
     assert config["SSH_USER"] == "ops"

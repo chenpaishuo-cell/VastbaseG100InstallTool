@@ -210,13 +210,18 @@ class PostInstall:
         if self.dn_count > 1:
             self._distribute_pg_hba_to_standby()
 
-        # 重启数据库以应用参数
+        # 重启数据库以应用参数。
+        # v2.0.11 修正：按 cm_count（有无 CM）分支，不再按 dn_count——1cm1dn 的
+        # dn_count 虽为 1 但有 CM（has）：vb_ctl restart 绕过 CM，CM 持有旧角色
+        # 认知会把重启后的 DN 压成 ReadOnly（实测 2.2 包 1cm1dn：conf 已
+        # read_only=off 但运行时只读，必须 cm_ctl 全栈重启让 CM 重新确认角色）。
         self.logger.info("重启数据库以应用参数...")
-        if self.dn_count <= 1:
+        if self.cm_count == 0:
+            # 无 CM（1dn vb_initdb 形态）才用 vb_ctl
             restart_cmd = "source ~/.Vastbase && vb_ctl -D {} restart".format(self.pgdata)
         else:
-            # CM 管理的集群用 cm_ctl stop/start（cm_ctl 无 restart 子命令，拆两步）。
-            # 用 && 保证 stop 成功后再 start；单 & 是 shell 后台符，会致未停完即 start 冲突。
+            # CM 管理形态（1cm1dn/集群）用 cm_ctl stop/start（cm_ctl 无 restart
+            # 子命令，拆两步；&& 保证 stop 成功后再 start，单 & 是后台符会冲突）
             restart_cmd = "source ~/.Vastbase && cm_ctl stop && cm_ctl start"
         stdout, stderr, code = self.dbuser_ssh.execute(restart_cmd, timeout=600)
 
