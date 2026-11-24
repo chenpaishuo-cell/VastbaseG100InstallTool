@@ -14,7 +14,10 @@ PGDATA=$(detect_pgdata)
 cp "${PGDATA}/postgresql.conf" "${PGDATA}/postgresql.conf.$(date +"%Y%m%d")"
 
 function SecureAccess(){
-cm_ctl set --param --server -k "datastorage_threshold_value_check=95"
+cm_ctl set --param --server -k "datastorage_threshold_value_check=99"
+# has_agent 网络隔离超时（官方集群文档装后步骤，v2.0.12 接入）
+cm_ctl set --param --agent -k "dn_net_isolation_timeout=2"
+cm_ctl reload --param --agent
 vb_guc set -N all -I all -c "listen_addresses = '*'"
 vb_guc set -N all -I all -c "password_force_alter=off"
 vb_guc set -N all -I all -c "vastbase_login_info=off"
@@ -34,8 +37,9 @@ function replicationAndSlots(){
 vb_guc set -N all -I all -c "wal_keep_segments=128"
 vb_guc set -N all -I all -c "max_wal_senders=8"
 vb_guc set -N all -I all -c "most_available_sync=on"
+vb_guc set -N all -I all -c "keep_sync_window=6"
 vb_guc set -N all -I all -c "catchup2normal_wait_time=0"
-vb_guc set -N all -I all -c "wal_receiver_timeout=60s"
+vb_guc set -N all -I all -c "wal_receiver_timeout=10s"
 vb_guc set -N all -I all -c "sync_config_strategy=none_node"
 vb_guc set -N all -I all -c "wal_sender_timeout=10s"
 vb_guc set -N all -I all -c "synchronous_commit=on"
@@ -94,7 +98,7 @@ vb_guc set -N all -I all -c "cstore_buffers=16MB"
 vb_guc set -N all -I all -c "standby_shared_buffers_fraction=1"
 vb_guc set -N all -I all -c "checkpoint_segments=128"
 vb_guc set -N all -I all -c "checkpoint_completion_target=0.9"
-vb_guc set -N all -I all -c "max_files_per_process=100000"
+vb_guc set -N all -I all -c "max_files_per_process=20000"
 vb_guc set -N all -I all -c "lc_messages='en_US.UTF-8'"
 vb_guc set -N all -I all -c "lc_monetary='en_US.UTF-8'"
 vb_guc set -N all -I all -c "lc_numeric='en_US.UTF-8'"

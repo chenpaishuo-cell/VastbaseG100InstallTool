@@ -1,0 +1,209 @@
+==============================================================================
+## 2210_single
+   注: 老族 conf 形态
+  [MISSING in script] enable_ustore  (doc: base=off)
+  [MISSING in script] license_path  (doc: base='/home/vastbase/vasthome/.license')
+  [EXTRA in script]   pg_stat_statements.max  (script: base=10000)
+  [EXTRA in script]   pg_stat_statements.track  (script: base=all)
+  [VALUE DIFF] archive_dest [base] doc='/data/archive_wals/' | script='{{BACKUP_DIR}}/archive_wals/'
+  [META script-only] cm:server: datastorage_threshold_value_check=99
+  条数: doc=69, script=69
+
+==============================================================================
+## 2210_cluster(新)
+   注: 工具缺此脚本——本次新建
+  [MISSING in script] archive_dest  (doc: base='/data/archive_wals/')
+  [MISSING in script] archive_mode  (doc: base=on)
+  [MISSING in script] asp_retention_days  (doc: base=7)
+  [MISSING in script] autovacuum  (doc: base=on)
+  [MISSING in script] autovacuum_analyze_scale_factor  (doc: base=0.1)
+  [MISSING in script] autovacuum_max_workers  (doc: base=5)
+  [MISSING in script] autovacuum_mode  (doc: base=mix)
+  [MISSING in script] autovacuum_naptime  (doc: base=20s)
+  [MISSING in script] autovacuum_vacuum_cost_delay  (doc: base=10)
+  [MISSING in script] autovacuum_vacuum_scale_factor  (doc: base=0.05)
+  [MISSING in script] behavior_compat_options  (doc: base='display_leading_zero,skip_insert_gs_source,end_month_calculate')
+  [MISSING in script] cstore_buffers  (doc: base=16MB)
+  [MISSING in script] effective_cache_size  (doc: base=6GB)
+  [MISSING in script] enable_auto_clean_unique_sql  (doc: base=on)
+  [MISSING in script] enable_cbm_tracking  (doc: base=on)
+  [MISSING in script] enable_instr_cpu_timer  (doc: base=on)
+  [MISSING in script] enable_nestloop  (doc: base=off)
+  [MISSING in script] enable_opfusion  (doc: base=off)
+  [MISSING in script] enable_resource_track  (doc: base=on)
+  [MISSING in script] enable_slot_log  (doc: base=on)
+  [MISSING in script] enable_stmt_track  (doc: base=on)
+  [MISSING in script] enable_thread_pool  (doc: base=off)
+  [MISSING in script] enable_ustore  (doc: base=off)
+  [MISSING in script] enable_wdr_snapshot  (doc: base=on)
+  [MISSING in script] failed_login_attempts  (doc: base=10)
+  [MISSING in script] hot_standby  (doc: base=on)
+  [MISSING in script] idle_in_transaction_session_timeout  (doc: base=30min)
+  [MISSING in script] instr_unique_sql_count  (doc: base=200000)
+  [MISSING in script] lc_messages  (doc: base='en_US.utf8')
+  [MISSING in script] lc_monetary  (doc: base='en_US.utf8')
+  [MISSING in script] lc_numeric  (doc: base='en_US.utf8')
+  [MISSING in script] lc_time  (doc: base='en_US.utf8')
+  [MISSING in script] license_path  (doc: base='/home/vastbase/vasthome/.license')
+  [MISSING in script] listen_addresses  (doc: base='*')
+  [MISSING in script] log_directory  (doc: base='../pg_log')
+  [MISSING in script] log_duration  (doc: base=on)
+  [MISSING in script] log_line_prefix  (doc: base='%m %r %d %u [%x] [%p]')
+  [MISSING in script] log_lock_waits  (doc: base=on)
+  [MISSING in script] log_min_duration_statement  (doc: base='3s')
+  [MISSING in script] log_statement  (doc: base='ddl')
+  [MISSING in script] log_timezone  (doc: base='PRC')
+  [MISSING in script] maintenance_work_mem  (doc: base=128MB)
+  [MISSING in script] max_compile_functions  (doc: base=2147483647)
+  [MISSING in script] max_connections  (doc: base=1000)
+  [MISSING in script] max_process_memory  (doc: base=6GB)
+  [MISSING in script] max_size_for_xlog_prune  (doc: base='100GB')
+  [MISSING in script] max_wal_senders  (doc: base=4)
+  [MISSING in script] most_available_sync  (doc: base=on)
+  [MISSING in script] num_internal_lock_partitions  (doc: base='CLOG_PART=256,CSNLOG_PART=512,LOG2_LOCKTABLE_PART=4,TWOPHASE_PART=1,FASTPATH_PART=100')
+  [MISSING in script] password_effect_time  (doc: base=36500)
+  [MISSING in script] password_encryption_type  (doc: base=0)
+  [MISSING in script] password_force_alter  (doc: base=off)
+  [MISSING in script] random_page_cost  (doc: base=1.1)
+  [MISSING in script] recovery_max_workers  (doc: base=1)
+  [MISSING in script] remote_read_mode  (doc: base='non_authentication')
+  [MISSING in script] replication_type  (doc: base=1)
+  [MISSING in script] session_timeout  (doc: base=0)
+  [MISSING in script] shared_buffers  (doc: base=1GB)
+  [MISSING in script] shared_preload_libraries  (doc: base='decoderbufs,jdbc_fdw')
+  [MISSING in script] synchronous_commit  (doc: base=on)
+  [MISSING in script] temp_file_limit  (doc: base='50GB')
+  [MISSING in script] timezone  (doc: base='PRC')
+  [MISSING in script] track_activity_query_size  (doc: base=4096)
+  [MISSING in script] track_sql_count  (doc: base=on)
+  [MISSING in script] track_stmt_stat_level  (doc: base='off,L1')
+  [MISSING in script] use_workload_manager  (doc: base=off)
+  [MISSING in script] vacuum_cost_limit  (doc: base=10000)
+  [MISSING in script] vastbase_login_info  (doc: base=off)
+  [MISSING in script] wal_buffers  (doc: base=16MB)
+  [MISSING in script] wal_level  (doc: base=hot_standby)
+  [MISSING in script] xloginsert_locks  (doc: base=8)
+  条数: doc=71, script=0
+
+==============================================================================
+## 2215_single
+  [EXTRA in script]   synchronous_standby_names  (script: base='*')
+  [EXTRA in script]   vb_enable_compute_xid_horizon  (script: base=off)
+  [VALUE DIFF] archive_dest [base] doc='/backup/archive_wals/' | script='{{BACKUP_DIR}}/archive_wals/'
+  [VALUE DIFF] max_files_per_process [base] doc=20000 | script=100000
+  [VALUE DIFF] synchronous_commit [base] doc=local | script=on
+  [VALUE DIFF] wal_receiver_timeout [base] doc=10s | script=60s
+  [META script-only] cm:server: datastorage_threshold_value_check=99
+  条数: doc=124, script=126
+
+==============================================================================
+## 2215_cluster
+  [EXTRA in script]   synchronous_standby_names  (script: base='*')
+  [VALUE DIFF] archive_dest [base] doc='/backup/archive_wals/' | script='{{BACKUP_DIR}}/archive_wals/'
+  [VALUE DIFF] max_files_per_process [base] doc=20000 | script=100000
+  [VALUE DIFF] wal_receiver_timeout [base] doc=10s | script=60s
+  [META script-only] cm:server: datastorage_threshold_value_check=95
+  [META script-only] pg_hba: host all all 0.0.0.0/0 sha256
+  条数: doc=124, script=125
+
+==============================================================================
+## 2215_2cm2dn
+  [EXTRA in script]   synchronous_standby_names  (script: base='*')
+  [VALUE DIFF] archive_dest [base] doc='/backup/archive_wals/' | script='{{BACKUP_DIR}}/archive_wals/'
+  [VALUE DIFF] max_files_per_process [base] doc=20000 | script=100000
+  [VALUE DIFF] wal_receiver_timeout [base] doc=10s | script=60s
+  [META script-only] cm:server: datastorage_threshold_value_check=95
+  [META script-only] pg_hba: host all all 0.0.0.0/0 sha256
+  条数: doc=124, script=125
+
+==============================================================================
+## 308_single
+  [MISSING in script] keep_sync_window  (doc: base=6)
+  [EXTRA in script]   synchronous_standby_names  (script: base='*')
+  [EXTRA in script]   vb_enable_compute_xid_horizon  (script: base=off)
+  [VALUE DIFF] archive_dest [base] doc='/backup/archive_wals/' | script='{{BACKUP_DIR}}/archive_wals/'
+  [VALUE DIFF] max_files_per_process [base] doc=20000 | script=100000
+  [VALUE DIFF] wal_receiver_timeout [base] doc=10s | script=60s
+  [META script-only] cm:server: datastorage_threshold_value_check=99
+  条数: doc=133, script=134
+
+==============================================================================
+## 308_cluster
+  [MISSING in script] keep_sync_window  (doc: base=6)
+  [EXTRA in script]   synchronous_standby_names  (script: base='*')
+  [VALUE DIFF] archive_dest [base] doc='/backup/archive_wals/' | script='{{BACKUP_DIR}}/archive_wals/'
+  [VALUE DIFF] max_files_per_process [base] doc=20000 | script=100000
+  [VALUE DIFF] synchronous_commit [base] doc=on | script=local
+  [VALUE DIFF] wal_receiver_timeout [base] doc=10s | script=60s
+  [META script-only] cm:server: datastorage_threshold_value_check=95
+  [META script-only] pg_hba: host all all 0.0.0.0/0 sha256
+  条数: doc=133, script=133
+
+==============================================================================
+## 308_2cm2dn
+   注: 无官方 2cm2dn 文档，对拍 cluster 文档
+  [MISSING in script] keep_sync_window  (doc: base=6)
+  [EXTRA in script]   synchronous_standby_names  (script: base='*')
+  [VALUE DIFF] archive_dest [base] doc='/backup/archive_wals/' | script='{{BACKUP_DIR}}/archive_wals/'
+  [VALUE DIFF] max_files_per_process [base] doc=20000 | script=100000
+  [VALUE DIFF] synchronous_commit [base] doc=on | script=local
+  [VALUE DIFF] wal_receiver_timeout [base] doc=10s | script=60s
+  [META script-only] cm:server: datastorage_threshold_value_check=95
+  [META script-only] pg_hba: host all all 0.0.0.0/0 sha256
+  条数: doc=133, script=133
+
+==============================================================================
+## 309_single
+  [MISSING in script] keep_sync_window  (doc: base=6)
+  [EXTRA in script]   synchronous_standby_names  (script: base='*')
+  [VALUE DIFF] archive_dest [base] doc='/backup/archive_wals/' | script='{{BACKUP_DIR}}/archive_wals/'
+  [VALUE DIFF] max_files_per_process [base] doc=20000 | script=100000
+  [VALUE DIFF] password_effect_time [base] doc=0 | script=36500
+  [VALUE DIFF] synchronous_commit [base] doc=local | script=on
+  [VALUE DIFF] wal_receiver_timeout [base] doc=10s | script=60s
+  [META script-only] cm:server: datastorage_threshold_value_check=99
+  条数: doc=137, script=137
+
+==============================================================================
+## 309_cluster
+  [MISSING in script] keep_sync_window  (doc: base=6)
+  [EXTRA in script]   synchronous_standby_names  (script: base='*')
+  [VALUE DIFF] archive_dest [base] doc='/backup/archive_wals/' | script='{{BACKUP_DIR}}/archive_wals/'
+  [VALUE DIFF] max_files_per_process [base] doc=20000 | script=100000
+  [VALUE DIFF] password_effect_time [base] doc=0 | script=36500
+  [VALUE DIFF] wal_receiver_timeout [base] doc=10s | script=60s
+  [META script-only] cm:server: datastorage_threshold_value_check=95
+  [META script-only] pg_hba: host all all 0.0.0.0/0 sha256
+  条数: doc=137, script=137
+
+==============================================================================
+## 309_2cm2dn
+  [MISSING in script] keep_sync_window  (doc: base=6)
+  [EXTRA in script]   synchronous_standby_names  (script: base='*')
+  [VALUE DIFF] archive_dest [base] doc='/backup/archive_wals/' | script='{{BACKUP_DIR}}/archive_wals/'
+  [VALUE DIFF] max_files_per_process [base] doc=20000 | script=100000
+  [VALUE DIFF] password_effect_time [base] doc=0 | script=36500
+  [VALUE DIFF] wal_receiver_timeout [base] doc=10s | script=60s
+  [META script-only] cm:server: datastorage_threshold_value_check=95
+  [META script-only] pg_hba: host all all 0.0.0.0/0 sha256
+  条数: doc=137, script=137
+
+==============================================================================
+## generic(对齐309集群)
+   注: 工具通用脚本，按惯例对齐 309 集群
+  [MISSING in script] asp_retention_days  (doc: base=7)
+  [MISSING in script] enable_hashsaop  (doc: base=on)
+  [MISSING in script] keep_sync_window  (doc: base=6)
+  [MISSING in script] qrw_inlist2join_optmode  (doc: base=disable)
+  [MISSING in script] recovery_optimization_mask  (doc: base='0,0,0,0,0,0,0,0')
+  [EXTRA in script]   synchronous_standby_names  (script: base='*')
+  [VALUE DIFF] archive_dest [base] doc='/backup/archive_wals/' | script='{{BACKUP_DIR}}/archive_wals/'
+  [VALUE DIFF] enable_wdr_snapshot [base] doc=off | script=on
+  [VALUE DIFF] hot_standby_lock_redo_opt [base] doc=off | script=on
+  [VALUE DIFF] max_files_per_process [base] doc=20000 | script=100000
+  [VALUE DIFF] password_effect_time [base] doc=0 | script=36500
+  [VALUE DIFF] vastbase_login_info [base] doc=off | script=false
+  [VALUE DIFF] wal_receiver_timeout [base] doc=10s | script=60s
+  [META script-only] cm:server: datastorage_threshold_value_check=95
+  [META script-only] pg_hba: host all all 0.0.0.0/0 sha256
+  条数: doc=137, script=133

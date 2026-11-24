@@ -86,3 +86,25 @@ def test_3cm_topology_unchanged():
         CLUSTER_IP=['.1', '.2', '.3'], NODE_NAMES=['vdb1', 'vdb2', 'vdb3'],
     ), '3cm2dn')
     assert 'cmServerRelation' in xml and xml.count('cmDir') == 3
+
+
+def test_1cm1dn_two_segment_has36_gets_full_cm():
+    """2026-10-22 实报（HAS-G100-3.6_7182）：两段版本号此前匹配不上三段正则，
+    被误判为老 HAS → 1cm1dn XML 丢 cm_server 全套。两段按补丁号 0 处理：
+    3.6 → (3,6,0) ≥ (3,5,2) → 配 cm_server 全套"""
+    xml = generate_xml(_cfg(
+        PACKAGE_HAS='/data/soft/HAS-G100-3.6_7182-Linux-x86_64-202601231001_release.tar.gz',
+        CLUSTER_IP=['192.168.100.1'], NODE_NAMES=['vdb1'],
+    ), '1cm1dn')
+    assert 'cmsNum' in xml, 'HAS 3.6_7182 的 1cm1dn 应配 cmsNum（两段=补丁号0）'
+    assert 'cmServerPortBase' in xml and 'cmServerRelation' in xml
+    assert 'cmDir' in xml
+
+
+def test_1cm1dn_two_segment_has35_still_no_cm():
+    """两段 3.5 → (3,5,0) < (3,5,2)：只配 cmDir（两段放行不能误放老版本）"""
+    xml = generate_xml(_cfg(
+        PACKAGE_HAS='/data/soft/HAS-G100-3.5_6800-Linux-x86_64.tar.gz',
+        CLUSTER_IP=['192.168.100.1'], NODE_NAMES=['vdb1'],
+    ), '1cm1dn')
+    assert 'cmDir' in xml and 'cmsNum' not in xml, '两段 3.5 仍应走只配 cmDir 分支'

@@ -1015,9 +1015,12 @@ class Installer:
             # 预清理的 *Vastbase-G100*.tar.gz 会把源包删掉 → test -r 源失败
             # （此前被"已有解压残留→幂等跳过"掩盖，清残留后暴露）。预清理排除源文件。
             self.cmd.mkdir(self.soft_site, sudo=True)
+            # 排除名单始终含配置的 HAS 源——2026-11-24 实测：1dn（need_has=False）
+            # 时旧逻辑不排除 HAS 源，find 把机内所有 HAS 包全删了（含操作员留存、
+            # 后续 1cm1dn 要用的包）。1dn 本就不解压 HAS，排除它不影响 glob 正确性。
             _remote_srcs = [
                 self.remote_package_normal or self.package_normal or "",
-                (self.remote_package_has or self.package_has or "") if need_has else "",
+                self.remote_package_has or self.package_has or "",
             ]
             _excl = "".join(
                 "! -name {} ".format(shlex.quote(os.path.basename(s)))

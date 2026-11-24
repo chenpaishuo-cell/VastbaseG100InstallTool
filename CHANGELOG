@@ -1,4 +1,33 @@
 
+## 2.0.12
+date: 2026-11-24
+
+### 异步密码集群修复（用户报障：root 密码不一致时参数对比/新主切回失效）
+- fix: **跨节点操作误用主连接密码**——集群各机 root 密码不同（异步密码模式）时，pg_hba 分发到备机与主备切回的跨节点 SSH 取的是第一台的密码 → 认证失败。新增 utils/node_access.resolve_node_creds 统一按目标 IP 解析（SSH_LOGIN_PASSWORD 列表 → ROOT_PASSWORD 列表 → 回退主连接密码），_distribute_pg_hba_to_standby 与 switchover 切回两处接入；每机端口（SSH_PORTS）同步解析；8 新测试
+
+### 标准化参数刷新（12 份官方标准化文档抽取对拍，docs/std_diff_report.txt）
+- feat: **新增 vb_guc_conf_2210_cluster.sh**（2.2.10+HAS1.x 集群文档 v1.8.16，68 参数；2210 文档 0 处 vb_guc → gs_guc 形态 + pg_hba md5[password_encryption_type=0 年代]，HAS1.x 无 cm_ctl 自动跳过）；guc_match 支持 2210 集群匹配
+- fix: **全族对齐新文档值**——wal_receiver_timeout 60s→10s、max_files_per_process 100000→20000（2210 除外：老文档本就无）、datastorage_threshold 95→99
+- feat: **308/309（含 generic）补 keep_sync_window=6**（新文档新增，2215 文档无此参数）
+- feat: **集群脚本补 has_agent 步骤**（308/309 集群与 2cm2dn：dn_net_isolation_timeout=2 + cm_ctl reload --param --agent，官方集群文档装后步骤）
+- fix: **同步提交语义按文档分变体**——2215_single/309_single on→local（单机仅等本地 WAL 落盘）；308_cluster/308_2cm2dn local→on
+- fix: **generic 通用脚本补 5 缺参**（recovery_optimization_mask/asp_retention_days/qrw_inlist2_join_optmode/enable_hashsaop/vastbase_login_info off 化等对齐 309 集群）
+- fix: **2210_single 转 gs_guc 形态 + md5 放行 + enable_ustore=off**（v1.4.13）
+- 已知偏差（报告标注）：password_effect_time=36500 与文档 0 不一致——实测有效域 30~36500，=0 被 vb_guc 静默拒绝（v2.0.11 定案）；2cm2dn 文档外步骤（cms_enable_failover_on2nodes/third_party_gateway_ip）未接入待用户决策
+
+### WDR 性能快照选项（验收需要）
+- feat: **WebUI 主页独立选项「启用 WDR 性能快照」，默认勾选**——标准化脚本基线 enable_wdr_snapshot=off（官方文档[高危]：磁盘膨胀/内存耗尽），勾选后装后在标准化参数之上叠加 on（config 键 WDR_SNAPSHOT，post_install 按 2210=gs_guc/单机 -D/集群 -N all -I all 分形态执行）；CLI 缺省=保持基线 off；3 新测试
+
+### backlog v2.0.12 四项
+- feat: **#0 日志收集范围扩大**——collect_failed_logs 重构：主节点全量（配置快照 postgresql.conf/pg_hba.conf/vb_guc_conf.sh + 备份现场 vbbackup/+vb_probackup show/show-config 落文件 + crontab + precheck 报告 + cm_ctl query -Cvd/ps/ss 进程端口快照 + df/free/dmesg tail-200/messages tail-500 系统层尾部 + vblogs[pg_log 截最近 20 个控体积]）；**其余节点轻量包逐台收集**（本节点 vblogs + gs_local.log + 快照，失败节点第一现场）；本地 install.log/tool.log/JSON 配置时间戳快照入 logs/ 整目录可发支持
+- feat: **#1 postcheck 磁盘水位检查**——precheck 前输出 df -h，dataDisk ≥95% 告警 / ≥99% 强告警（提示 CM read_only_threshold 只读保护语义与解除方法；实测 27G 小盘装完+初始备份即 99% 被压只读）
+- feat: **#2 core dump 洪水防护**——装后新增「配置 core 洪水防护」步骤：检查记录 core_pattern/ulimit -c（无绝对路径散落 CWD 给告警）；core 目录部署 vb_core_guard.sh + 每日 01:30 crontab（>7 天清除 + 只保留最新 10 个）+ 立即清理一次（crash-loop 3 分钟 90 个 100M+ 转储塞满小盘实测）
+- feat: **#3 已知雷配对警示**——utils/combo_warnings 双条：G100 32736 × HAS 7182（实测 DN crash-loop）、**G100 2.2_Build19(31338) × HAS 3.5.2(6866)**（本轮真机实测 GAUSS-50007：HAS 3.5.x 老 xml 模板含 audit_enabled，2219 DN 已移除该参数；2219 须配 HAS≥3.6）；WebUI 任务日志置顶 ⚠ 告警 + CLI warning 双链路；HAS 3.6_7182 组合 apply 修复（xml_generator 正则 + cm_ctl query 判据 + 2 测试）随版发布
+- fix: **1dn 预清理删光机内 HAS 包**（本轮真机实锤）——remote 模式预清理排除名单仅在本安装用 HAS 时才含 HAS 源，1dn 时 find 把机内所有 *HAS-G100*.tar.gz 全删（含操作员留存/后续集群安装要用的包，本轮 7410 被删致重传实锤）。修复：排除名单始终含配置的 HAS 源（1dn 本就不解压 HAS，无 glob 冲突）；+1 单测，五跑后 7410 在盘保留实锤
+
+### 测试
+- 144 passed / 1 skipped（新增 test_node_access 8 + test_wdr_option 3 + test_backlog_v2012 15 + 1dn 预清理排除 1；GUC 脚本守卫 test_v2012_std_refresh 覆盖 12 套脚本新标准值）
+
 ## 2.0.11
 date: 2026-09-23（2026-10-19 二次重切片：vb_tool v2.5.14 + remote 包源自噬修复）
 

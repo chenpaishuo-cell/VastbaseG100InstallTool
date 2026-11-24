@@ -203,6 +203,28 @@ class PostInstall:
             self.logger.warning("default_transaction_read_only=off 兜底失败(rc={}): {}".format(
                 rc, (err or out or "").strip()[:200]))
 
+        # v2.0.12：WDR 性能快照选项——标准化脚本基线 enable_wdr_snapshot=off
+        # （官方文档[高危]提示 WDR 磁盘膨胀/内存耗尽，日常建议 vb_tool awr），
+        # 但验收需要快照开启：WebUI 主页默认勾选，此处按选项在脚本之后叠加 on。
+        # CLI 缺省（无 WDR_SNAPSHOT 键）= 保持标准化基线 off。
+        wdr_on = str(self.config.get('WDR_SNAPSHOT', '0')).strip().lower() in ('1', 'true', 'on', 'yes')
+        if wdr_on:
+            _guc_bin = 'gs_guc' if '2210' in os.path.basename(guc_conf) else 'vb_guc'
+            if self.dn_count <= 1:
+                wdr_cmd = ("source ~/.Vastbase && {} set -D {} "
+                           "-c enable_wdr_snapshot=on").format(_guc_bin, self.pgdata)
+            else:
+                wdr_cmd = ("source ~/.Vastbase && {} set -N all -I all "
+                           "-c enable_wdr_snapshot=on").format(_guc_bin)
+            out, err, rc = self.dbuser_ssh.execute(wdr_cmd, timeout=120)
+            if rc == 0:
+                self.logger.info("已启用 enable_wdr_snapshot=on（WDR 验收选项）")
+            else:
+                self.logger.warning("enable_wdr_snapshot=on 叠加失败(rc={}): {}".format(
+                    rc, (err or out or "").strip()[:200]))
+        else:
+            self.logger.info("WDR 快照保持标准化基线 off（未勾选/未配置）")
+
         # 集群模式：分发 pg_hba 0.0.0.0/0 到备 DN 节点（2026-09-18 修复）
         # 根因：gs_guc set -h 只写主节点本地 pg_hba，备节点只有 OM 管理的逐 IP
         # 条目（集群内部通信 OK），外部客户端直连备节点缺全放行条目。
@@ -211,13 +233,34 @@ class PostInstall:
             self._distribute_pg_hba_to_standby()
 
         # 重启数据库以应用参数。
-        # v2.0.11 修正：按 cm_count（有无 CM）分支，不再按 dn_count——1cm1dn 的
-        # dn_count 虽为 1 但有 CM（has）：vb_ctl restart 绕过 CM，CM 持有旧角色
-        # 认知会把重启后的 DN 压成 ReadOnly（实测 2.2 包 1cm1dn：conf 已
-        # read_only=off 但运行时只读，必须 cm_ctl 全栈重启让 CM 重新确认角色）。
+        # v2.0.11 修正：不再按 dn_count 分支——1cm1dn 的 dn_count 虽为 1 但有
+        # CM（has）：vb_ctl restart 绕过 CM，CM 持有旧角色认知会把重启后的 DN
+        # 压成 ReadOnly（实测 2.2 包 1cm1dn：conf 已 read_only=off 但运行时
+        # 只读，必须 cm_ctl 全栈重启让 CM 重新确认角色）。
         self.logger.info("重启数据库以应用参数...")
-        if self.cm_count == 0:
-            # 无 CM（1dn vb_initdb 形态）才用 vb_ctl
+        # 2026-10-22 修正：是否走 cm_ctl 以【cm_ctl query 可用】为准，不能只看
+        # mode 的 cm_count，也不能看 cm_server 进程名——
+        #   a) HAS 版本门槛未过时 1cm1dn 的 XML 只有 cmDir，gs_install 不拉 CM，
+        #      cm_ctl stop 空等 600s 超时（abnormal node），数据库根本没重启；
+        #   b) 这代 HAS（3.6_7182）CM 服务进程名是 has_server 非 cm_server，
+        #      按进程名判会漏判，故取语义判据而非进程名。
+        # 另注：装完只读未必是重启方式问题——CM StorageDetect 有磁盘保护，
+        # dataDisk ≥ read_only_threshold(默认99%) 会主动 set read only，降回
+        # 阈值下自动解除（2026-10-22 实测 27G 盘装完+备份即 99% 被压只读，
+        # 清理后 91% 自动 ReadOnlyActSetReadOnlyOff 恢复可写）。小盘环境排查
+        # 只读先 df，再怀疑重启方式。
+        # 语义判据：cm_ctl query 通（rc=0 且输出含 cluster_state）= CM 接管。
+        cm_q, _, cm_rc = self.dbuser_ssh.execute(
+            "source ~/.Vastbase && cm_ctl query", timeout=30
+        )
+        cm_managing = cm_rc == 0 and "cluster_state" in (cm_q or "")
+        if not cm_managing:
+            # 无 CM 栈接管（1dn / 老 HAS 的 1cm1dn / 部署失败）才用 vb_ctl
+            if self.cm_count > 0:
+                self.logger.warning(
+                    "cm_count={} 但 cm_ctl query 不可用（老 HAS 无单机 CM 豁免或部署异常），"
+                    "改用 vb_ctl 重启".format(self.cm_count)
+                )
             restart_cmd = "source ~/.Vastbase && vb_ctl -D {} restart".format(self.pgdata)
         else:
             # CM 管理形态（1cm1dn/集群）用 cm_ctl stop/start（cm_ctl 无 restart
@@ -279,23 +322,23 @@ class PostInstall:
         dn_ips = cluster_ips[:max(self.dn_count, 1)]
         primary_ip = dn_ips[0] if dn_ips else ""
         pg_hba_line = "host all all 0.0.0.0/0 sha256"
+        # v2.0.12：2210 族老文档 pg_hba 用 md5（password_encryption_type=0
+        # = md5 存储年代），sha256 行会导致远程登录失败；按所选脚本族切换
+        guc_conf = str(self.config.get('GUC_CONF', ''))
+        if '2210' in os.path.basename(guc_conf):
+            pg_hba_line = "host all all 0.0.0.0/0 md5"
         pgdata = self.pgdata  # 集群各节点 PGDATA 结构一致（同一 XML 生成）
 
         # v2.0.11：凭据与工具主连接一致（此前硬编码 root，非 root 登录[堡垒机
         # 禁 root]时连不上备节点，pg_hba 分发静默跳过）
-        ssh_user = getattr(self.ssh, "username", "root")
-        ssh_pw = self.ssh.password
-
-        ssh_ports = self.config.get('SSH_PORTS', [])
+        # v2.0.12：异步密码（每机不同 root 密码）下按节点 IP 索引取凭据，
+        # 禁止直用主连接密码——密码不一致的集群上分发会静默失败（用户实报）
+        from utils.node_access import resolve_node_creds
         distributed = 0
         for standby_ip in dn_ips[1:]:
             if standby_ip == primary_ip or standby_ip == self.ssh.host:
                 continue
-            try:
-                idx = cluster_ips.index(standby_ip)
-                port = int(ssh_ports[idx]) if idx < len(ssh_ports) and ssh_ports[idx] else self.ssh.port
-            except (ValueError, IndexError):
-                port = self.ssh.port
+            ssh_user, ssh_pw, port = resolve_node_creds(self.config, self.ssh, standby_ip)
             standby_ssh = _SSH(host=standby_ip, port=port, username=ssh_user,
                                password=ssh_pw, timeout=30)
             if not standby_ssh.connect():
@@ -646,6 +689,159 @@ WantedBy=multi-user.target
         self.logger.info("DN 日志清理 crontab 已添加")
         return True
 
+    @staticmethod
+    def _parse_df_use_percent(df_output):
+        """从 df -h 输出解析数据目录所在挂载的使用率（无匹配行返回 None）。
+
+        输出形如：
+            Filesystem      Size  Used Avail Use% Mounted on
+            /dev/sdb1        27G   25G  499M  99% /data
+        取最后一行的 Use% 列（df <路径> 只有一行数据）。
+        """
+        lines = [ln for ln in (df_output or "").strip().splitlines() if ln.strip()]
+        if not lines:
+            return None
+        fields = lines[-1].split()
+        for f in fields:
+            if f.endswith('%'):
+                try:
+                    return int(f[:-1])
+                except ValueError:
+                    return None
+        return None
+
+    def check_disk_watermark(self) -> bool:
+        """v2.0.12：装后检查数据盘水位并提示只读风险（backlog #1）。
+
+        CM StorageDetect 磁盘保护：dataDisk ≥ read_only_threshold（默认 99%）
+        会主动把实例压只读（ReadOnlyActRecordManuallySetReadOnly），水位降回
+        阈值下自动解除。实测 27G 小盘：装完 + 初始全量备份（数据+备份同盘）
+        即到 99% 被压只读——**装完库只读先 df 再怀疑别的**。
+        ≥95% 告警提示风险；≥99% 强告警（大概率已被压只读）。
+        """
+        self.logger.info("检查数据盘水位...")
+        import shlex
+        out, _, _ = self.ssh.execute_sudo(f"df -h {shlex.quote(self.data_dir)}")
+        for line in (out or "").strip().splitlines():
+            self.logger.info(f"[df] {line}")
+        use_pct = self._parse_df_use_percent(out)
+        if use_pct is None:
+            self.logger.warning("df 输出解析失败，跳过水位判断")
+            return True
+        if use_pct >= 99:
+            self.logger.warning(
+                f"⚠ 数据盘使用率 {use_pct}%（≥99%）：CM 磁盘保护（read_only_threshold "
+                f"默认 99%）大概率已将实例压只读（ReadOnlyActRecordManuallySetReadOnly）。"
+                f"请清理磁盘（旧备份/归档/core 文件）至水位降回阈值以下，实例会自动恢复读写"
+                f"（ReadOnlyActSetReadOnlyOff），必要时可调 cm_ctl read_only_threshold。"
+            )
+        elif use_pct >= 95:
+            self.logger.warning(
+                f"⚠ 数据盘使用率 {use_pct}%（≥95%）：接近 CM 只读保护阈值"
+                f"（read_only_threshold 默认 99%，dataDisk 达阈值实例会被压只读）。"
+                f"小盘场景请注意初始全量备份与数据同盘的水位叠加，建议提前扩容或清理。"
+            )
+        else:
+            self.logger.info(f"数据盘水位正常：{use_pct}%")
+        return True
+
+    @staticmethod
+    def _core_guard_script(core_dir):
+        """core 洪水防护脚本内容（独立纯函数便于单测）。"""
+        return (
+            "#!/bin/bash\n"
+            "# v2.0.12 core dump 洪水防护（安装工具自动生成，勿手改）\n"
+            "# DN crash-loop 时每次转储 100M+，3 分钟 90 个可塞满小盘（满→崩→dump→更满）。\n"
+            "# 策略：删除 7 天前旧转储 + 只保留最新 10 个。\n"
+            f"CORE_DIR='{core_dir}'\n"
+            '[ -d "$CORE_DIR" ] || exit 0\n'
+            'find "$CORE_DIR" -maxdepth 1 -name "core*" -mtime +7 -exec rm -f -- {} \\;\n'
+            'ls -t "$CORE_DIR"/core* 2>/dev/null | tail -n +11 | xargs -r rm -f --\n'
+        )
+
+    def configure_core_protection(self) -> bool:
+        """v2.0.12：core dump 洪水防护（backlog #2）。
+
+        ①检查并记录 ulimit -c / core_pattern 现状，配置不合理（core_pattern
+          无绝对路径=转储散落各进程 CWD）给告警——只提示不改动（sysctl 属
+          客户环境基线）。
+        ②core 目录部署清理脚本 + 每日 crontab（>7 天删除 + 数量上限 10），
+          并立即执行一次（清掉既有洪水）。
+        幂等：crontab 已含 vb_core_guard.sh 关键字则跳过 cron 安装。
+        """
+        self.logger.info("配置 core dump 洪水防护...")
+        import shlex
+
+        # --- 现状检查（只记录/告警，不改动） ---
+        cp_out, _, _ = self.ssh.execute("cat /proc/sys/kernel/core_pattern")
+        core_pattern = (cp_out or "").strip()
+        ulimit_out, _, _ = self.ssh.execute_sudo(
+            "su - {} -c 'ulimit -c 2>/dev/null'".format(shlex.quote(self.username)))
+        self.logger.info(f"core_pattern={core_pattern or '(未读到)'}; "
+                         f"{self.username} ulimit -c={ulimit_out.strip() or '?'}")
+        if core_pattern and "/" not in core_pattern:
+            self.logger.warning(
+                f"core_pattern='{core_pattern}' 无绝对路径：core 转储会散落在各进程"
+                f"工作目录，难以统一清理与配额。建议 sysctl 设置 "
+                f"kernel.core_pattern=<专用目录>/core.%e.%p（并配 core 目录清理策略）"
+            )
+
+        # --- 定位 core 目录：优先 core_pattern 里的绝对路径，探测常见落点 ---
+        core_dir = ""
+        if core_pattern.startswith("/"):
+            core_dir = core_pattern.rsplit("/", 1)[0]
+        else:
+            for cand in (f"{self.data_dir}/backup/core_pattern",
+                         self.config.get('BACKUP_DIR', '/backup') + "/core_pattern",
+                         "/data/backup/core_pattern"):
+                out, _, rc = self.ssh.execute(f"test -d {cand} && echo yes")
+                if rc == 0 and out.strip() == "yes":
+                    core_dir = cand
+                    break
+        if not core_dir:
+            self.logger.info(
+                "未定位到 core 转储目录（core_pattern 无绝对路径且常见落点不存在），"
+                "跳过 core 清理部署（仅完成现状检查）"
+            )
+            return True
+        self.logger.info(f"core 转储目录: {core_dir}")
+
+        # --- 部署清理脚本 + 立即执行一次 ---
+        guard_path = f"/home/{self.username}/vb_core_guard.sh"
+        script = self._core_guard_script(core_dir)
+        deploy_cmd = (
+            f"cat > {guard_path} <<'GUARD_EOF'\n{script}GUARD_EOF\n"
+            f"chown {self.username}:{self.username} {guard_path} && chmod 700 {guard_path}"
+        )
+        _, err, rc = self.ssh.execute_sudo(deploy_cmd)
+        if rc != 0:
+            self.logger.warning(f"core 防护脚本部署失败: {err}")
+            return False
+        self.ssh.execute_sudo(
+            "su - {} -c 'bash {}'".format(shlex.quote(self.username),
+                                          shlex.quote(guard_path)))
+        self.logger.info("core 防护脚本已部署并立即清理一次")
+
+        # --- crontab（幂等） ---
+        backup_log_path = self.config.get('BACKUP', {}).get(
+            'logDir', f'/home/{self.username}/vbbackup')
+        crontab_log = f"{backup_log_path}/crontab.log"
+        u = self.username
+        stdout, _, _ = self.ssh.execute(f"crontab -u {u} -l 2>/dev/null")
+        if "vb_core_guard.sh" in stdout:
+            self.logger.info("core 防护 crontab 已存在，跳过")
+            return True
+        cron_line = (
+            f"30 1 * * * bash {guard_path} >> {crontab_log} 2>&1"
+        )
+        install_cmd = (
+            f"(crontab -u {u} -l 2>/dev/null; cat <<'CRON_EOF'\n{cron_line}\nCRON_EOF\n) "
+            f"| crontab -u {u} -"
+        )
+        self.ssh.execute(install_cmd)
+        self.logger.info("core 防护 crontab 已添加（每日 01:30，>7天清除+保留最新10个）")
+        return True
+
     def run_precheck(self) -> bool:
         """上传并运行 precheck 脚本，下载产出的检查报告 html 到本地。
 
@@ -654,6 +850,11 @@ WantedBy=multi-user.target
         单机集群都跑。
         """
         self.logger.info("开始运行 precheck 检查...")
+        # v2.0.12：先做数据盘水位检查（backlog #1——装完库只读先 df 再怀疑别的）
+        try:
+            self.check_disk_watermark()
+        except Exception as e:
+            self.logger.warning(f"磁盘水位检查异常（不影响后续）: {e}")
         precheck_pkg = self.config.get('PACKAGE_PRECHECK', '')
 
         # 未配置时自动扫描 packages/ 下的 precheck*.sh
@@ -803,10 +1004,12 @@ WantedBy=multi-user.target
             if node_ip == self.ssh.host:
                 return self.dbuser_ssh.execute(cmd, timeout=300)
             from core.ssh_executor import SSHExecutor, DbUserExecutor
-            # 凭据与工具主连接一致（root 登录=root 密码；堡垒机 ops 登录=ops 密码）
-            _pw = self.ssh.password
-            _user = getattr(self.ssh, "username", "root")
-            _node_ssh = SSHExecutor(host=node_ip, port=self.ssh.port,
+            # 凭据与工具主连接一致（root 登录=root 密码；堡垒机 ops 登录=ops 密码）；
+            # v2.0.12：异步密码下按节点 IP 索引取每机密码，否则新主节点上的
+            # switchover 切回会因主连接密码连不上而静默跳过（用户实报）
+            from utils.node_access import resolve_node_creds
+            _user, _pw, _port = resolve_node_creds(self.config, self.ssh, node_ip)
+            _node_ssh = SSHExecutor(host=node_ip, port=_port,
                                     username=_user, password=_pw, timeout=30)
             if not _node_ssh.connect():
                 self.logger.warning(f"无法连接节点 {node_ip} 执行命令")
@@ -881,6 +1084,7 @@ WantedBy=multi-user.target
             ("配置 OSWatch 监控", self.configure_oswatch, 'oswatch'),
             ("配置 vb_tool", self.configure_vb_tool, 'vbtool'),
             ("配置 DN 日志清理", self.configure_log_cleanup, 'logCleanup'),
+            ("配置 core 洪水防护", self.configure_core_protection, 'coreGuard'),
         ]
 
         for step_name, step_func, flow_key in steps:

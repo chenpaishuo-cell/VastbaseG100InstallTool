@@ -56,11 +56,13 @@ def generate_xml(config: dict, mode: str) -> str:
     # HAS 版本检测（决定 1cm1dn 单节点能否配 cm_server）：
     # __check_cms_config 的"单节点+1 cm_server"豁免（cmscount==1 && nodes==1 → return）
     # 从 HAS 3.5.2 开始加入（3.5.1 源码无此豁免仍报 GAUSS-51236；3.5.2/3.6.1 均实测有）。
-    # 从 PACKAGE_HAS 文件名提取三段版本（如 HAS-G100-3.5.2_6866-...），按补丁号比较。
+    # 2026-10-22 修正：补丁段改为可选——HAS 版本号有两段形态（如 HAS-G100-3.6_7182），
+    # 此前三段强制正则匹配不上 → 3.6 被误判为老 HAS → 1cm1dn XML 丢 cm_server 全套
+    # （客户 2026-10-22 实报）。两段按补丁号 0 处理：3.6 → (3,6,0) ≥ (3,5,2)。
     has_pkg = os.path.basename(str(config.get('PACKAGE_HAS', '')))
-    m = _re.search(r'HAS-G100-(\d+)\.(\d+)\.(\d+)', has_pkg)
+    m = _re.search(r'HAS-G100-(\d+)\.(\d+)(?:\.(\d+))?', has_pkg)
     has_supports_single_cm = bool(m) and (
-        (int(m.group(1)), int(m.group(2)), int(m.group(3))) >= (3, 5, 2)
+        (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)) >= (3, 5, 2)
     )
 
     ips = config.get('CLUSTER_IP', ['127.0.0.1'])

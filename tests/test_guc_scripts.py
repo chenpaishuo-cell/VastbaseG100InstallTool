@@ -60,15 +60,61 @@ def test_singles_have_pg_hba_and_password_effect():
     """single 脚本须含 pg_hba 放行；308/309 须含 password_effect_time。
 
     2215 例外：其参考文档本就无 password_effect_time（v2.0.5 既定设计）。
+    2210 例外：老文档 pg_hba 用 md5（password_encryption_type=0 年代，
+    v2.0.12 修正，sha256 会导致远程登录认证失败）。
     """
     for path in SINGLES:
         name = os.path.basename(path)
         c = _content(path)
-        assert 'host all all 0.0.0.0/0 sha256' in c, f"{name} 缺 pg_hba 放行"
+        if name.startswith('vb_guc_conf_2210'):
+            assert 'host all all 0.0.0.0/0 md5' in c, f"{name} 缺 pg_hba 放行（md5）"
+        else:
+            assert 'host all all 0.0.0.0/0 sha256' in c, f"{name} 缺 pg_hba 放行"
         if name.startswith('vb_guc_conf_2215'):
             continue
         assert 'password_effect_time' in c, \
             f"{name} 缺 password_effect_time（DB 密码不过期）"
+
+
+def test_v2012_std_refresh():
+    """v2.0.12 标准化文档对齐刷新（2026-11-24，12 份官方文档对拍）：
+    - wal_receiver_timeout=10s / max_files_per_process=20000 / 磁盘阈值 99（全族）
+    - keep_sync_window=6：308/309 全变体 + generic（2215 文档无此参数）
+    - 同步提交语义：单机 local、集群 on（按各文档）
+    - 2210_cluster 存在且 gs_guc 形态（2210 文档 0 处 vb_guc）+ md5 放行
+    - WDR：脚本标准化 off（验收 on 由工具 WDR 选项叠加，见 WebUI）
+    """
+    assert len(ALL_SCRIPTS) >= 12, f"应至少 12 套脚本（含 2210_cluster），实际 {len(ALL_SCRIPTS)}"
+    for path in ALL_SCRIPTS:
+        name = os.path.basename(path)
+        c = _content(path)
+        if '_2210' not in name:
+            # 2210 老文档本就无这两个参数；其余族按新文档值
+            assert 'wal_receiver_timeout=10s' in c, f"{name}: wal_receiver_timeout 应为 10s（新文档）"
+            assert 'wal_receiver_timeout=60s' not in c, f"{name}: wal_receiver_timeout=60s 为旧值"
+            assert 'max_files_per_process=20000' in c, f"{name}: max_files_per_process 应为 20000"
+        assert 'datastorage_threshold_value_check=99' in c, f"{name}: 磁盘阈值应为 99"
+        assert 'datastorage_threshold_value_check=95' not in c, f"{name}: 阈值 95 为旧值"
+        assert '"enable_wdr_snapshot=on"' not in c, f"{name}: WDR 脚本层应 off（选项层叠加 on）"
+        if '_2210' in name:
+            assert 'vb_guc set' not in c, f"{name}: 2210 族应为 gs_guc 形态（该年代无 vb_guc）"
+        else:
+            assert '"keep_sync_window=6"' in c or name.startswith('vb_guc_conf_2215'), \
+                f"{name}: 缺 keep_sync_window=6（新文档新增）"
+    # 同步提交语义抽查
+    assert '"synchronous_commit=local"' in _content(os.path.join(CONF_DIR, 'vb_guc_conf_309_single.sh'))
+    assert '"synchronous_commit=local"' in _content(os.path.join(CONF_DIR, 'vb_guc_conf_2215_single.sh'))
+    assert '"synchronous_commit=on"' in _content(os.path.join(CONF_DIR, 'vb_guc_conf_308_cluster.sh'))
+    assert '"synchronous_commit=on"' in _content(os.path.join(CONF_DIR, 'vb_guc_conf_309_cluster.sh'))
+    # 集群 has_agent 步骤（308/309 集群形态；2215/2210 文档无）
+    for fn in ('vb_guc_conf_308_cluster.sh', 'vb_guc_conf_309_cluster.sh',
+               'vb_guc_conf_308_2cm2dn.sh', 'vb_guc_conf_309_2cm2dn.sh'):
+        assert 'dn_net_isolation_timeout=2' in _content(os.path.join(CONF_DIR, fn)), \
+            f"{fn}: 缺 has_agent 网络隔离超时（官方集群文档装后步骤）"
+    # 2210_cluster 专查
+    c2210c = _content(os.path.join(CONF_DIR, 'vb_guc_conf_2210_cluster.sh'))
+    assert 'gs_guc set -N all -I all -c' in c2210c
+    assert 'host all all 0.0.0.0/0 md5' in c2210c
 
 
 def test_password_effect_time_not_zero():

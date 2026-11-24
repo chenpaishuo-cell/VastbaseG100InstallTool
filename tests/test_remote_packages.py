@@ -165,3 +165,24 @@ def test_stage_remote_packages_cp_failure_fails():
     inst.ssh.execute_sudo.return_value = ("", "Read-only file system", 1)
     assert inst._stage_remote_packages(need_has=False) is False
     assert inst.logger.error.called
+
+
+def test_precleanup_excludes_has_source_in_1dn():
+    """2026-11-24 实测 bug：1dn 模式预清理把机内所有 HAS 包删光（含后续要用的）。
+    修复后排除名单始终含配置的 HAS 源——1dn 本就不解压 HAS，无 glob 冲突。"""
+    from stages.install import Installer
+    inst = _make_installer()
+    inst.ssh = MagicMock()
+    inst.ssh.execute_sudo.return_value = ("", "", 0)   # 预清理 find + 后续解压步骤
+    inst.cmd = MagicMock()
+    inst.cm_count = 0                       # 1dn：need_has=False
+    inst.remote_packages = True             # 走机内包预清理分支
+    inst._packages_already_extracted = MagicMock(return_value=False)
+    inst._stage_remote_packages = MagicMock(return_value=True)
+    inst.file_transfer = MagicMock()
+    assert inst.extract_packages() is True
+    find_cmds = [c[0][0] for c in inst.ssh.execute_sudo.call_args_list
+                 if "find" in c[0][0] and "HAS-G100" in c[0][0]]
+    assert find_cmds, "预清理 find 命令应执行"
+    # 排除名单须含 HAS 源（即使本安装不用 HAS）
+    assert any("! -name HAS-G100-test.tar.gz" in c for c in find_cmds), find_cmds

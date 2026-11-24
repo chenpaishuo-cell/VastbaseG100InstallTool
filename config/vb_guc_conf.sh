@@ -16,12 +16,12 @@ PGDATA=$(detect_pgdata)
 cp "${PGDATA}/postgresql.conf" "${PGDATA}/postgresql.conf.$(date +"%Y%m%d")"
 
 # 集群 CM 参数（单机无 cm_server 会跳过，不影响）
-cm_ctl set --param --server -k "datastorage_threshold_value_check=95" 2>/dev/null || true
+cm_ctl set --param --server -k "datastorage_threshold_value_check=99" 2>/dev/null || true
 
 function SecureAccess(){
     vb_guc set -I all -N all -c "listen_addresses = '*'"
     vb_guc set -I all -N all -c "password_force_alter=off"
-    vb_guc set -I all -N all -c "vastbase_login_info=false"
+    vb_guc set -I all -N all -c "vastbase_login_info=off"
     vb_guc set -I all -N all -c "session_timeout='30min'"
     vb_guc set -I all -N all -c "password_effect_time=36500"
     # 放行远程连接（pg_hba）：允许任意 IP 以 sha256 连接
@@ -42,8 +42,9 @@ function replicationAndSlots(){
     vb_guc set -I all -N all -c "wal_keep_segments=128"
     vb_guc set -I all -N all -c "max_wal_senders=8"
     vb_guc set -I all -N all -c "most_available_sync=on"
+vb_guc set -I all -N all -c "keep_sync_window=6"
     vb_guc set -I all -N all -c "catchup2normal_wait_time=0"
-    vb_guc set -I all -N all -c "wal_receiver_timeout=60s"
+    vb_guc set -I all -N all -c "wal_receiver_timeout=10s"
     vb_guc set -I all -N all -c "sync_config_strategy=none_node"
     vb_guc set -I all -N all -c "wal_sender_timeout=10s"
     vb_guc set -I all -N all -c "synchronous_commit=on"
@@ -51,7 +52,8 @@ function replicationAndSlots(){
     vb_guc set -N all -I all -c "enable_slot_log=on"
     vb_guc set -I all -N all -c "recovery_max_workers=1"
     vb_guc set -I all -N all -c "recovery_show_time_stats=on"
-    vb_guc set -I all -N all -c "hot_standby_lock_redo_opt=on"
+vb_guc set -I all -N all -c "recovery_optimization_mask='0,0,0,0,0,0,0,0'"
+    vb_guc set -I all -N all -c "hot_standby_lock_redo_opt=off"
 }
 
 function dbLog(){
@@ -80,7 +82,7 @@ function perfStats(){
     vb_guc set -I all -N all -c "enable_instr_cpu_timer=on"
     vb_guc set -I all -N all -c "enable_stmt_track=on"
     vb_guc set -I all -N all -c "enable_resource_track=on"
-    vb_guc set -I all -N all -c "enable_wdr_snapshot=on"
+    vb_guc set -I all -N all -c "enable_wdr_snapshot=off"
     vb_guc set -I all -N all -c "enable_auto_clean_unique_sql=on"
     vb_guc set -I all -N all -c "instr_unique_sql_count=200000"
     vb_guc set -I all -N all -c "track_stmt_stat_level='off,L1'"
@@ -106,7 +108,7 @@ function otherKeyParams(){
     vb_guc set -I all -N all -c "standby_shared_buffers_fraction=1"
     vb_guc set -I all -N all -c "checkpoint_segments=128"
     vb_guc set -I all -N all -c "checkpoint_completion_target=0.9"
-    vb_guc set -I all -N all -c "max_files_per_process=100000"
+    vb_guc set -I all -N all -c "max_files_per_process=20000"
     vb_guc set -I all -N all -c "lc_messages='en_US.UTF-8'"
     vb_guc set -I all -N all -c "lc_monetary='en_US.UTF-8'"
     vb_guc set -I all -N all -c "lc_numeric='en_US.UTF-8'"
@@ -115,7 +117,10 @@ function otherKeyParams(){
     vb_guc set -N all -I all -c "enable_mergejoin=on"
     vb_guc set -N all -I all -c "enable_nestloop=off"
     vb_guc set -I all -N all -c "enable_pbe_optimization=off"
+vb_guc set -I all -N all -c "qrw_inlist2join_optmode=disable"
+vb_guc set -I all -N all -c "enable_hashsaop=on"
     vb_guc set -I all -N all -c "enable_asp=on"
+vb_guc set -I all -N all -c "asp_retention_days=7"
     vb_guc set -I all -N all -c "enable_alarm=off"
     vb_guc set -I all -N all -c "enable_codegen=off"
     vb_guc set -I all -N all -c "update_lockwait_timeout=5min"

@@ -20,51 +20,169 @@ from stages.configure_backup import ConfigureBackup
 from utils.logger import get_logger, get_tool_logger
 
 
-def collect_failed_logs(ssh, config, project_root, config_path=None):
-    """安装失败时收集远程 OM 日志并下载到本地"""
-    logger = get_logger()
-    tool_logger = get_tool_logger()  # 工具层错误（日志收集/网络传输）单独记 tool.log
-    data_dir = config.get('DATA_DIR', '/data')
-    soft_site = config.get('SOFT_SITE', '/data/soft')
-    timestamp = int(time.time())
-    remote_archive = f"/tmp/install_logs_{timestamp}.tar.gz"
+def _snapshot_and_pack_script(config, stage, archive, full=True):
+    """构造单节点日志/现场收集脚本（v2.0.12，backlog #0 范围扩大）。
 
-    xml_path = f"{soft_site}/vastbase-installer/cluster_config.xml"
+    输出落文件再打包，一次 SSH 跑完，覆盖排障常见盲区：
+    - 系统层尾部：df/free/dmesg tail-200/messages tail-500（磁盘满/OOM 类
+      排障关键——实测磁盘 99% 会伪装成 GAUSS-51615，df 在包里当场定性）
+    - 进程/端口现场：ps（vasthome/cm/has/gaussdb）、ss -lntp
+    - 集群状态：cm_ctl query -Cvd（dbuser 环境下执行）
+    - crontab：root 与安装用户各一份
+    - 备份现场（仅主节点 full）：vb_probackup show / show-config 输出
+    - 配置快照：postgresql.conf / pg_hba.conf / vb_guc_conf.sh（随 tar 提权打包）
+    - 备份日志目录 vbbackup/、precheck 报告 *.html（仅主节点）
+    - pg_log 体积控制：vblogs 整包排除 pg_log，仅另拷最近 20 个日志文件
+    """
+    u = config.get('USERNAME', 'vastbase')
+    data_dir = config.get('DATA_DIR', '/data')
+    pgdata = f"{data_dir}/vastdata"
+    soft_site = config.get('SOFT_SITE', f"{data_dir}/soft")
+    tool_site = config.get('TOOL_SITE', f"/home/{u}/tool")
+    backup_dir = config.get('BACKUP_DIR', '/backup')
+    backup_inst = config.get('BACKUP', {}).get('instance', 'BACKUP')
+    home_u = f"/home/{u}"
+
+    lines = [
+        f"mkdir -p {stage}",
+        # --- 系统层快照 ---
+        f"df -h > {stage}/df_h.txt 2>&1",
+        f"free -m > {stage}/free_m.txt 2>&1",
+        f"dmesg 2>/dev/null | tail -200 > {stage}/dmesg_tail200.txt",
+        f"(tail -n 500 /var/log/messages 2>/dev/null || journalctl --no-pager -n 500 2>/dev/null) > {stage}/syslog_tail500.txt",
+        # --- 进程/端口现场 ---
+        f"ps -ef | grep -E 'vasthome|cm_server|cm_agent|has_server|has_agent|gaussdb' | grep -v grep > {stage}/ps_vb.txt 2>&1",
+        f"(ss -lntp 2>/dev/null || netstat -lntp 2>/dev/null) > {stage}/port_listen.txt 2>&1",
+        # --- 集群状态 ---
+        f"su - {u} -c 'source ~/.Vastbase 2>/dev/null; command -v cm_ctl >/dev/null 2>&1 && cm_ctl query -Cvd' > {stage}/cm_ctl_query.txt 2>&1",
+        # --- crontab 现场 ---
+        f"crontab -l > {stage}/crontab_root.txt 2>&1",
+        f"crontab -l -u {u} > {stage}/crontab_{u}.txt 2>&1",
+    ]
+    if full:
+        lines += [
+            # --- 备份现场（命令输出落文件） ---
+            f"su - {u} -c 'source ~/.Vastbase 2>/dev/null; command -v vb_probackup >/dev/null 2>&1 && vb_probackup show -B {backup_dir}' > {stage}/vb_probackup_show.txt 2>&1",
+            f"su - {u} -c 'source ~/.Vastbase 2>/dev/null; command -v vb_probackup >/dev/null 2>&1 && vb_probackup show-config -B {backup_dir} --instance={backup_inst}' > {stage}/vb_probackup_showconfig.txt 2>&1",
+        ]
+    # --- pg_log 体积控制：只另拷最近 20 个（vblogs 整包排除 pg_log/dn*） ---
+    lines += [
+        f"mkdir -p {stage}/recent_pg_log",
+        f"ls -t {data_dir}/vblogs/vastbase/pg_log/dn*/postgresql* 2>/dev/null | head -20 | xargs -r cp -t {stage}/recent_pg_log/ 2>/dev/null",
+    ]
+    members = [
+        f"{data_dir}/vblogs",
+        f"{soft_site}/install.log",
+        f"{soft_site}/*.log",
+        f"{soft_site}/vastbase-installer/cluster_config.xml",
+        # --- 配置快照（参数排障第一现场，700 目录 root 视角 tar 可读） ---
+        f"{pgdata}/postgresql.conf",
+        f"{pgdata}/pg_hba.conf",
+        f"{home_u}/vb_guc_conf.sh",
+        # --- 失败节点排查关键：OM 本地执行日志 ---
+        f"{tool_site}/script/gs_local.log",
+        stage,
+    ]
+    if full:
+        members += [
+            # --- 备份日志目录 / precheck 报告 ---
+            f"{home_u}/vbbackup",
+            f"{home_u}/*.html",
+        ]
+    lines.append(
+        f"tar -czf {archive} --ignore-failed-read --exclude='*pg_log/dn*' "
+        + " ".join(f"'{m}'" for m in members)
+        + " 2>/dev/null || true"
+    )
+    return "\n".join(lines) + "\n"
+
+
+def _collect_node_logs(node_ssh, config, archive_base, full=True):
+    """在单节点执行收集脚本并下载归档，返回本地路径（失败返回 None）。"""
+    logger = get_logger()
+    tool_logger = get_tool_logger()
+    timestamp = int(time.time())
+    stage = f"/tmp/install_snapshot_{timestamp}" + ("" if full else "_light")
+    remote_archive = f"/tmp/{archive_base}.tar.gz"
+    label = "主节点（全量）" if full else "节点（轻量）"
+
+    node_ssh.execute_sudo(_snapshot_and_pack_script(config, stage, remote_archive, full=full),
+                          timeout=300)
+
+    stdout, _, code = node_ssh.execute(f"stat -c %s {remote_archive} 2>/dev/null || echo 0")
+    if stdout.strip() == "0" or code != 0:
+        logger.warning(f"远程日志打包失败或为空 [{label} {node_ssh.host}]")
+        tool_logger.error(f"远程日志打包失败或为空（工具层：远程 SSH/tar 执行异常）[{node_ssh.host}]")
+        return None
+
+    local_dir = str(Path(config.get('_PROJECT_ROOT', '.')) / 'logs')
+    Path(local_dir).mkdir(parents=True, exist_ok=True)
+    local_archive = os.path.join(local_dir, f'{archive_base}.tar.gz')
+
+    _, stderr, code = node_ssh.download_file(remote_archive, local_archive)
+    if code != 0:
+        logger.error(f"日志下载失败 [{node_ssh.host}]: {stderr}")
+        tool_logger.error(f"日志下载失败（工具层：SFTP 传输异常）[{node_ssh.host}]: {stderr}")
+        return None
+
+    node_ssh.execute(f"rm -rf {remote_archive} {stage}")
+    logger.info(f"安装日志已打包 [{label} {node_ssh.host}]: {local_archive}")
+    return local_archive
+
+
+def collect_failed_logs(ssh, config, project_root, config_path=None):
+    """安装失败/完成时收集远程日志并下载到本地（v2.0.12 范围扩大，backlog #0）。
+
+    主节点：全量归档（vblogs + 配置快照 + 备份现场 + precheck + 集群/系统快照）。
+    其余节点：轻量归档（本节点 vblogs + gs_local.log + 快照），逐台下载——
+    集群失败节点信息此前只能靠主日志转述，现在每台都有第一现场。
+    本地侧：本次 JSON 配置 + install.log/tool.log 快照入 logs/，整目录可发支持。
+    """
+    from utils.node_access import resolve_node_creds
+    from core.ssh_executor import SSHExecutor
+
+    logger = get_logger()
+    timestamp = int(time.time())
 
     logger.info("正在收集远程安装日志...")
-    ssh.execute(
-        f"cd / && tar -czf {remote_archive} --ignore-failed-read "
-        f"{data_dir}/vblogs {soft_site}/install.log {soft_site}/*.log {xml_path} "
-        f"2>/dev/null || true",
-        timeout=120
-    )
+    local_archive = _collect_node_logs(ssh, config, f"install_logs_{timestamp}", full=True)
+    if local_archive:
+        print(f"__LOG_ARCHIVE__:{local_archive}", flush=True)
 
-    # 将本次任务的 JSON 配置也追加到归档
-    if config_path and os.path.isfile(config_path):
-        local_dir = str(Path(project_root) / 'logs')
-        Path(local_dir).mkdir(parents=True, exist_ok=True)
-        local_config = os.path.join(local_dir, f'install_config_{timestamp}.json')
-        shutil.copy2(config_path, local_config)
-
-    stdout, _, code = ssh.execute(f"stat -c %s {remote_archive} 2>/dev/null || echo 0")
-    if stdout.strip() == "0" or code != 0:
-        logger.warning("远程日志打包失败或为空")
-        tool_logger.error("远程日志打包失败或为空（工具层：远程 SSH/tar 执行异常）")
-        return
-
+    # 本次任务的 JSON 配置快照
     local_dir = str(Path(project_root) / 'logs')
     Path(local_dir).mkdir(parents=True, exist_ok=True)
-    local_archive = os.path.join(local_dir, f'install_logs_{timestamp}.tar.gz')
+    if config_path and os.path.isfile(config_path):
+        shutil.copy2(config_path, os.path.join(local_dir, f'install_config_{timestamp}.json'))
 
-    _, stderr, code = ssh.download_file(remote_archive, local_archive)
-    if code != 0:
-        logger.error(f"日志下载失败: {stderr}")
-        tool_logger.error(f"日志下载失败（工具层：SFTP 传输异常）: {stderr}")
-        return
+    # 工具侧本地日志快照（与归档同目录，整目录发支持即可）
+    for src, dst in (('install.log', f'install_{timestamp}.log'),
+                     ('tool.log', f'tool_{timestamp}.log')):
+        src_path = os.path.join(local_dir, src)
+        if os.path.isfile(src_path):
+            shutil.copy2(src_path, os.path.join(local_dir, dst))
 
-    ssh.execute(f"rm -f {remote_archive}")
-    logger.info(f"安装日志已打包: {local_archive}")
-    print(f"__LOG_ARCHIVE__:{local_archive}", flush=True)
+    # 其余节点轻量收集（集群多节点；连接失败仅告警不中断）
+    cluster_ips = config.get('CLUSTER_IP', [])
+    if isinstance(cluster_ips, str):
+        cluster_ips = [cluster_ips]
+    for ip in cluster_ips:
+        try:
+            ssh_user, ssh_pw, node_port = resolve_node_creds(config, ssh, ip)
+            if ip == ssh.host and int(node_port) == int(ssh.port):
+                continue  # 主节点已全量收集
+            node_ssh = SSHExecutor(host=ip, port=node_port,
+                                   username=ssh_user, password=ssh_pw)
+            if not node_ssh.connect():
+                logger.warning(f"节点日志收集跳过（SSH 连接失败）: {ip}")
+                continue
+            try:
+                _collect_node_logs(node_ssh, config,
+                                   f"install_logs_{ip}_{timestamp}", full=False)
+            finally:
+                node_ssh.disconnect()
+        except Exception as e:
+            logger.warning(f"节点日志收集异常 [{ip}]: {e}")
 
 
 def load_config(config_path: str) -> dict:
@@ -212,7 +330,14 @@ def main():
         else:
             config['GUC_CONF'] = 'config/vb_guc_conf.sh'
             logger.warning(f"无法按包名自动匹配标准化脚本（{_pkg}），回退通用脚本")
-    
+
+    # v2.0.12：数据库包 × HAS 包已知雷配对警示（backlog #3；WebUI 链路在
+    # 任务日志置顶推送同内容）
+    from utils.combo_warnings import combo_warnings
+    for _warn in combo_warnings(config.get('PACKAGE_NORMAL', ''),
+                                config.get('PACKAGE_HAS', '')):
+        logger.warning("⚠ 已知风险配对: " + _warn)
+
     logger.info("=" * 60)
     logger.info("配置加载成功")
     logger.info("=" * 60)

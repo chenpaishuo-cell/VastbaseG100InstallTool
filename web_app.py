@@ -315,6 +315,10 @@ def build_runtime_config(save_uploads: bool = True):
             "SOFT_SITE": request.form.get("softSite", f"{data_dir}/soft").strip(),
             "HAS_SITE": request.form.get("hasSite", f"/home/{username}/has").strip(),
             "GUC_CONF": request.form.get("gucConf", base.get("GUC_CONF", "config/vb_guc_conf.sh")).strip() or base.get("GUC_CONF", "config/vb_guc_conf.sh"),
+            # v2.0.12：WDR 性能快照——标准化脚本基线 off（官方文档[高危]提示
+            # 磁盘膨胀/内存耗尽），验收需要开启：主页选项默认勾选=on，
+            # 装后在标准化参数之上叠加（post_install 读 WDR_SNAPSHOT）
+            "WDR_SNAPSHOT": "1" if bool_value("wdrSnapshot") else "0",
             "DATA_DIR": data_dir,
             "BACKUP_DIR": request.form.get("backupDir", "/backup").strip() or "/backup",
             "IF_CHROND": "1" if bool_value("localClock") else "0",
@@ -386,6 +390,14 @@ def build_runtime_config(save_uploads: bool = True):
             config["REMOTE_PACKAGE_HAS"] = remote_has
             config["PACKAGE_HAS"] = remote_has
 
+    # v2.0.12：数据库包 × HAS 包已知雷配对警示（backlog #3，2026-10-22 实测
+    # 32736+7182 DN crash-loop）。存入配置，任务启动时推送醒目告警到任务日志。
+    from utils.combo_warnings import combo_warnings
+    _combo_warn = combo_warnings(
+        config.get("PACKAGE_NORMAL", ""), config.get("PACKAGE_HAS", ""))
+    if _combo_warn:
+        config["_KNOWN_COMBO_WARNINGS"] = _combo_warn
+
     # 标准化脚本自动匹配（2026-09-17）：gucConf 为 auto/空 时按安装包版本+模式选。
     # 2.2.19 按 build 阈值（<=29407=PSU0~4=308 系，>29407=309 系）；
     # 2cm2dn 模式优先专属变体（2215/309）。见 utils/guc_match.py。
@@ -421,6 +433,10 @@ def run_install_job(job_id, config, skip_flags):
         enqueue(job_id, "[WebUI] 获得并发槽位，开始执行...\n")
         with jobs_lock:
             jobs[job_id]["status"] = "running"
+
+        # v2.0.12：已知雷配对醒目告警（32736+7182 crash-loop 等），置顶任务日志
+        for _warn in config.get("_KNOWN_COMBO_WARNINGS", []) or []:
+            enqueue(job_id, f"\n[WebUI] ⚠⚠⚠ 已知风险配对警示 ⚠⚠⚠\n{_warn}\n\n")
 
         RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
         config_file = RUNTIME_DIR / f"{job_id}.json"

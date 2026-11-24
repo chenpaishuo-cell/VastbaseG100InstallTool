@@ -194,6 +194,9 @@
               <label><input type="checkbox" name="flowPostinstall" id="flowPostinstall" value="1" checked>安装后处理</label>
               <div class="sub-flow" id="postFlow">
                 <label><input type="checkbox" name="postStandardParams" value="1" checked>刷入标准化参数</label>
+                <div class="sub-flow">
+                  <label><input type="checkbox" name="wdrSnapshot" value="1" checked>启用 WDR 性能快照（enable_wdr_snapshot，默认勾选满足验收；标准化基线为 off，勾选后装后叠加 on，注意长期运行的磁盘占用）</label>
+                </div>
                 <label><input type="checkbox" name="postStatsDir" value="1" checked>配置统计数据目录</label>
                 <label><input type="checkbox" name="postOswatch" value="1" checked>部署 OSWatcher</label>
                 <label><input type="checkbox" name="postVbtool" value="1" checked>配置 vb_tool 运维工具</label>
