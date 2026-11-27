@@ -598,6 +598,30 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
         else:
             self.logger.info("chronyd 服务已启动")
 
+        # v2.0.13：客户端等待时间收敛。大偏移（实测 4871s）时 chrony 需数个
+        # 轮询周期（实测 ~4.5 分钟）才选中源并步进；不等就跑 gs_preinstall
+        # 会在 A12 Time consistency 检查处 Abnormal（GAUSS-52400）。
+        # 等待 Leap=Normal 且 Stratum>0，超时只告警不中止（由 gs_checkos 兜底）。
+        if ntp_server_ip and not is_server:
+            import time as _time
+            self.logger.info("等待 NTP 时间收敛（每 15s 探测，最多 20 次）...")
+            for attempt in range(1, 21):
+                _time.sleep(15)
+                out, _, _ = self.ssh.execute(
+                    "chronyc tracking 2>/dev/null | "
+                    "awk '/Leap status/{print $NF} /Stratum/{print $NF}'")
+                # tracking 中 Stratum 行在前、Leap status 行在后，awk 输出
+                # 顺序即 ["11", "Normal"]——按成员判断，勿按位置（字段序坑）
+                fields = (out or "").split()
+                if len(fields) >= 2 and "Normal" in fields \
+                        and any(f != "0" for f in fields):
+                    self.logger.info(
+                        f"NTP 时间已收敛（第 {attempt} 次探测: {fields}）")
+                    return True
+            self.logger.warning(
+                "NTP 时间收敛超时（5 分钟），继续安装；"
+                "若 gs_preinstall 报 A12 Abnormal 请人工检查 chronyc sources")
+
         return True
 
     def check_locale(self) -> bool:

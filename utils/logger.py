@@ -68,10 +68,33 @@ class Logger:
             pass
 
     @staticmethod
-    def _default_log_path() -> str:
-        d = os.path.join(os.getcwd(), 'logs')
-        os.makedirs(d, exist_ok=True)
-        return os.path.join(d, 'install.log')
+    def _app_base_dir() -> str:
+        """日志/产物锚定目录：打包 exe 取 exe 所在目录，源码运行取工程根。
+
+        v2.0.13：不再跟 os.getcwd() 走——管理员身份启动 exe 时 CWD=
+        C:\\Windows\\system32，相对路径 logs 落进系统目录被拒（WinError 5），
+        且 _default_log_path 的 makedirs 原在 __init__ 的 try 之外，
+        PermissionError 直接炸穿到请求层（web_app /api/connect 500）。
+        """
+        if getattr(sys, 'frozen', False):
+            return os.path.dirname(os.path.abspath(sys.executable))
+        return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    @classmethod
+    def _default_log_dir(cls) -> str:
+        d = os.path.join(cls._app_base_dir(), 'logs')
+        try:
+            os.makedirs(d, exist_ok=True)
+        except OSError:
+            # 基目录不可写（只读介质/权限策略）→ 退到用户临时目录，绝不上抛
+            import tempfile
+            d = os.path.join(tempfile.gettempdir(), 'vb_install_logs')
+            os.makedirs(d, exist_ok=True)
+        return d
+
+    @classmethod
+    def _default_log_path(cls) -> str:
+        return os.path.join(cls._default_log_dir(), 'install.log')
     
     def debug(self, msg: str) -> None:
         """记录 DEBUG 级别日志"""
@@ -144,6 +167,7 @@ def get_tool_logger(level: str = "INFO") -> Logger:
     """
     global _tool_logger
     if _tool_logger is None:
-        tool_log_path = os.path.join(os.getcwd(), 'logs', 'tool.log')
+        # v2.0.13：同 _default_log_path，锚定程序目录不跟 CWD（提权启动坑）
+        tool_log_path = os.path.join(Logger._default_log_dir(), 'tool.log')
         _tool_logger = Logger(name="auto-install-tool", level=level, log_file=tool_log_path)
     return _tool_logger

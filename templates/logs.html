@@ -17,6 +17,7 @@
       <div class="flex items-center gap-2.5">
         <a class="ghost link-button inline-flex min-h-[38px] items-center justify-center rounded-md border border-line bg-white px-3.5 py-2 font-bold text-ink" href="/">返回配置</a>
         <a id="downloadBtn" class="primary link-button hidden inline-flex min-h-[38px] items-center justify-center rounded-md bg-brand px-3.5 py-2 font-bold text-white no-underline" href="#">下载安装日志</a>
+        <a id="reportBtn" class="primary link-button hidden inline-flex min-h-[38px] items-center justify-center rounded-md bg-brand px-3.5 py-2 font-bold text-white no-underline" href="#">下载安装报告</a>
       </div>
     </header>
     <section class="terminal-wrap overflow-hidden rounded-lg border border-slate-800 bg-[#0e1520] shadow-panel">
@@ -50,6 +51,18 @@
         btn.classList.remove("hidden");
         const a = document.createElement("a");
         a.href = data.logArchive;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+
+      // v2.0.13：HTML 安装报告（成功/失败均生成），与日志同款自动触发下载
+      if (data.installReport) {
+        const btn = document.getElementById("reportBtn");
+        btn.href = data.installReport;
+        btn.classList.remove("hidden");
+        const a = document.createElement("a");
+        a.href = data.installReport;
         document.body.appendChild(a);
         a.click();
         a.remove();

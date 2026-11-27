@@ -196,6 +196,7 @@
                 <label><input type="checkbox" name="postStandardParams" value="1" checked>刷入标准化参数</label>
                 <div class="sub-flow">
                   <label><input type="checkbox" name="wdrSnapshot" value="1" checked>启用 WDR 性能快照（enable_wdr_snapshot，默认勾选满足验收；标准化基线为 off，勾选后装后叠加 on，注意长期运行的磁盘占用）</label>
+                  <label><input type="checkbox" name="vbToolAwr" value="1" checked>启用 vb_tool AWR 采样（WDR 关闭时由 vb_tool awr 定时采样提供性能数据，默认保留 8 天；需部署 vb_tool，默认勾选）</label>
                 </div>
                 <label><input type="checkbox" name="postStatsDir" value="1" checked>配置统计数据目录</label>
                 <label><input type="checkbox" name="postOswatch" value="1" checked>部署 OSWatcher</label>
@@ -253,6 +254,20 @@
     <a class="text-brand hover:underline font-semibold" href="/docs/readme">使用说明</a>
   </footer>
   {% endif %}
+
+  <!-- v2.0.13：版本更新公告窗（/api/whats-new + localStorage 按版本去重；
+       勾选「下次不再显示」关闭时才写入已读标记，未勾选则每次启动都提示） -->
+  <div id="whatsNewModal" style="position:fixed;inset:0;z-index:50;background:rgba(15,23,42,.55);display:none;align-items:center;justify-content:center;padding:16px;">
+    <div class="rounded-lg border border-line bg-white p-4" style="max-width:560px;width:100%;max-height:80vh;overflow:auto;">
+      <h3 class="mb-1 text-base font-bold" id="whatsNewTitle">更新内容</h3>
+      <p class="text-muted" id="whatsNewDate" style="font-size:12px;margin:0 0 12px 0;"></p>
+      <div id="whatsNewItems" style="margin:0 0 16px 0;line-height:1.8;font-size:14px;"></div>
+      <label style="display:flex;align-items:center;gap:6px;font-size:13px;margin-bottom:12px;cursor:pointer;">
+        <input type="checkbox" id="whatsNewDontShow"> 下次不再显示此版本
+      </label>
+      <button type="button" id="whatsNewClose" class="rounded-md bg-brand px-3.5 py-2 font-bold text-white" style="border:0;cursor:pointer;">知道了</button>
+    </div>
+  </div>
 
   <script>
     window.BASE_CONFIG = {{ base_config | tojson }};

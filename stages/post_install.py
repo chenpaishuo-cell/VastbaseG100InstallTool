@@ -512,6 +512,36 @@ WantedBy=multi-user.target
         self.logger.info(f"systemd 服务已配置: {service_file}")
         return True
 
+    @staticmethod
+    def _oswatch_guard_script(oswbb_home: str) -> str:
+        """生成工具托管版 OSWatcher 看护脚本（v2.0.13）。
+
+        背景（2026-11-26 客户现场）：厂商 oswbb 包内 checkOSWatch.sh 存在批次
+        差异——有的用 checkPath 变量（sed 可修），有的直接硬编码 `cd /backup/oswbb`
+        （sed 修不到），现场报 cd/kill/mv/nohup 四连错。定案不再修补厂商脚本，
+        整体重写为本工具托管版：部署路径烤入、cd 失败即退出、kill 空参防护
+        （xargs -r）、archive 不存在不 mv、启动输出留痕。
+        crontab 每 5 分钟调用本脚本，进程在则直接退出，不在则拉起。
+        """
+        return (
+            "#!/bin/sh\n"
+            "# Vastbase Auto Install 工具托管版 OSWatcher 看护脚本 (v2.0.13)\n"
+            "# 由安装工具生成，勿手工修改；厂商包内同名脚本已被本文件整体覆盖。\n"
+            f"checkPath={oswbb_home}\n"
+            "currentTime=`date \"+%F_%H%M%S\"`\n"
+            "ops=`ps -ef|grep OSWatcher|grep -v grep|wc -l`\n"
+            "if [ \"$ops\" -gt 1 ]; then\n"
+            "    echo 'OSWatcher is running'\n"
+            "    exit 0\n"
+            "fi\n"
+            "cd \"$checkPath\" || exit 1\n"
+            "ps -ef|grep -i OSWatch|grep -v grep|grep -v 'checkOSWatch.sh'"
+            "|awk '{print $2}'|xargs -r kill -9\n"
+            "rm -rf locks\n"
+            "[ -d archive ] && mv archive archive_bak.$currentTime\n"
+            "nohup ./startOSWbb.sh 10 720 gzip > startOSWbb.sh.out 2>&1 &\n"
+        )
+
     def configure_oswatch(self) -> bool:
         """部署 OSWatch 并配置 crontab 自拉起"""
         self.logger.info("开始配置 OSWatch...")
@@ -519,6 +549,7 @@ WantedBy=multi-user.target
         oswbb_home = f"{self.backup_dir}/oswbb"
 
         # 上传并解压 oswbb 包
+        osw_deployed = False
         if oswbb_pkg:
             if self.file_transfer.check_local_file(oswbb_pkg):
                 self.logger.info(f"上传 OSWatch 包: {oswbb_pkg}")
@@ -526,16 +557,32 @@ WantedBy=multi-user.target
                 if not success:
                     self.logger.warning(f"OSWatch 包上传失败: {msg}")
                 else:
+                    osw_deployed = True
                     parent = self.backup_dir
+                    # v2.0.13：删旧目录前先杀残留 OSWatcher 进程——旧进程 cwd
+                    # 指向即将 rm 的目录（数据写进虚空），且其存在让 guard 的
+                    # ps 计数误判"已运行"、新目录永远没有活进程
+                    # （第七跑实测：进程在跑但 archive 0 文件）
+                    self.ssh.execute_sudo(
+                        "pkill -f OSWatcher.sh 2>/dev/null; "
+                        "pkill -f OSWatcherFM.sh 2>/dev/null; sleep 2; "
+                        "pkill -9 -f OSWatcher.sh 2>/dev/null; "
+                        "pkill -9 -f OSWatcherFM.sh 2>/dev/null; true"
+                    )
                     self.ssh.execute_sudo(f"rm -rf {oswbb_home}")
                     self.ssh.execute_sudo(f"mkdir -p {parent} && tar xf {oswbb_home}.tar -C {parent}")
                     self.ssh.execute_sudo(f"rm -f {oswbb_home}.tar")
                     self.ssh.execute_sudo(f"chmod +x {oswbb_home}/scripts/checkOSWatch.sh {oswbb_home}/startOSWbb.sh")
-                    # 修改 checkOSWatch.sh 中的 checkPath 为实际部署路径
-                    self.ssh.execute_sudo(
-                        f"sed -i 's|^checkPath=.*|checkPath={oswbb_home}|' "
-                        f"{oswbb_home}/scripts/checkOSWatch.sh"
+                    # v2.0.13：整体重写 checkOSWatch.sh 为工具托管版（弃 sed 修补）。
+                    # 厂商包存在硬编码 cd /backup/oswbb 的批次（2026-11-26 客户现场），
+                    # sed 只替换 checkPath= 行修不到硬编码路径；重写后部署路径烤入。
+                    guard = self._oswatch_guard_script(oswbb_home)
+                    cmd = (
+                        f"cat > {oswbb_home}/scripts/checkOSWatch.sh << 'VB_EOF'\n"
+                        f"{guard}VB_EOF"
                     )
+                    self.ssh.execute_sudo(cmd)
+                    self.ssh.execute_sudo(f"chmod +x {oswbb_home}/scripts/checkOSWatch.sh")
                     self.ssh.execute_sudo(f"chown -R {self.username}:{self.username} {oswbb_home}")
 
                     # 集群模式：生成 private.net（节点网络监控）
@@ -581,6 +628,37 @@ WantedBy=multi-user.target
             self.logger.info("OSWatch crontab 已添加")
         else:
             self.logger.info("OSWatch crontab 已存在")
+
+        # v2.0.13：部署即拉起一次（不等 crontab 的 5 分钟周期），并验证进程在跑。
+        # 此前装完要等最长 5 分钟监控才启动，且脚本路径错误要到下个周期才暴露。
+        if osw_deployed:
+            self.logger.info("OSWatcher 首次拉起...")
+            import time as _time
+            out, err, _ = self.dbuser_ssh.execute(
+                f"sh {oswbb_home}/scripts/checkOSWatch.sh", timeout=90
+            )
+            running = False
+            for attempt in range(4):  # nohup 起进程有秒级延迟，轮询验证
+                _time.sleep(5)
+                ps_out, _, _ = self.ssh.execute(
+                    "ps -ef | grep OSWatcher | grep -v grep | wc -l"
+                )
+                try:
+                    if int((ps_out or "0").strip()) > 1:
+                        running = True
+                        break
+                except ValueError:
+                    pass
+                self.logger.info(
+                    "OSWatcher 进程未就绪，5秒后重试({}/4)...".format(attempt + 1)
+                )
+            if running:
+                self.logger.info("OSWatcher 已启动并通过进程验证（ps 计数>1）")
+            else:
+                self.logger.warning(
+                    "OSWatcher 进程验证未通过；现场排查："
+                    "sh {0}/scripts/checkOSWatch.sh 与 {0}/startOSWbb.sh.out".format(oswbb_home)
+                )
 
         self.logger.info("OSWatch 配置完成")
         return True
@@ -648,6 +726,40 @@ WantedBy=multi-user.target
             self.logger.warning(
                 "vb_tool list 验证未通过（rc={}）: {}".format(rc, (out or err or "").strip()[:200])
             )
+
+        # v2.0.13：AWR 性能采样选项。WDR 标准化基线已改 off（磁盘膨胀防护），
+        # 验收需要性能数据时由本选项启用 vb_tool awr 采样器（crontab 定时快照，
+        # 默认保留 8 天/间隔 60 分钟）。配置键 VB_TOOL_AWR，CLI 缺省=不启用
+        # （与 WDR_SNAPSHOT 同口径：WebUI 勾选默认传 1）。
+        awr_on = str(self.config.get('VB_TOOL_AWR', '0')).strip().lower() in (
+            '1', 'true', 'on', 'yes')
+        if awr_on:
+            self.logger.info("启用 vb_tool AWR 采样（保留 8 天/间隔 60 分钟）...")
+            awr_out, awr_err, awr_rc = self.dbuser_ssh.execute(
+                "timeout 60 vb_tool awr enable 2>&1 | tail -5", timeout=90
+            )
+            # 重装场景：上次启用的 crontab 采样仍在，enable 报 already ENABLED
+            # ——这是目标状态已达成，转成友好提示（管道后 rc 是 tail 的，不作数）
+            already = "already ENABLED" in (awr_out or awr_err or "")
+            for line in (awr_out or "").strip().splitlines():
+                if already and line.lstrip().startswith("Error:"):
+                    self.logger.info("[awr] 已处于启用状态（沿用现有 crontab 采样）")
+                    continue
+                self.logger.info("[awr] {}".format(line))
+            # 状态以 awr show 输出为准（enable 经管道后 rc 不可信）
+            show_out, _, _ = self.dbuser_ssh.execute(
+                "timeout 30 vb_tool awr show 2>&1 | head -8", timeout=45
+            )
+            show_txt = (show_out or "").strip()
+            for line in show_txt.splitlines():
+                self.logger.info("[awr-show] {}".format(line))
+            if "ENABLED" in show_txt:
+                self.logger.info("vb_tool AWR 采样已启用（vb_tool awr show 可查状态）")
+            else:
+                self.logger.warning(
+                    "vb_tool awr 状态确认未通过（show 输出无 ENABLED）: {}".format(
+                        show_txt[:200])
+                )
         return True
 
     def configure_log_cleanup(self) -> bool:

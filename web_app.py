@@ -319,6 +319,8 @@ def build_runtime_config(save_uploads: bool = True):
             # 磁盘膨胀/内存耗尽），验收需要开启：主页选项默认勾选=on，
             # 装后在标准化参数之上叠加（post_install 读 WDR_SNAPSHOT）
             "WDR_SNAPSHOT": "1" if bool_value("wdrSnapshot") else "0",
+            # v2.0.13：vb_tool AWR 采样（WDR 基线 off 后的性能数据来源，默认勾选）
+            "VB_TOOL_AWR": "1" if bool_value("vbToolAwr") else "0",
             "DATA_DIR": data_dir,
             "BACKUP_DIR": request.form.get("backupDir", "/backup").strip() or "/backup",
             "IF_CHROND": "1" if bool_value("localClock") else "0",
@@ -503,6 +505,13 @@ def run_install_job(job_id, config, skip_flags):
                     with jobs_lock:
                         jobs[job_id]["log_archive"] = archive_path
                     enqueue(job_id, "\n[WebUI] 安装日志已归档，失败时可下载\n")
+                    continue
+                if line.startswith("__INSTALL_REPORT__:"):
+                    # v2.0.13：main 侧生成的 HTML 安装报告（成功/失败均生成）
+                    report_path = line[len("__INSTALL_REPORT__:"):].strip()
+                    with jobs_lock:
+                        jobs[job_id]["install_report"] = report_path
+                    enqueue(job_id, "\n[WebUI] 安装报告已生成，任务结束后可下载\n")
                     continue
                 enqueue(job_id, line)
 
@@ -889,9 +898,12 @@ def job_events(job_id):
                     status = jobs[job_id]["status"]
                     exit_code = jobs[job_id]["exit_code"]
                     log_archive = jobs[job_id].get("log_archive")
+                    install_report = jobs[job_id].get("install_report")
                 payload = {"status": status, "exitCode": exit_code}
                 if log_archive:
                     payload["logArchive"] = f"/api/jobs/{job_id}/download-logs"
+                if install_report:
+                    payload["installReport"] = f"/api/jobs/{job_id}/download-report"
                 yield f"event: done\ndata: {json.dumps(payload)}\n\n"
                 break
             yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
@@ -921,6 +933,51 @@ def download_logs(job_id):
             as_attachment=True,
             attachment_filename=os.path.basename(path),
         )
+
+
+@app.route("/api/jobs/<job_id>/download-report")
+def download_report(job_id):
+    """v2.0.13：下载本次任务的 HTML 安装报告（main 侧生成，__INSTALL_REPORT__ 协议回传路径）"""
+    from flask import send_file
+    with jobs_lock:
+        job = jobs.get(job_id)
+    if not job or not job.get("install_report"):
+        return "安装报告不存在", 404
+    path = job["install_report"]
+    if not os.path.exists(path):
+        return "安装报告文件已清理", 404
+    try:
+        return send_file(
+            path,
+            as_attachment=True,
+            download_name=os.path.basename(path),
+        )
+    except TypeError:
+        return send_file(
+            path,
+            as_attachment=True,
+            attachment_filename=os.path.basename(path),
+        )
+
+
+@app.route("/api/whats-new")
+def whats_new():
+    """v2.0.13：WebUI 更新公告。config/whats_new.json 由发版时维护，
+    前端拉取后与 localStorage 记录的已读版本比对，版本更新则弹窗展示；
+    用户勾选「下次不再显示」关闭时才写入已读标记。"""
+    path = BASE_DIR / "config" / "whats_new.json"
+    if not path.exists():
+        return jsonify({"version": "", "date": "", "items": []})
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return jsonify({"version": "", "date": "", "items": []})
+    if not isinstance(data, dict):
+        return jsonify({"version": "", "date": "", "items": []})
+    data.setdefault("version", "")
+    data.setdefault("date", "")
+    data.setdefault("items", [])
+    return jsonify(data)
 
 
 def parse_changelog():

@@ -699,3 +699,35 @@ if (tasksListEl) {
   refreshTasks();
   tasksTimer = setInterval(refreshTasks, 3000);
 }
+
+
+// v2.0.13：版本更新公告窗（/api/whats-new，localStorage 按版本去重）
+// 勾选「下次不再显示」并关闭时才写入已读标记；未勾选则每次启动都提示。
+(async function showWhatsNew() {
+  const modal = document.getElementById("whatsNewModal");
+  if (!modal) return;
+  try {
+    const resp = await fetch("/api/whats-new");
+    if (!resp.ok) return;
+    const data = await resp.json();
+    if (!data.version || !(data.items || []).length) return;
+    if (localStorage.getItem("vbWhatsNewSeen") === data.version) return;
+    document.getElementById("whatsNewTitle").textContent =
+      data.title || ("v" + data.version + " 更新要点");
+    document.getElementById("whatsNewDate").textContent = data.date || "";
+    const ol = document.getElementById("whatsNewItems");
+    data.items.forEach(function (item) {
+      const p = document.createElement("p");
+      p.textContent = item;
+      p.style.margin = "0 0 6px 0";
+      ol.appendChild(p);
+    });
+    modal.style.display = "flex";
+    document.getElementById("whatsNewClose").addEventListener("click", function () {
+      if (document.getElementById("whatsNewDontShow").checked) {
+        localStorage.setItem("vbWhatsNewSeen", data.version);
+      }
+      modal.style.display = "none";
+    });
+  } catch (e) { /* 公告拉取失败不阻塞主流程 */ }
+})();

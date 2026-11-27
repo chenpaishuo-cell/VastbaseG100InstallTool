@@ -33,6 +33,9 @@ release/
 
 config/runtime/
 
+# v2.0.13 HTML 安装报告（含明文密码，运行时产物不进 git）
+reports/
+
 packages/*license*
 
 # v2.0.11 内置便携解释器（50MB 二进制不进 git，release.sh 打包含）

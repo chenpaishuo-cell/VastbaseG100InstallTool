@@ -164,13 +164,23 @@ def build_root_trust(cluster_ips, hostnames, connect_node, release_node, extra_i
     all_ok = True
     try:
         for target in all_targets:
+            # v2.0.13：先清 known_hosts 旧条目再验证。机器重装/换 IP 后 host key
+            # 变更，known_hosts 残留旧 key 时 StrictHostKeyChecking=no 也救不了
+            # （REMOTE HOST IDENTIFICATION HAS CHANGED 硬失败）→ 此前直接
+            # RuntimeError 停装（用户实报"host key 验证失败然后直接停止"）。
+            # 清掉后本条 ssh 会把新 key 收录进 known_hosts，gs_preinstall 的
+            # pssh 互信检查可复用（不留脏 known_hosts 给厂商工具踩雷）。
+            primary.execute_sudo(
+                "ssh-keygen -R {} >/dev/null 2>&1 || true".format(target)
+            )
             stdout, _, code = primary.execute(
                 "ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 "
                 "root@{} 'hostname' 2>&1".format(target),
                 timeout=10
             )
             if code != 0:
-                logger.error("host key 验证失败: root@{} (rc={})".format(target, code))
+                logger.error("host key 验证失败: root@{} (rc={}) {}".format(
+                    target, code, stdout.strip()[:200]))
                 all_ok = False
     finally:
         release_node(primary)
@@ -310,14 +320,20 @@ def build_dbuser_trust(cluster_ips, hostnames, connect_node, release_node,
 
         try:
             for target in all_targets:
+                # v2.0.13：先清 known_hosts 旧条目（同 build_root_trust，
+                # host key 变更后残留旧条目会硬失败停装）
+                dbuser_ssh.execute(
+                    "ssh-keygen -R {} >/dev/null 2>&1 || true".format(target)
+                )
                 stdout, stderr, code = dbuser_ssh.execute(
                     "ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 "
                     "{u}@{t} 'hostname' 2>&1".format(u=username, t=target),
                     timeout=10
                 )
                 if code != 0:
-                    logger.error("dbuser host key 验证失败: {}@{} -> {}@{} (rc={})".format(
-                        username, src_ip, username, target, code))
+                    logger.error("dbuser host key 验证失败: {}@{} -> {}@{} (rc={}) {}".format(
+                        username, src_ip, username, target, code,
+                        stdout.strip()[:200]))
                     all_ok = False
         finally:
             dbuser_ssh.disconnect()

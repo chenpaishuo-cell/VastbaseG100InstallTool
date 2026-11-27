@@ -1,4 +1,39 @@
 
+## 2.0.13
+date: 2026-11-26
+
+### OSWatcher 部署修复（用户报障：checkOSWatch.sh 路径错误监控无法启动）
+- fix: **看护脚本整体重写为工具托管版**——厂商 oswbb 包内 checkOSWatch.sh 存在批次差异：有的用 checkPath 变量（sed 可修），有的直接硬编码 `cd /backup/oswbb`（客户 2026-11-26 现场报 cd/kill/mv/nohup 四连错，sed 修不到）。定案弃 sed 修补，部署时以 heredoc 整体覆盖为工具托管版：部署路径烤入、`cd "$checkPath" || exit 1` 失败即退出、`xargs -r kill -9` 空参防护、`[ -d archive ] &&` 不存在不 mv、nohup 输出留痕（PostInstall._oswatch_guard_script）
+- feat: **部署即拉起 + 进程验证**——不再等 crontab 的 5 分钟周期：装完立即以 dbuser 执行一次 checkOSWatch.sh，轮询（4×5s）验证 `ps | grep OSWatcher` 计数>1，未过验证 warning 附现场排查命令
+- fix: **重部署前先杀残留 OSWatcher 进程**——重装时 rm 旧 oswbb 目录后旧进程仍活：cwd 指向已删除目录（数据写进虚空），且 ps 计数让 guard 误判"已运行"、新目录永远没有活进程（三节点耦合实测：进程在跑但 archive 0 文件）。rm 前先 pkill OSWatcher.sh/OSWatcherFM.sh（TERM→2s→KILL）
+
+### vb_tool v2.5.27 + AWR 采样选项（WDR 基线 off 后的性能数据来源）
+- feat: **vb_tool 更新至 v2.5.27**（packages/vb_tool_v2.5.27，旧版保留；自动发现取最新）
+- feat: **WebUI 主页新增「启用 vb_tool AWR 采样」，默认勾选**——装后 vb_tool 部署验证通过即执行 `vb_tool awr enable`（crontab 定时采样，默认保留 8 天/间隔 60 分钟）+ `awr show` 状态回显进日志；配置键 VB_TOOL_AWR，CLI 缺省=不启用（与 WDR_SNAPSHOT 同口径）
+- fix: **重装幂等与状态验证**——重装时上次启用的 crontab 采样仍在，enable 报 "already ENABLED"（第七跑实测）→ 转友好提示"已处于启用状态"；启用与否以 `awr show` 输出含 ENABLED 为准（enable 经 `| tail` 管道后 rc 是 tail 的，不可信）
+
+### WebUI 更新公告窗（每次发版展示要点）
+- feat: **启动公告模态框**——config/whats_new.json（发版时维护）+ /api/whats-new 路由 + index.html 模态框：版本 ≠ localStorage 已读记录（vbWhatsNewSeen）即弹出展示更新要点；勾选「下次不再显示」关闭时才写已读标记（未勾选则每次启动都提示）
+
+### 异步密码（root 密码不一致）修复（用户实报 2026-11-26）
+- fix: **host key 验证失败直接停装**——机器重装/换 IP 后 SSH host key 变更，known_hosts 残留旧条目时 `StrictHostKeyChecking=no` 也会报 REMOTE HOST IDENTIFICATION HAS CHANGED 硬失败 → 阶段 0.5 RuntimeError 停装。修复：build_root_trust / build_dbuser_trust 验证前先 `ssh-keygen -R` 清各目标（IP+hostname）旧条目，验证连接顺带收录新 key 供 gs_preinstall pssh 复用；失败日志附 ssh 输出前 200 字符便于现场定位
+- fix: **rpm 生态异步密码下 dbuser 互信缺失（A 症状根因）**——厂商 gs_sshexkey 只接受单一密码，各机 root 密码不一致时它在密码不同的节点建信失败 → gs_om 参数对比 / cm_ctl switchover 新主切回等厂商内部跨节点 dbuser 操作全部连不通。修复：`_force_dbuser_trust` 扩为「deb 生态 **或** 异步 root 密码（ROOT_PASSWORD 为 list）」，异步模式也手动建 dbuser 互信（统一 OS_PASSWORD，不依赖 root 密码）
+
+### chrony 时间收敛等待（耦合测试实测竞速）
+- fix: **大偏移客户端不等收敛即跑 gs_preinstall 必挂 A12**——3 节点耦合测试实测：客户端时钟落后 4871s 时 chrony(3.4) 需数分钟才选中 NTP 源并 makestep 步进，而 configure_chrony 配完即返回，gs_preinstall 在步进前 2 分钟到达 → A12 Time consistency Abnormal → GAUSS-52400 停装。修复：客户端节点配置完 chronyd 后轮询 `chronyc tracking`（15s×20 最多 5 分钟）等 Leap=Normal 且 Stratum>0 才放行；超时仅告警不中止（gs_checkos 兜底）
+- fix: **NTP server 节点 chronyd 预拉起（Phase 1 之前）**——server 排在节点循环最后配置时，客户端在 server 不存在时开始轮询会退避放大选源时间（实测 4.5 分钟）；server 先在位时客户端 ~25 秒即选中（三节点实测）
+- 坑：chronyc tracking 输出中 Stratum 行在前、Leap status 在后，探测按成员判断勿按位置（按位置判 fields[0]=="Normal" 永假、必超时——第六跑实测踩中）
+- 注：节点缺 chrony 包时按既有设计报错跳过（不自动装）；最小化安装需自备 chrony（el7 还需 libseccomp 依赖）
+
+### 安装完成 HTML 报告（可下载到本地）- feat: **utils/install_report.generate_install_report**——安装完成（成功/失败均）自动生成报告至 reports/：安装模式/节点/端口/兼容模式、安装路径表（DATA_DIR/PGDATA 探测/HOME_SITE/TOOL_SITE/SOFT_SITE/HAS_SITE/BACKUP_DIR/OSWatcher 目录）、备份配置表（实例/保留/压缩/定时策略）、用户密码表（vastbase OS + 数据库初始 + vbadmin，附明文密码警示）、集群状态（cm_ctl query 优先回退 vb_ctl status 快照）、失败时报错原文；选 HTML 免依赖，浏览器 Ctrl+P 可另存 PDF
+- feat: **WebUI 自动下载**——main 以 `__INSTALL_REPORT__:` 协议行回传路径（与 __LOG_ARCHIVE__ 同机制），任务完成事件带 installReport 链接，日志页自动弹出下载 + 手动「下载安装报告」按钮
+
+### 日志目录锚定（web_app.dist 提权启动实报 2026-11-27）
+- fix: **日志目录跟 CWD 走 + makedirs 在 try 外炸穿请求层**——管理员身份启动打包 exe 时 CWD=C:\Windows\system32，`os.getcwd()/logs` 建目录 WinError 5 拒绝访问，且该 makedirs 原在 Logger.__init__ 的 try 之外，PermissionError 直接上抛：web_app /api/connect 500，前端收 HTML 错误页报 "Unexpected token '<'"。修复：日志目录锚定程序自身目录（frozen 取 exe 所在目录，源码取工程根，install.log/tool.log 两处同修）；锚定目录建不动时退用户临时目录 vb_install_logs，绝不上抛
+
+### 测试
+- 169 passed / 1 skipped（新增 test_v2013 25 用例：OSWBB 托管脚本内容/整体覆盖弃 sed/重部署前杀残留/首启验证/验证失败告警、AWR 开=enable+show/关=跳过/重装 already-ENABLED 幂等+show 验证/WebUI 接线、vb_tool_v2.5.27 在位、whats-new API+前端三件套、报告成功/失败两形态+main 双挂钩协议、互信 known_hosts 清理 root/dbuser 双侧+异步密码触发 dbuser 互信、chrony 收敛等待成功（字段序真实形态）/超时告警不中止/server 预拉起在 Phase 1 前、日志目录锚定不跟 CWD/frozen 取 exe 目录/不可写退 temp/tool.log 同锚定）
+
 ## 2.0.12
 date: 2026-11-24
 

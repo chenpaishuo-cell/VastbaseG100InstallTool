@@ -502,6 +502,17 @@ def main():
                 if len(cluster_ips) >= 2 and config.get('IF_CHROND', '0') == '1':
                     config['_NTP_SERVER_IP'] = cluster_ips[-1]
                     logger.info(f"NTP 服务器节点: {cluster_ips[-1]} (末尾节点)")
+                    # v2.0.13：NTP server 的 chronyd 先于各客户端拉起——
+                    # 客户端在 server 不存在时开始轮询会退避放大选源时间
+                    # （实测 4.5 分钟才选中源）；server 先在位时客户端 ~25 秒
+                    # 即选中（2026-11-27 三节点实测）
+                    ntp_ssh = connect_node(cluster_ips[-1])
+                    if ntp_ssh:
+                        try:
+                            logger.info(f"预拉起 NTP 服务器 chronyd: {cluster_ips[-1]}")
+                            PreInstall(ntp_ssh, config).configure_chrony()
+                        finally:
+                            release_node(ntp_ssh)
                 else:
                     config['_NTP_SERVER_IP'] = ''
 
@@ -529,11 +540,23 @@ def main():
             else:
                 logger.info("跳过装前准备（清理 + OS 配置）")
 
-            # --- Phase 1.5: dbuser SSH 互信 (集群 + deb 生态系统) ---
-            _force_dbuser_trust = config.get('PKG_ECOSYSTEM') == 'deb' and len(cluster_ips) >= 2
+            # --- Phase 1.5: dbuser SSH 互信 (集群 + deb 生态 / 异步 root 密码) ---
+            # v2.0.13：异步 root 密码模式 rpm 生态也手动建——gs_preinstall 内置的
+            # gs_sshexkey 只接受单一密码，各机 root 密码不一致时它在密码不同的节点
+            # 建信失败，后续厂商工具的跨节点 dbuser 操作（gs_om 参数对比 /
+            # cm_ctl switchover 切回）全部连不通（用户实报 2026-11-26）。
+            # 手动建信用统一的 OS_PASSWORD（dbuser 密码各机一致），不依赖 root 密码。
+            _force_dbuser_trust = (
+                config.get('PKG_ECOSYSTEM') == 'deb' or isinstance(root_pw, list)
+            ) and len(cluster_ips) >= 2
             if _force_dbuser_trust:
                 _dbuser = config.get('USERNAME', 'vastbase')
-                logger.info("\n阶段 1.5: 建立 {} 用户 SSH 互信".format(_dbuser))
+                _trust_reason = (
+                    "deb 生态系统" if config.get('PKG_ECOSYSTEM') == 'deb'
+                    else "异步 root 密码模式（gs_sshexkey 单密码建信不可靠）"
+                )
+                logger.info("\n阶段 1.5: {}，手动建立 {} 用户 SSH 互信".format(
+                    _trust_reason, _dbuser))
                 from utils.root_trust import build_dbuser_trust
                 if not build_dbuser_trust(
                     cluster_ips,
@@ -738,6 +761,19 @@ def main():
             logger.info(f"安装完成 (模式: {args.mode})")
             logger.info("=" * 60)
 
+            # v2.0.13：安装完成 HTML 报告（成功/失败均生成）。WebUI 以
+            # __INSTALL_REPORT__ 协议行捕获路径，任务页自动弹出下载。
+            if args.mode != 'uninstall':
+                try:
+                    from utils.install_report import generate_install_report
+                    _report = generate_install_report(ssh, config, args.mode,
+                                                      success=True)
+                    if _report:
+                        logger.info(f"安装报告已生成: {_report}")
+                        print(f"__INSTALL_REPORT__:{_report}", flush=True)
+                except Exception as e:
+                    logger.warning(f"安装报告生成失败: {e}")
+
             # 始终收集远程安装日志到本地（不管成功失败）
             if ssh and args.mode != 'uninstall':
                 try:
@@ -753,6 +789,16 @@ def main():
             except Exception as collect_err:
                 logger.warning("失败日志收集异常: {}".format(collect_err))
         logger.error(f"执行失败: {e}")
+        # v2.0.13：失败也出报告（含失败信息，便于交付留档/排障）
+        if args.mode != 'uninstall':
+            try:
+                from utils.install_report import generate_install_report
+                _report = generate_install_report(ssh, config, args.mode,
+                                                  success=False, error=str(e))
+                if _report:
+                    print(f"__INSTALL_REPORT__:{_report}", flush=True)
+            except Exception:
+                pass
         sys.exit(1)
     finally:
         if ssh:
