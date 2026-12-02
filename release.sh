@@ -95,6 +95,12 @@ cleanup_staging() {
   for pattern in "${EXCLUDE_PATTERNS[@]}"; do
     find "$STAGING_DIR" -name "$pattern" -type f -delete
   done
+
+  # 打包卫生：config/ 下测试配置 json（test_*.json / config_*.json / vector_*.json）
+  # 含明文测试密码，运行时用不到（只读 install_config.json + vb_guc_conf*.sh +
+  # whats_new.json）。白名单保留上述三件，其余 .json 全删。
+  find "$STAGING_DIR/config" -maxdepth 1 -type f -name '*.json' \
+    ! -name 'install_config.json' ! -name 'whats_new.json' -delete 2>/dev/null || true
 }
 
 need_cmd tar

@@ -1,6 +1,17 @@
 
 ## 2.0.13
-date: 2026-11-26
+date: 2026-11-26（2026-11-28 调整，2026-12-02 补单机 license 修复）
+
+### 单机 1dn license 落点修复（2026-12-02 干净单机实测暴露）
+- fix: **单机 license 装错路径 + GAUSSHOME 属主未递归收编，干净单机启动即 "RSA_public_encrypt fopen:Permission denied"**——gaussdb 默认按 `$GAUSSHOME/etc/.lic` 读 license（二进制字面量 "/../etc/.lic"），老实例成功形态正是该路径（600 dbuser）。此前 v2.0.9 起单机把 license 装到 `$HOME/.license` 并写 `license_path` GUC（真实 GUC 名 `vb_license_path`，写错名等于没配）——一直靠同机集群残留的 `$GAUSSHOME/etc/.lic` 兜底才没暴露；12-02 在无任何集群残留的 .16 干净单机（vastbase1 共存）上实锤。修复：①license 落到 `{home_site}/etc/.lic`（= $GAUSSHOME/etc/.lic），chown dbuser + chmod 600，不写 GUC（对齐老实例）；②单机解压 .tar.bz2 后 `chown -R` 递归收编 GAUSSHOME 属主（此前只 chown 顶层，bin/etc/lib 仍属包内 vastbase，vastbase1 连 version.cfg(640) 都读不了）
+- fix: **单机 vb_tool AWR 采样静默失败（非默认用户不在 cron.allow）**——vb_tool awr enable 内部以当前用户执行 crontab，非默认用户名（vastbase1 共存/多实例）不在 /etc/cron.allow 时报 "not allowed to use this program (crontab)"，AWR 采样开不起来（.16 单机 vastbase1 实测，awr show 返回 DISABLED）。默认用户 vastbase 由厂商装机放进 cron.allow 故从未暴露；工具自身装后 crontab（core_guard/logCleanup/backup）走 root 的 `crontab -u` 不受此限。修复：create_user_and_directories 阶段 `_allow_user_crontab` 把 dbuser 幂等追加进 /etc/cron.allow（touch + grep -qxF + echo >>），修复后 .16 单机 awr show=ENABLED、采样 cron 两行就位
+- fix: **CM 节点换选残留 crontab 清不掉**——run_all_nodes（含 cleanup_stale_crontabs）只对 DN 节点（dn_ips）执行，CM-only 节点上历史 logCleanup/backup 残留（如指向不存在的 dn*/pg_log 的日志清理行）清不掉（2026-12-02 B 轮 .25(CM) 实测残留 1 行 logCleanup 实锤）。修复：main.py 在 dn_ips 循环后对 CM-only 节点（cluster_ips 不在 dn_ips）补跑 cleanup_stale_crontabs（仅此一项，oswatch/stats/core_guard 仍 DN 专属）
+
+### AWR/WDR 二选一与报告版本号修复（2026-11-28）
+- change: **WDR 快照与 vb_tool AWR 采样改为二选一（互斥）**——两项默认均改为不勾选；前端勾选其一自动取消另一项（webui.js 互斥联动）；公告 whats_new.json 注明"同时只开一个，都不勾则不采集性能数据"
+- fix: **exe 打包版 HTML 报告"工具版本"显示为空**——打包产物无 VERSION 文件（仅 .version），版本读取改为 VERSION → .version 依次兜底；.version 是宣传行（"… - v2.0.13 - <hash>"）非裸版本号，再以正则提取纯版本号
+- fix: **重装换选后 AWR crontab 采样残留（WDR/AWR 同开）**——上轮启用过 vb_tool AWR 的机器重装时改勾 WDR，旧 crontab 里 `vb_tool_awr_` 采样行不受 flowCleanup 覆盖照跑，与 WDR 快照叠加双采集（Linux 包耦合实测暴露）。修复：configure_vb_tool 未启用 AWR 分支检测到 `vb_tool_awr_` 残留即 `grep -v` 清理 + 复验，日志"未启用即不留痕"；真机终轮实证清 2→0
+- fix: **换选残留 crontab 通用清理（backup / logCleanup 同病）**——同理未启用自动备份时 `vb_backup.sh` 01:00 行、未启用日志清理时 `postgresql*.log.gz` 行也不清。新增 cleanup_stale_crontabs 步骤（flow key staleCron）：backup/logCleanup 关闭时分别检测并清理对应 crontab 残留行 + 复验，与表单选择保持终态一致
 
 ### OSWatcher 部署修复（用户报障：checkOSWatch.sh 路径错误监控无法启动）
 - fix: **看护脚本整体重写为工具托管版**——厂商 oswbb 包内 checkOSWatch.sh 存在批次差异：有的用 checkPath 变量（sed 可修），有的直接硬编码 `cd /backup/oswbb`（客户 2026-11-26 现场报 cd/kill/mv/nohup 四连错，sed 修不到）。定案弃 sed 修补，部署时以 heredoc 整体覆盖为工具托管版：部署路径烤入、`cd "$checkPath" || exit 1` 失败即退出、`xargs -r kill -9` 空参防护、`[ -d archive ] &&` 不存在不 mv、nohup 输出留痕（PostInstall._oswatch_guard_script）
@@ -9,7 +20,7 @@ date: 2026-11-26
 
 ### vb_tool v2.5.27 + AWR 采样选项（WDR 基线 off 后的性能数据来源）
 - feat: **vb_tool 更新至 v2.5.27**（packages/vb_tool_v2.5.27，旧版保留；自动发现取最新）
-- feat: **WebUI 主页新增「启用 vb_tool AWR 采样」，默认勾选**——装后 vb_tool 部署验证通过即执行 `vb_tool awr enable`（crontab 定时采样，默认保留 8 天/间隔 60 分钟）+ `awr show` 状态回显进日志；配置键 VB_TOOL_AWR，CLI 缺省=不启用（与 WDR_SNAPSHOT 同口径）
+- feat: **WebUI 主页新增「启用 vb_tool AWR 采样」，默认勾选**（注：2026-11-28 已改为默认不勾选，见本版顶部「AWR/WDR 二选一」）——装后 vb_tool 部署验证通过即执行 `vb_tool awr enable`（crontab 定时采样，默认保留 8 天/间隔 60 分钟）+ `awr show` 状态回显进日志；配置键 VB_TOOL_AWR，CLI 缺省=不启用（与 WDR_SNAPSHOT 同口径）
 - fix: **重装幂等与状态验证**——重装时上次启用的 crontab 采样仍在，enable 报 "already ENABLED"（第七跑实测）→ 转友好提示"已处于启用状态"；启用与否以 `awr show` 输出含 ENABLED 为准（enable 经 `| tail` 管道后 rc 是 tail 的，不可信）
 
 ### WebUI 更新公告窗（每次发版展示要点）
@@ -51,7 +62,7 @@ date: 2026-11-24
 - 已知偏差（报告标注）：password_effect_time=36500 与文档 0 不一致——实测有效域 30~36500，=0 被 vb_guc 静默拒绝（v2.0.11 定案）；2cm2dn 文档外步骤（cms_enable_failover_on2nodes/third_party_gateway_ip）未接入待用户决策
 
 ### WDR 性能快照选项（验收需要）
-- feat: **WebUI 主页独立选项「启用 WDR 性能快照」，默认勾选**——标准化脚本基线 enable_wdr_snapshot=off（官方文档[高危]：磁盘膨胀/内存耗尽），勾选后装后在标准化参数之上叠加 on（config 键 WDR_SNAPSHOT，post_install 按 2210=gs_guc/单机 -D/集群 -N all -I all 分形态执行）；CLI 缺省=保持基线 off；3 新测试
+- feat: **WebUI 主页独立选项「启用 WDR 性能快照」，默认勾选**（注：2026-11-28 已改为默认不勾选，见 2.0.13 顶部「AWR/WDR 二选一」）——标准化脚本基线 enable_wdr_snapshot=off（官方文档[高危]：磁盘膨胀/内存耗尽），勾选后装后在标准化参数之上叠加 on（config 键 WDR_SNAPSHOT，post_install 按 2210=gs_guc/单机 -D/集群 -N all -I all 分形态执行）；CLI 缺省=保持基线 off；3 新测试
 
 ### backlog v2.0.12 四项
 - feat: **#0 日志收集范围扩大**——collect_failed_logs 重构：主节点全量（配置快照 postgresql.conf/pg_hba.conf/vb_guc_conf.sh + 备份现场 vbbackup/+vb_probackup show/show-config 落文件 + crontab + precheck 报告 + cm_ctl query -Cvd/ps/ss 进程端口快照 + df/free/dmesg tail-200/messages tail-500 系统层尾部 + vblogs[pg_log 截最近 20 个控体积]）；**其余节点轻量包逐台收集**（本节点 vblogs + gs_local.log + 快照，失败节点第一现场）；本地 install.log/tool.log/JSON 配置时间戳快照入 logs/ 整目录可发支持

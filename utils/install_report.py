@@ -15,6 +15,7 @@ WebUI 下载后建议删除。
 """
 import html
 import os
+import re
 import time
 
 _REPORT_CSS = """
@@ -128,12 +129,22 @@ def generate_install_report(ssh, config, mode, success=True, error=None,
     timestamp = int(time.time())
     gen_time = time.strftime('%Y-%m-%d %H:%M:%S')
 
+    # 源码形态读 VERSION；exe/打包形态只有 .version（宣传行，含 v2.0.13 - <hash>），
+    # 依次兜底并从 .version 中提取纯版本号
     version = ""
-    try:
-        with open(os.path.join(project_root, 'VERSION'), encoding='utf-8') as f:
-            version = f.read().strip()
-    except OSError:
-        pass
+    for vfile in ('VERSION', '.version'):
+        try:
+            with open(os.path.join(project_root, vfile), encoding='utf-8') as f:
+                raw = f.read().strip()
+        except OSError:
+            continue
+        if vfile == 'VERSION':
+            version = raw
+        else:
+            m = re.search(r'v(\d+\.\d+\.\d+(?:-\w+)?)', raw)
+            version = m.group(1) if m else raw
+        if version:
+            break
 
     username = config.get('USERNAME', 'vastbase')
     data_dir = config.get('DATA_DIR', '')

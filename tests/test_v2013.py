@@ -137,12 +137,15 @@ def test_vbtool_awr_enable_when_on():
 
 
 def test_vbtool_awr_skipped_when_off():
-    """无键/0 → 不执行 awr（CLI 缺省=不启用，与 WDR 同口径）"""
+    """无键/0 → 不执行 awr enable（CLI 缺省=不启用；11-28 起允许残留清理类命令）"""
     for val in (None, "0"):
         inst = _vbtool_post(val)
+        inst.dbuser_ssh.execute = MagicMock(
+            side_effect=[("OK", "", 0), ("[vb_tool] v2.5.27", "", 0),
+                         ("0", "", 0)])       # 残留计数=0 → 无清理
         inst.configure_vb_tool()
         cmds = [str(c.args[0]) for c in inst.dbuser_ssh.execute.call_args_list]
-        assert not any("awr" in c for c in cmds), (val, cmds)
+        assert not any("awr enable" in c for c in cmds), (val, cmds)
 
 
 def test_vbtool_awr_already_enabled_and_show_verify():
@@ -168,6 +171,60 @@ def test_vbtool_awr_already_enabled_and_show_verify():
     inst2.configure_vb_tool()
     warns = [c.args[0] for c in inst2.logger.warning.call_args_list]
     assert any("状态确认未通过" in w for w in warns), warns
+
+
+def test_vbtool_awr_off_cleans_leftover_crontab():
+    """awr 未勾选时清理历史 vb_tool_awr_* crontab 残留（WDR/AWR 互斥闭环，11-28 补）"""
+    inst = _vbtool_post("0")
+    inst.dbuser_ssh.execute = MagicMock(
+        side_effect=[("OK", "", 0), ("[vb_tool] v2.5.27", "", 0),
+                     ("2", "", 0),            # 残留计数
+                     ("", "", 0),             # 清理
+                     ("0", "", 0)])           # 复验
+    inst.configure_vb_tool()
+    cmds = [c.args[0] for c in inst.dbuser_ssh.execute.call_args_list]
+    assert any("grep -v 'vb_tool_awr_'" in c for c in cmds), cmds
+    infos = [c.args[0] for c in inst.logger.info.call_args_list]
+    assert any("残留采样已清理" in i for i in infos), infos
+
+
+def test_vbtool_awr_off_no_leftover_noop():
+    """awr 未勾选且无残留 → 不动 crontab（幂等）"""
+    inst = _vbtool_post("0")
+    inst.dbuser_ssh.execute = MagicMock(
+        side_effect=[("OK", "", 0), ("[vb_tool] v2.5.27", "", 0),
+                     ("0", "", 0)])
+    inst.configure_vb_tool()
+    cmds = [c.args[0] for c in inst.dbuser_ssh.execute.call_args_list]
+    assert not any("grep -v 'vb_tool_awr_'" in c for c in cmds), cmds
+
+
+def test_stale_crontab_cleanup_backup_disabled():
+    """backup 未启用时清理 vb_backup.sh crontab 残留（11-28 终轮实测踩中）"""
+    from stages.post_install import PostInstall
+    inst = PostInstall.__new__(PostInstall)
+    inst.config = {"_INSTALL_FLOW": {"backup": False}}
+    inst.logger = MagicMock()
+    inst.username = "vastbase"
+    inst.dbuser_ssh = MagicMock()
+    inst.dbuser_ssh.execute = MagicMock(
+        side_effect=[("1", "", 0), ("", "", 0), ("0", "", 0)])
+    assert inst.cleanup_stale_crontabs() is True
+    cmds = [c.args[0] for c in inst.dbuser_ssh.execute.call_args_list]
+    assert any("vb_backup.sh" in c and "grep -v" in c for c in cmds), cmds
+    assert not any("log.gz" in c for c in cmds), cmds  # logCleanup 未关则不动
+
+
+def test_stale_crontab_cleanup_noop_when_enabled():
+    """backup/logCleanup 均启用 → 无清理动作（幂等零打扰）"""
+    from stages.post_install import PostInstall
+    inst = PostInstall.__new__(PostInstall)
+    inst.config = {"_INSTALL_FLOW": {"backup": True, "logCleanup": True}}
+    inst.logger = MagicMock()
+    inst.username = "vastbase"
+    inst.dbuser_ssh = MagicMock()
+    assert inst.cleanup_stale_crontabs() is True
+    assert inst.dbuser_ssh.execute.call_count == 0
 
 
 def test_webui_awr_wiring():
@@ -212,6 +269,9 @@ def test_whats_new_api():
     items = data.get("items", [])
     assert len(items) >= 3
     assert any("OSWatcher" in i or "OSW" in i for i in items)
+    # v2.0.13（11-28 调整）：公告须注明 AWR/WDR 二选一 + root 密码不一致修复
+    assert any("二选一" in i or "互斥" in i for i in items)
+    assert any("root 密码不一致" in i for i in items)
 
 
 def test_whats_new_frontend_assets():
@@ -220,11 +280,15 @@ def test_whats_new_frontend_assets():
     with open(os.path.join(root, "templates", "index.html"), encoding="utf-8") as f:
         idx = f.read()
     assert 'id="whatsNewModal"' in idx
-    assert 'name="vbToolAwr"' in idx and "checked" in idx.split('name="vbToolAwr"')[1][:120]
+    # v2.0.13（11-28 调整）：WDR 快照与 vb_tool AWR 默认均不勾选（模板无 checked）
+    assert 'name="vbToolAwr"' in idx and "checked" not in idx.split('name="vbToolAwr"')[1][:120]
+    assert 'name="wdrSnapshot"' in idx and "checked" not in idx.split('name="wdrSnapshot"')[1][:120]
     assert 'id="whatsNewDontShow"' in idx
     with open(os.path.join(root, "static", "webui.js"), encoding="utf-8") as f:
         js = f.read()
     assert "vbWhatsNewSeen" in js and "/api/whats-new" in js
+    # v2.0.13：前端互斥联动（勾 WDR 自动取消 AWR，反之亦然）
+    assert 'input[name="wdrSnapshot"]' in js and 'input[name="vbToolAwr"]' in js
     with open(os.path.join(root, "templates", "logs.html"), encoding="utf-8") as f:
         logs = f.read()
     assert 'id="reportBtn"' in logs and "installReport" in logs
@@ -286,6 +350,48 @@ def test_install_report_failure_mode(tmp_path):
         doc = f.read()
     assert "安装失败" in doc and "gs_install timeout" in doc
     assert "未启用自动备份" in doc
+
+
+def test_install_report_version_from_version_file(tmp_path):
+    """源码形态：VERSION 文件直接取（v2.0.13）"""
+    from utils.install_report import generate_install_report
+    (tmp_path / "VERSION").write_text("2.0.13", encoding="utf-8")
+    config = {"_PROJECT_ROOT": str(tmp_path), "USERNAME": "vastbase",
+              "DATA_DIR": "/data", "CLUSTER_IP": ["10.0.0.1"]}
+    path = generate_install_report(None, config, "1dn", success=True)
+    with open(path, encoding="utf-8") as f:
+        doc = f.read()
+    assert "工具版本：v2.0.13" in doc, "VERSION 文件版本号未落到报告"
+
+
+def test_install_report_version_from_dot_version(tmp_path):
+    """打包形态：只有 .version 宣传行（“… - v2.0.13 - <hash>”）→ 正则提取纯版本号。
+
+    回归：11-28 用户实报 exe 报告"工具版本：v "为空（只读 VERSION 文件）。
+    """
+    from utils.install_report import generate_install_report
+    (tmp_path / ".version").write_text(
+        "Vastbase Auto Install Python by ChowDPa02K - v2.0.13 - f8e1166",
+        encoding="utf-8")
+    config = {"_PROJECT_ROOT": str(tmp_path), "USERNAME": "vastbase",
+              "DATA_DIR": "/data", "CLUSTER_IP": ["10.0.0.1"]}
+    path = generate_install_report(None, config, "1dn", success=True)
+    with open(path, encoding="utf-8") as f:
+        doc = f.read()
+    assert "工具版本：v2.0.13" in doc, ".version 宣传行未提取出纯版本号"
+    assert "工具版本：v<" not in doc, "版本号提取失败（空版本）"
+
+
+def test_install_report_version_fallback_when_no_version_file(tmp_path):
+    """两文件都缺：版本号空但报告仍生成（不崩）"""
+    from utils.install_report import generate_install_report
+    config = {"_PROJECT_ROOT": str(tmp_path), "USERNAME": "vastbase",
+              "DATA_DIR": "/data", "CLUSTER_IP": ["10.0.0.1"]}
+    path = generate_install_report(None, config, "1dn", success=True)
+    assert path and os.path.isfile(path)
+    with open(path, encoding="utf-8") as f:
+        doc = f.read()
+    assert "工具版本：v" in doc
 
 
 def test_main_report_protocol_hook():

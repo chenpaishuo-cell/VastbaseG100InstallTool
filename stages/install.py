@@ -518,6 +518,14 @@ class Installer:
         else:
             self.logger.info("用户 [{}] 密码已设为永不过期".format(self.username))
 
+        # crontab 白名单：非默认用户名（如 vastbase1 共存/多实例）不在 /etc/cron.allow
+        # 时，外部工具 vb_tool awr enable 内部用 crontab 写采样任务会报
+        # "not allowed to use this program (crontab)"（2026-12-02 .16 单机 vastbase1
+        # 实测实锤）。默认用户 vastbase 由厂商装机时放入 cron.allow 故从未暴露。
+        # 工具自身装后 crontab（core_guard/logCleanup/backup）走 root 的 crontab -u
+        # 不受此限，只有 vb_tool awr enable 这条外部链路受影响。幂等追加修复。
+        self._allow_user_crontab()
+
         if not self.configure_dbuser_sudoers():
             return False
 
@@ -717,6 +725,29 @@ class Installer:
             self.logger.error("用户 [{}] home 修复失败: {}".format(self.username, home))
             return False
         return True
+
+    def _allow_user_crontab(self) -> bool:
+        """把 dbuser 幂等追加进 /etc/cron.allow（crontab 白名单）。
+
+        外部工具 vb_tool awr enable 内部以当前用户执行 crontab 写采样任务；
+        非默认用户名（vastbase1 等共存/多实例）不在 cron.allow 时直接报
+        "not allowed to use this program (crontab)" → AWR 采样静默失败。
+        默认用户 vastbase 由厂商装机放进 cron.allow，故此前从未暴露。
+        注意：一旦存在 cron.allow，cron.deny 即失效，故只维护 allow 即可。
+        """
+        username = shlex.quote(self.username)
+        # 文件不存在则创建（先 ensure 存在，再 grep 判断幂等）
+        self.ssh.execute_sudo(
+            "touch /etc/cron.allow; "
+            "grep -qxF {u} /etc/cron.allow 2>/dev/null || echo {u} >> /etc/cron.allow"
+            .format(u=username)
+        )
+        stdout, _, code = self.ssh.execute_sudo("grep -qxF {u} /etc/cron.allow".format(u=username))
+        if code == 0:
+            self.logger.info("用户 [{}] 已加入 crontab 白名单 (/etc/cron.allow)".format(self.username))
+        else:
+            self.logger.warning("用户 [{}] 加入 /etc/cron.allow 失败，vb_tool AWR 采样可能无法启用".format(self.username))
+        return code == 0
 
     def configure_dbuser_sudoers(self) -> bool:
         """为 dbuser 配置免密 sudo 规则并校验"""
@@ -1393,6 +1424,14 @@ export PGUSER={self.username}
         )
         if not self._run_sudo_step("解压 .tar.bz2 到 HOME_SITE", extract_bz2, timeout=180):
             return False
+        # .tar.bz2 内属主是构建机 vastbase（非目标用户），tar 默认保留属主。
+        # 共存场景 dbuser 是 vastbase1 时，GAUSSHOME 子目录（bin/etc/lib…）仍属
+        # vastbase，vastbase1 读不了 version.cfg(640)、写不进 etc/，启动报
+        # "RSA_public_encrypt fopen:Permission denied"（license reload 失败）。
+        # 必须递归收编属主（对齐集群 gs_install 后全目录属主 = dbuser 的成功形态）。
+        self.ssh.execute_sudo(
+            f"chown -R {self.username}:{self.groupname} {self.home_site}"
+        )
         _, _, code = self.ssh.execute_sudo(f"test -x {self.home_site}/bin/vb_initdb")
         if code != 0:
             self.logger.error(f"解压后未找到 {self.home_site}/bin/vb_initdb")
@@ -1447,10 +1486,9 @@ export PGUSER={self.username}
         self.logger.info("vb_initdb 完成")
 
         # 5.5 安装 license（单机路径必须：vb_initdb 不装 license，启动时按
-        # license_path 找不到会 "license reload failed → shutdown database"）。
-        # 集群路径由 gs_preinstall/gs_install 自动装到 /home/<u>/.license，
-        # 单机需自己来：本地 LICENSE_FILE 上传到 soft → cp 到 $HOME/.license
-        # → postgresql.conf 设 license_path（非默认用户/共存场景默认路径必错）。
+        # $GAUSSHOME/etc/.lic 找不到会 "license reload failed → shutdown database"）。
+        # 集群路径由 gs_preinstall/gs_install 自动装到 $GAUSSHOME/etc/.lic，
+        # 单机需自己来：本地 LICENSE_FILE 上传到 soft → cp 到 $GAUSSHOME/etc/.lic。
         if not self._install_single_license(pgdata):
             return False
 
@@ -1471,13 +1509,15 @@ export PGUSER={self.username}
     def _install_single_license(self, pgdata: str) -> bool:
         """单机（vb_initdb 路径）license 安装。
 
-        集群路径 gs_preinstall/gs_install 自动把 soft 的 license 装到
-        /home/<u>/.license 并设 license_path；单机路径两步都没有——启动时
-        gaussdb 按 license_path（默认 $HOME/.license）找文件，缺失则
-        "license reload failed: fopen error → shutdown database"。
-        共存场景（同机已有集群+新装单机）此前靠旧集群残留才能启动，属隐患。
+        gaussdb 默认按 $GAUSSHOME/etc/.lic 读 license（二进制字面量 "/../etc/.lic"
+        相对 GAUSSHOME），老实例成功形态正是该路径（600 dbuser）。此前 v2.0.9 装到
+        $HOME/.license 并写 license_path GUC——靠同机集群残留的 $GAUSSHOME/etc/.lic
+        兜底才能启动；干净单机（无集群残留）则启动报 "RSA_public_encrypt fopen:
+        Permission denied"（2026-11-29 .16 单机实测实锤）。
+        修复：license 落到 {home_site}/etc/.lic（= $GAUSSHOME/etc/.lic），600 dbuser，
+        不写 GUC（真实 GUC 名 vb_license_path，写错名反引入变量；老实例也无 GUC）。
         """
-        home_license = f"/home/{self.username}/.license"
+        gauss_license = f"{self.home_site}/etc/.lic"
         soft_license = f"{self.soft_site}/vastbase-installer/license"
 
         # 1. 本地 LICENSE_FILE 存在则上传到 soft（集群路径同款落点）
@@ -1488,14 +1528,14 @@ export PGUSER={self.username}
                 self.ssh.execute_sudo(f"chmod 644 {soft_license}")
                 self.logger.info(f"license 已上传: {soft_license}")
 
-        # 2. soft license 存在 → 装到 $HOME/.license
+        # 2. soft license 存在 → 装到 $GAUSSHOME/etc/.lic（gaussdb 默认路径，600 dbuser）
         stdout, _, code = self.ssh.execute_sudo(f"test -f {soft_license}")
         if code == 0:
-            self.ssh.execute_sudo(f"cp -f {soft_license} {home_license}")
+            self.ssh.execute_sudo(f"cp -f {soft_license} {gauss_license}")
             self.ssh.execute_sudo(
-                f"chown {self.username}:{self.groupname} {home_license} && chmod 644 {home_license}"
+                f"chown {self.username}:{self.groupname} {gauss_license} && chmod 600 {gauss_license}"
             )
-            self.logger.info(f"license 已安装: {home_license}")
+            self.logger.info(f"license 已安装: {gauss_license}")
         else:
             self.logger.warning(
                 f"未找到 license（soft={soft_license} 也不存在），单机可能无法启动——"
@@ -1503,10 +1543,6 @@ export PGUSER={self.username}
             )
             return False
 
-        # 3. postgresql.conf 设 license_path（幂等）
-        self.ssh.execute_sudo(
-            f"grep -q \"^license_path\" {pgdata}/postgresql.conf || "
-            f"echo \"license_path = '{home_license}'\" >> {pgdata}/postgresql.conf"
-        )
-        self.logger.info(f"license_path 已配置: {home_license}")
+        # 3. 不写 license_path GUC：gaussdb 默认读 $GAUSSHOME/etc/.lic，
+        #    对齐老实例成功形态（postgresql.conf 无 license 相关 GUC）。
         return True

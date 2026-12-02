@@ -760,6 +760,67 @@ WantedBy=multi-user.target
                     "vb_tool awr 状态确认未通过（show 输出无 ENABLED）: {}".format(
                         show_txt[:200])
                 )
+        else:
+            # v2.0.13（11-28 补）：未启用 AWR 时清理历史残留的 crontab 采样行。
+            # 重装/改勾 WDR 场景下旧 vb_tool_awr_* 行不在 flowCleanup 范围，
+            # 残留会导致 AWR 与 WDR 同开（互斥语义破口，三节点实测踩中）。
+            out, _, _ = self.dbuser_ssh.execute(
+                "crontab -l 2>/dev/null | grep -c 'vb_tool_awr_' || true", timeout=30
+            )
+            if (out or "").strip() not in ("", "0"):
+                self.logger.info(
+                    "检测到历史 vb_tool AWR crontab 采样残留（本轮未启用 AWR），清理..."
+                )
+                self.dbuser_ssh.execute(
+                    "crontab -l 2>/dev/null | grep -v 'vb_tool_awr_' | crontab -",
+                    timeout=30,
+                )
+                out2, _, _ = self.dbuser_ssh.execute(
+                    "crontab -l 2>/dev/null | grep -c 'vb_tool_awr_' || true", timeout=30
+                )
+                if (out2 or "").strip() in ("", "0"):
+                    self.logger.info("AWR 残留采样已清理（未启用即不留痕）")
+                else:
+                    self.logger.warning("AWR crontab 清理后仍残留，请人工核查")
+        return True
+
+    def cleanup_stale_crontabs(self) -> bool:
+        """清理与当前 flow 选择不符的历史 crontab 残留（重装换选项场景）。
+
+        flowCleanup 只清进程/目录，不覆盖 crontab：上轮启用、本轮关闭的
+        功能行会残留继续跑（AWR 残留在 configure_vb_tool 内处理；
+        此处覆盖 backup / logCleanup 两类，11-28 终轮实测踩中 backup）。
+        """
+        flow = self.config.get('_INSTALL_FLOW', {})
+        stale_patterns = []
+        if not flow.get('backup', True):
+            stale_patterns.append('vb_backup.sh')
+        if not flow.get('logCleanup', True):
+            stale_patterns.append('postgresql*.log.gz')
+        if not stale_patterns:
+            return True
+        for pat in stale_patterns:
+            out, _, _ = self.dbuser_ssh.execute(
+                "crontab -l 2>/dev/null | grep -c -F '{0}' || true".format(pat),
+                timeout=30,
+            )
+            if (out or "").strip() in ("", "0"):
+                continue
+            self.logger.info(
+                "检测到历史 crontab 残留（本轮未启用对应功能）：{0}，清理...".format(pat)
+            )
+            self.dbuser_ssh.execute(
+                "crontab -l 2>/dev/null | grep -v -F '{0}' | crontab -".format(pat),
+                timeout=30,
+            )
+            out2, _, _ = self.dbuser_ssh.execute(
+                "crontab -l 2>/dev/null | grep -c -F '{0}' || true".format(pat),
+                timeout=30,
+            )
+            if (out2 or "").strip() in ("", "0"):
+                self.logger.info("crontab 残留已清理：{0}".format(pat))
+            else:
+                self.logger.warning("crontab 残留清理后仍存在：{0}，请人工核查".format(pat))
         return True
 
     def configure_log_cleanup(self) -> bool:
@@ -1197,6 +1258,8 @@ WantedBy=multi-user.target
             ("配置 vb_tool", self.configure_vb_tool, 'vbtool'),
             ("配置 DN 日志清理", self.configure_log_cleanup, 'logCleanup'),
             ("配置 core 洪水防护", self.configure_core_protection, 'coreGuard'),
+            # 换选残留清理无独立开关（幂等：无残留时零动作）
+            ("清理换选残留 crontab", self.cleanup_stale_crontabs, 'staleCron'),
         ]
 
         for step_name, step_func, flow_key in steps:

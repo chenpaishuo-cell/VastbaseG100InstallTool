@@ -542,6 +542,18 @@ configBtn.addEventListener("click", async () => {
   }
 });
 
+// v2.0.13：WDR 快照与 vb_tool AWR 互斥（二选一，勾选其一自动取消另一项）
+const wdrSnapshotBox = document.querySelector('input[name="wdrSnapshot"]');
+const vbToolAwrBox = document.querySelector('input[name="vbToolAwr"]');
+if (wdrSnapshotBox && vbToolAwrBox) {
+  wdrSnapshotBox.addEventListener("change", () => {
+    if (wdrSnapshotBox.checked && vbToolAwrBox.checked) vbToolAwrBox.checked = false;
+  });
+  vbToolAwrBox.addEventListener("change", () => {
+    if (vbToolAwrBox.checked && wdrSnapshotBox.checked) wdrSnapshotBox.checked = false;
+  });
+}
+
 submitBtn.addEventListener("click", async () => {
   const { data, machines } = buildFormData();
   if (!validateMachineIps(machines)) return;

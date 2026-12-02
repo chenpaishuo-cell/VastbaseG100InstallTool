@@ -262,6 +262,22 @@ try {
         Write-Step "Win7Compat: 已打包 api-ms-win-core-path-l1-1-0.dll"
     }
 
+    # 打包卫生：config/ 目录下测试配置 json（test_*.json / config_*.json /
+    # vector_*.json）含明文测试密码，运行时完全用不到（web_app 只读
+    # install_config.json + vb_guc_conf*.sh + whats_new.json），却随
+    # --include-data-dir=config=config 整体打进 exe 分发。此处 post-clean：
+    # 白名单保留 .sh / install_config.json / whats_new.json / .gitkeep，其余 json 全删。
+    $cfgDist = Join-Path $webAppDistDir "config"
+    if (Test-Path -LiteralPath $cfgDist) {
+        Get-ChildItem -LiteralPath $cfgDist -File | Where-Object {
+            $n = $_.Name
+            $_.Extension -eq ".json" -and
+            $n -ne "install_config.json" -and
+            $n -ne "whats_new.json"
+        } | Remove-Item -Force
+        Write-Host "  已清理 config/ 测试 json（保留 .sh / install_config.json / whats_new.json）" -ForegroundColor Green
+    }
+
     Write-Step "Creating archive"
     Remove-PathIfExists $outputZipPath
     Compress-Archive -Path (Join-Path $webAppDistDir "*") -DestinationPath $outputZipPath

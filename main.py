@@ -634,6 +634,29 @@ def main():
                     finally:
                         release_node(node_ssh)
 
+                # CM-only 节点（cluster_ips 中不在 dn_ips 的）补跑「清理换选残留 crontab」。
+                # cleanup_stale_crontabs 是历史残留清理，需覆盖全部节点；但 run_all_nodes
+                # 只对 DN 节点执行（oswatch/stats/core_guard 等为 DN 专属），CM 节点上
+                # 历史 logCleanup/backup 残留（如指向不存在的 dn*/pg_log 的日志清理行）
+                # 因此清不掉。2026-12-02 B 轮 .25(CM) 实测残留 logCleanup 行实锤。
+                cm_only_ips = [ip for ip in cluster_ips if ip not in dn_ips]
+                for i, ip in enumerate(cm_only_ips):
+                    node_ssh = connect_node(ip)
+                    if not node_ssh:
+                        logger.warning(f"CM 节点换选残留清理 SSH 连接失败: {ip}")
+                        continue
+                    try:
+                        post = PostInstall(node_ssh, config)
+                        try:
+                            if post.cleanup_stale_crontabs():
+                                phase3_results.append((ip, "清理换选残留 crontab", "成功"))
+                            else:
+                                phase3_results.append((ip, "清理换选残留 crontab", "失败"))
+                        finally:
+                            post.close()
+                    finally:
+                        release_node(node_ssh)
+
                 # 数据库参数仅在主 DN 节点配置
                 flow = config.get('_INSTALL_FLOW', {})
                 if flow.get('standardParams', True):

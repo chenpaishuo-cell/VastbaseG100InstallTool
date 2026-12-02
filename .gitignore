@@ -38,6 +38,14 @@ reports/
 
 packages/*license*
 
+# 测试配置 json（含明文测试密码，不进 git；install_config.json 为运行时默认模板保留）
+config/test_*.json
+config/config_*.json
+config/vector_*.json
+
+# 运维脚本真机测试结果（含机器信息，不进 git）
+scripts/*测试结果*.txt
+
 # v2.0.11 内置便携解释器（50MB 二进制不进 git，release.sh 打包含）
 pyruntime/
 

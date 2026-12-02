@@ -316,10 +316,10 @@ def build_runtime_config(save_uploads: bool = True):
             "HAS_SITE": request.form.get("hasSite", f"/home/{username}/has").strip(),
             "GUC_CONF": request.form.get("gucConf", base.get("GUC_CONF", "config/vb_guc_conf.sh")).strip() or base.get("GUC_CONF", "config/vb_guc_conf.sh"),
             # v2.0.12：WDR 性能快照——标准化脚本基线 off（官方文档[高危]提示
-            # 磁盘膨胀/内存耗尽），验收需要开启：主页选项默认勾选=on，
-            # 装后在标准化参数之上叠加（post_install 读 WDR_SNAPSHOT）
+            # 磁盘膨胀/内存耗尽）。v2.0.13：与 vb_tool AWR 二选一（前端互斥，
+            # 两项默认均不勾选），装后在标准化参数之上叠加（post_install 读 WDR_SNAPSHOT）
             "WDR_SNAPSHOT": "1" if bool_value("wdrSnapshot") else "0",
-            # v2.0.13：vb_tool AWR 采样（WDR 基线 off 后的性能数据来源，默认勾选）
+            # v2.0.13：vb_tool AWR 采样（与 WDR 快照互斥，二选一，默认不勾选）
             "VB_TOOL_AWR": "1" if bool_value("vbToolAwr") else "0",
             "DATA_DIR": data_dir,
             "BACKUP_DIR": request.form.get("backupDir", "/backup").strip() or "/backup",
