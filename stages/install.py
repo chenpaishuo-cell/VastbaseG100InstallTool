@@ -1240,10 +1240,17 @@ exit 0
         self.cmd.chown(license_path, self.username, self.groupname, sudo=True)
         # 设置文件权限为 644
         self.ssh.execute_sudo(f"chmod 644 {license_path}")
-        
-        # 清理旧的.license目录（如果存在）
-        self.ssh.execute_sudo(f"rm -rf /home/{self.username}/.license")
-        
+
+        # v2.0.13（2026-12-03）：旧逻辑此处 `rm -rf /home/<u>/.license`，把
+        # gs_install 已装好的**正式 license**删掉了（重装/幂等重跑时尤其致命：
+        # 删完只剩 initdb 的临时许可，正式授权丢失且不可逆）。改为备份式：
+        # 存在则改名备份，不删。
+        home_license = f"/home/{self.username}/.license"
+        self.ssh.execute_sudo(
+            f"if [ -f {home_license} ]; then "
+            f"mv -f {home_license} {home_license}.bak.$(date +%Y%m%d%H%M%S); fi; true"
+        )
+
         self.logger.info("许可证文件已部署")
         return True
     
@@ -1509,15 +1516,47 @@ export PGUSER={self.username}
     def _install_single_license(self, pgdata: str) -> bool:
         """单机（vb_initdb 路径）license 安装。
 
-        gaussdb 默认按 $GAUSSHOME/etc/.lic 读 license（二进制字面量 "/../etc/.lic"
-        相对 GAUSSHOME），老实例成功形态正是该路径（600 dbuser）。此前 v2.0.9 装到
-        $HOME/.license 并写 license_path GUC——靠同机集群残留的 $GAUSSHOME/etc/.lic
-        兜底才能启动；干净单机（无集群残留）则启动报 "RSA_public_encrypt fopen:
-        Permission denied"（2026-11-29 .16 单机实测实锤）。
-        修复：license 落到 {home_site}/etc/.lic（= $GAUSSHOME/etc/.lic），600 dbuser，
-        不写 GUC（真实 GUC 名 vb_license_path，写错名反引入变量；老实例也无 GUC）。
+        ★★ 2026-12-03 .23 真机六段实验实测出的完整机制（勿再凭推测改，
+           每条都有真机证据，2026-12-03 现场客户故障即由此定位）：
+
+        【三个 license 落点】
+          1) $GAUSSHOME/etc/.lic —— **临时许可**位。vb_initdb **自动生成**
+             （260B，颁发时间=initdb 时刻，类型=临时，有效期 3 个月）。
+             gaussdb 启动时优先读它（二进制字面量 "/../etc/.lic" 相对 GAUSSHOME）。
+          2) $HOME/.license —— **正式 license** 位。集群路径 gs_install 就装这里
+             （.24/.25 现场实例实测：/home/vastbase/.license 与 etc/.lic 并存）。
+          3) license_path GUC 指向的文件 —— 正式 license 的**权威读取路径**。
+             两个 GUC 同源：license_path 与 vb_license_path（pg_settings 实测
+             两者 setting 相同，boot_val 默认 /etc/vastbase/.license）。
+
+        【实测矩阵（.23 隔离探针，逐 case 起停验证）】
+          - 无 GUC + etc/.lic 存在（临时许可）        → ✅ 启动成功
+          - 无 GUC + 正式 license 放 $HOME/.license   → ❌ license reload failed
+          - 无 GUC + 正式 license 放 $GAUSSHOME/.license → ❌ 同上
+          - 无 GUC + 正式 license 放 etc/.license     → ❌ 同上
+          - 有 GUC + 正式 license 在 GUC 指向处        → ✅ 启动成功
+          - 正式 license **覆盖** etc/.lic（临时许可位） → ❌ 炸库 shutdown
+          - 正式 license + GUC + etc/.lic 三者并存     → ✅ 启动成功且临时许可仍在
+
+        【两条硬结论】
+          A. 正式 license 必须配 license_path GUC——光放文件不设 GUC 一律失败
+             （gaussdb 默认 boot_val=/etc/vastbase/.license，该路径不存在）。
+          B. **绝不能把正式 license 覆盖到 etc/.lic**——那是临时许可位，覆盖后
+             gaussdb 解析失败直接 "license reload failed → shutdown database"。
+
+        【2026-12-03 现场故障根因】
+        客户用 v2.0.13 r7 装 1dn 报「未找到 license（soft=... 也不存在）」——
+        不是 license 缺失装不上，而是**本函数在 license 缺失时直接 return False
+        硬阻断**。实测：无正式 license 时 vb_initdb 自动生成临时许可，数据库
+        完全能起来（server started + 端口监听 + status running）。所以 license
+        缺失**不该阻断安装**，只告警。
+
+        本函数行为：
+          - 有正式 license → 装到 $HOME/.license（600 dbuser）+ 幂等写 license_path
+            GUC；**不碰 etc/.lic**（临时许可位保持原样）
+          - 无正式 license → 不阻断，记 warning，交给 initdb 生成的临时许可兜底
         """
-        gauss_license = f"{self.home_site}/etc/.lic"
+        home_license = f"/home/{self.username}/.license"
         soft_license = f"{self.soft_site}/vastbase-installer/license"
 
         # 1. 本地 LICENSE_FILE 存在则上传到 soft（集群路径同款落点）
@@ -1528,21 +1567,37 @@ export PGUSER={self.username}
                 self.ssh.execute_sudo(f"chmod 644 {soft_license}")
                 self.logger.info(f"license 已上传: {soft_license}")
 
-        # 2. soft license 存在 → 装到 $GAUSSHOME/etc/.lic（gaussdb 默认路径，600 dbuser）
+        # 2. soft license 存在 → 装到 $HOME/.license（对齐 gs_install 集群形态）
         stdout, _, code = self.ssh.execute_sudo(f"test -f {soft_license}")
-        if code == 0:
-            self.ssh.execute_sudo(f"cp -f {soft_license} {gauss_license}")
-            self.ssh.execute_sudo(
-                f"chown {self.username}:{self.groupname} {gauss_license} && chmod 600 {gauss_license}"
-            )
-            self.logger.info(f"license 已安装: {gauss_license}")
-        else:
+        if code != 0:
+            # ★ 不阻断：initdb 会自动生成临时许可（etc/.lic，3 个月有效），
+            #   数据库照样能起来（.23 实测 server started + 端口监听）。
+            #   只告警提示可后补正式 license。
             self.logger.warning(
-                f"未找到 license（soft={soft_license} 也不存在），单机可能无法启动——"
-                "请在 WebUI 上传授权文件后重试"
+                f"未找到正式 license（soft={soft_license} 不存在）："
+                "将使用 vb_initdb 自动生成的临时许可（$GAUSSHOME/etc/.lic，"
+                "有效期 3 个月）继续安装。如需正式 license，请上传授权文件后重装"
             )
-            return False
+            return True
 
-        # 3. 不写 license_path GUC：gaussdb 默认读 $GAUSSHOME/etc/.lic，
-        #    对齐老实例成功形态（postgresql.conf 无 license 相关 GUC）。
+        self.ssh.execute_sudo(f"cp -f {soft_license} {home_license}")
+        self.ssh.execute_sudo(
+            f"chown {self.username}:{self.groupname} {home_license} "
+            f"&& chmod 600 {home_license}"
+        )
+        self.logger.info(f"license 已安装: {home_license}")
+
+        # 3. 幂等写 license_path GUC（正式 license 的权威读取路径）
+        #    实测：没有这个 GUC，正式 license 放哪都起不来（gaussdb 默认
+        #    boot_val=/etc/vastbase/.license，该路径不存在 → license reload failed）。
+        #    官方 GUC 名就是 license_path（pg_settings 实测存在且被识别；
+        #    vb_license_path 是它的同源别名，两者 setting 相同）。
+        self.ssh.execute_sudo(
+            f"grep -qE \"^[[:space:]]*license_path[[:space:]]*=\" {pgdata}/postgresql.conf || "
+            f"printf \"license_path = '{home_license}'\\n\" >> {pgdata}/postgresql.conf"
+        )
+        self.logger.info(f"license_path 已配置: {home_license}")
+
+        # ★ 绝不覆盖 $GAUSSHOME/etc/.lic —— 那是 vb_initdb 生成的临时许可位，
+        #   覆盖会导致启动即 "license reload failed → shutdown database"（.23 实测）。
         return True

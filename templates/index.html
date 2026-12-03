@@ -143,9 +143,9 @@
             <div class="form-grid">
               <label>数据库安装包<input type="file" name="dbPackage"></label>
               <label>HAS 安装包<input type="file" name="hasPackage"></label>
-              <label>授权文件<input type="file" name="licenseFile"></label>
+              <label>授权文件 <span class="text-xs text-muted">（可不传：将使用 3 个月临时许可）</span><input type="file" name="licenseFile"></label>
               <label class="yum-field"><span>YUM 离线镜像源 <a class="help-icon" href="/docs/make-yum-offline-package" target="_blank" title="点击查看YUM离线镜像源构建教程">?</a></span><input type="file" name="yumRepo"></label>
-              <label>OSWatcher<input type="file" name="oswatchPackage"></label>
+              <label>OSWatcher <span class="text-xs text-muted">（已内置 oswbb840_v4.3.tar，可不上传）</span><input type="file" name="oswatchPackage"></label>
             </div>
             <div class="mt-2.5 rounded-md border border-dashed border-line bg-soft px-3 py-2.5">
               <label class="switch-inline"><input type="checkbox" id="packagesOnTarget" name="packagesOnTarget"><span>安装包已在目标机器上（网络慢免上传，直接使用机器内安装包）</span></label>

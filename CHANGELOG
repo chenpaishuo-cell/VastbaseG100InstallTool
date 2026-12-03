@@ -1,8 +1,19 @@
 
 ## 2.0.13
-date: 2026-11-26（2026-11-28 调整，2026-12-02 补单机 license 修复）
+date: 2026-11-26（2026-11-28 调整，2026-12-02 补单机 license 修复，2026-12-03 重做单机 license 机制）
 
-### 单机 1dn license 落点修复（2026-12-02 干净单机实测暴露）
+### 单机 1dn license 机制重做（2026-12-03 客户现场故障 + .23 六段真机实验定案）
+> ⚠ 本节**取代**上一节「单机 1dn license 落点修复（2026-12-02）」的结论。12-02 那次是凭推测改的（把正式 license 装到 `$GAUSSHOME/etc/.lic`），12-03 在 .23 隔离探针上做了六段实验（起停逐 case 验证），证明 12-02 的结论**错了**，且**照 12-02 的代码装会把库装炸**。以下为真机实测定案。
+
+- fix: **无正式 license 时单机安装被硬阻断（客户 v2.0.13 r7 装 1dn 报「未找到 license」整个安装失败）**——`_install_single_license` 在 soft 下无 license 时直接 `return False`，主流程判失败中止。但实测证明：**license 根本不是单机能起来的必要条件**——`vb_initdb` 会**自动生成临时许可**（`$GAUSSHOME/etc/.lic`，260B，类型=临时，有效期 3 个月），数据库完全能起来（.23 实测 server started + 端口监听 + status running）。修复：license 缺失**不再阻断安装**，只记 warning 提示可后补正式 license
+- fix: **正式 license 落点与读取路径（12-02 结论推翻重做）**——真机实测矩阵：无 `license_path` GUC 时，正式 license 放 `$HOME/.license` / `$GAUSSHOME/.license` / `$GAUSSHOME/etc/.license` 三个落点**全部启动失败**（gaussdb 默认 `boot_val=/etc/vastbase/.license`，该路径不存在 → "license reload failed → shutdown database"）；**配了 GUC 指向正式 license 才是权威读取路径**。修复：正式 license 装到 `$HOME/.license`（对齐 gs_install 集群形态，.24/.25 现场实例实测该处有正式 license）+ 幂等写 `license_path` GUC 指向它（600 dbuser）
+- fix: **正式 license 覆盖 `etc/.lic` 会炸库（最危险，12-02 代码正是这么改的）**——`etc/.lic` 是 `vb_initdb` 自动生成的**临时许可位**，把正式 license cp 覆盖上去后，gaussdb 读 `etc/.lic` 解析失败直接 "license reload failed: ERROR fopen error No such file or directory, , shutdown database."（.23 实测，库起不来）。修复：正式 license **绝不碰 `etc/.lic`**，临时许可与正式 license 两者并存互不干扰（.23 实测启动成功且 `--view-temporary` 仍能读到临时许可）
+- fix: **集群路径 upload_license 会删掉正式 license**——旧逻辑 `rm -rf /home/<u>/.license` 把 gs_install 已装好的正式授权删了（幂等重跑/重装时正式授权不可逆丢失）。改为备份式改名（`mv` 成 `.bak.<时间戳>`），不删
+- fix: **发布包默认 LICENSE_FILE 指向不存在的文件**——`config/install_config.json` 的 `LICENSE_FILE` 写着 `packages/Vastbase_G100_license_20260531`（同事机器上的 license，本机没有），而发布包 `packages/` 内因打包规则（排除 `*license*`）根本不带 license 文件 → 客户装 1dn 必然落到"无 license"分支。修复：默认置空（无 license 时走临时许可，不再阻断）
+- feat: **WebUI 提示补齐**——「授权文件」标注"可不传：将使用 3 个月临时许可"；「OSWatcher」标注"已内置 oswbb840_v4.3.tar，可不上传"（打包产物 packages/ 内置该包）
+- 附：12-02 同批次的「GAUSSHOME 属主递归 chown」与「cron.allow 白名单」修复**保留有效**，本节未改动
+
+### 单机 1dn license 落点修复（2026-12-02 干净单机实测暴露）〔已被上一节取代，仅存档〕
 - fix: **单机 license 装错路径 + GAUSSHOME 属主未递归收编，干净单机启动即 "RSA_public_encrypt fopen:Permission denied"**——gaussdb 默认按 `$GAUSSHOME/etc/.lic` 读 license（二进制字面量 "/../etc/.lic"），老实例成功形态正是该路径（600 dbuser）。此前 v2.0.9 起单机把 license 装到 `$HOME/.license` 并写 `license_path` GUC（真实 GUC 名 `vb_license_path`，写错名等于没配）——一直靠同机集群残留的 `$GAUSSHOME/etc/.lic` 兜底才没暴露；12-02 在无任何集群残留的 .16 干净单机（vastbase1 共存）上实锤。修复：①license 落到 `{home_site}/etc/.lic`（= $GAUSSHOME/etc/.lic），chown dbuser + chmod 600，不写 GUC（对齐老实例）；②单机解压 .tar.bz2 后 `chown -R` 递归收编 GAUSSHOME 属主（此前只 chown 顶层，bin/etc/lib 仍属包内 vastbase，vastbase1 连 version.cfg(640) 都读不了）
 - fix: **单机 vb_tool AWR 采样静默失败（非默认用户不在 cron.allow）**——vb_tool awr enable 内部以当前用户执行 crontab，非默认用户名（vastbase1 共存/多实例）不在 /etc/cron.allow 时报 "not allowed to use this program (crontab)"，AWR 采样开不起来（.16 单机 vastbase1 实测，awr show 返回 DISABLED）。默认用户 vastbase 由厂商装机放进 cron.allow 故从未暴露；工具自身装后 crontab（core_guard/logCleanup/backup）走 root 的 `crontab -u` 不受此限。修复：create_user_and_directories 阶段 `_allow_user_crontab` 把 dbuser 幂等追加进 /etc/cron.allow（touch + grep -qxF + echo >>），修复后 .16 单机 awr show=ENABLED、采样 cron 两行就位
 - fix: **CM 节点换选残留 crontab 清不掉**——run_all_nodes（含 cleanup_stale_crontabs）只对 DN 节点（dn_ips）执行，CM-only 节点上历史 logCleanup/backup 残留（如指向不存在的 dn*/pg_log 的日志清理行）清不掉（2026-12-02 B 轮 .25(CM) 实测残留 1 行 logCleanup 实锤）。修复：main.py 在 dn_ips 循环后对 CM-only 节点（cluster_ips 不在 dn_ips）补跑 cleanup_stale_crontabs（仅此一项，oswatch/stats/core_guard 仍 DN 专属）
