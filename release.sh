@@ -101,6 +101,12 @@ cleanup_staging() {
   # whats_new.json）。白名单保留上述三件，其余 .json 全删。
   find "$STAGING_DIR/config" -maxdepth 1 -type f -name '*.json' \
     ! -name 'install_config.json' ! -name 'whats_new.json' -delete 2>/dev/null || true
+
+  # v2.0.13 r9：scripts/ 打包卫生——测试结果 txt（含机器信息）与内部测试
+  # 驱动 install_matrix_driver.py（引用测试机 IP）不进分发包；客户侧资产只
+  # 保留 vb_check.sh（运维健康检查）+ vb_install_check.sh（装后验收）。
+  find "$STAGING_DIR/scripts" -name '*测试结果*' -type f -delete 2>/dev/null || true
+  rm -f "$STAGING_DIR/scripts/install_matrix_driver.py" 2>/dev/null || true
 }
 
 need_cmd tar
