@@ -23,6 +23,7 @@
 #   ./vb_install_check.sh vastbase       # 指定用户
 #   ./vb_install_check.sh --flow backup,oswatch,awr   # 断言设计项清单（不传=自适应探测）
 #   ./vb_install_check.sh --data-dir /data --backup-dir /backup   # 路径覆盖
+#   ./vb_install_check.sh vastbase --peers 172.17.148.24,172.17.148.25  # 集群：主节点视角核对备节点统计目录
 #   退出码: 0=无 FAIL；1=存在 FAIL（WARN 不影响）
 #===============================================================================
 set -u
@@ -30,6 +31,7 @@ set -u
 DBUSER=""
 OVERRIDE_FLOW=""
 OVERRIDE_DATA="" ; OVERRIDE_BACKUP="" ; OVERRIDE_SOFT=""
+PEERS=""          # 集群其它节点 IP（逗号分隔）：主节点视角核对备节点统计目录
 PASS=0; FAIL=0; WARN=0; SKIP=0
 
 while [ $# -gt 0 ]; do
@@ -38,6 +40,7 @@ while [ $# -gt 0 ]; do
         --data-dir)   OVERRIDE_DATA="$2"; shift 2 ;;
         --backup-dir) OVERRIDE_BACKUP="$2"; shift 2 ;;
         --soft-site)  OVERRIDE_SOFT="$2"; shift 2 ;;
+        --peers)      PEERS="$2"; shift 2 ;;
         -h|--help)    sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*)           echo "[错误] 未知参数: $1"; exit 2 ;;
         *)            DBUSER="$1"; shift ;;
@@ -392,22 +395,73 @@ if [ -n "$STAT_PARENT" ] && [ -d "$STAT_PARENT" ]; then
     PO=$(owner_of "$STAT_PARENT")
     if [ "$PO" = "$DBUSER" ]; then
         vpass "统计目录 $STAT_PARENT 属主 $DBUSER（授权正确）"
-    else
-        vfail "统计目录 $STAT_PARENT 属主=$PO（期望 $DBUSER）——运行期 pgstat.tmp 将 Permission denied"
-    fi
-    # 统计目录本身（引擎自建 pg_stat_tmp 子目录）一并核
-    if [ -d "$STATS_DIR" ]; then
-        CO=$(owner_of "$STATS_DIR")
-        if [ "$CO" = "$DBUSER" ]; then
-            vpass "统计子目录 $STATS_DIR 属主 $DBUSER"
+        # 统计目录本身（引擎自建 pg_stat_tmp 子目录）一并核
+        if [ -d "$STATS_DIR" ]; then
+            CO=$(owner_of "$STATS_DIR")
+            if [ "$CO" = "$DBUSER" ]; then
+                vpass "统计子目录 $STATS_DIR 属主 $DBUSER"
+            else
+                vfail "统计子目录 $STATS_DIR 属主=$CO（期望 $DBUSER）"
+            fi
         else
-            vfail "统计子目录 $STATS_DIR 属主=$CO（期望 $DBUSER）"
+            vwarn "统计子目录 $STATS_DIR 不存在（引擎首次写入时自建；属主依赖父目录 tmpfs 挂载属主）"
         fi
     else
-        vwarn "统计子目录 $STATS_DIR 不存在（引擎首次写入时自建；属主依赖父目录 tmpfs 挂载属主）"
+        # 父目录不属本实例（共存形态：/stat_tmp 是全局唯一挂载点，由同机另一
+        # 实例持有）——本实例的统计目录对它无效，整体 SKIP 不误判（12-09 矩阵
+        # S1 共存实例实锤：vastbase1 的 /stat_tmp 属主是 vastbase，判 FAIL 是
+        # 误报——本实例没配 stats 目录，用不着 /stat_tmp）
+        if [ "$PO" = "root" ]; then
+            vskip "统计目录 $STAT_PARENT 属主=root（非本实例持有；本实例未配 stats 目录则正常）"
+        else
+            vfail "统计目录 $STAT_PARENT 属主=$PO（期望 $DBUSER）——运行期 pgstat.tmp 将 Permission denied"
+        fi
     fi
 else
     vfail "统计目录父链 $STAT_PARENT 不存在——stats_temp_directory 指向了不存在的路径"
+fi
+# v2.0.13（12-09 用户补）：集群环境统计目录主备节点都要验——主节点单看自己
+# 不够：备节点可能没配 stats_temp_directory 或 /stat_tmp 属主错，备库运行期
+# 同样会 pgstat.tmp Permission denied。用 --peers "ip1,ip2" 从主节点免密探测
+# 各备节点（ssh 不通只 WARN，不误判本机）。
+if [ -n "$PEERS" ]; then
+    for peer in $(echo "$PEERS" | tr ',' ' '); do
+        [ "$peer" = "$(hostname -I 2>/dev/null | awk '{print $1}')" ] && continue
+        # 先判该节点是否真有 DN 实例——CM-only 节点（3cm2dn 的第三个 CM）没有
+        # 数据目录/统计目录，核对它必然误报（12-09 实测：CM-only 机无
+        # /stat_tmp、非 stats_temp_directory 属正常形态）
+        P_DN=$(timeout 20 ssh -o BatchMode=yes -o StrictHostKeyChecking=no "$peer" \
+            "pgrep -u $(id -un) -f 'bin/vastbase .*-D' >/dev/null 2>&1 && echo HAS_DN || echo NO_DN" 2>&1 | tail -1)
+        if [ "$P_DN" != "HAS_DN" ]; then
+            vskip "节点 $peer 无 DN 实例（CM-only）——统计目录不适用"
+            continue
+        fi
+        P_OUT=$(timeout 25 ssh -o BatchMode=yes -o StrictHostKeyChecking=no "$peer" \
+            "stat -Lc '%U' $STAT_PARENT 2>/dev/null; stat -Lc '%U' $STATS_DIR 2>/dev/null; \
+             grep -hE '^[[:space:]]*stats_temp_directory' \$(ls -d /data*/vastdata/postgresql.conf 2>/dev/null | head -1) 2>/dev/null" 2>&1)
+        if ! echo "$P_OUT" | grep -q .; then
+            vwarn "备节点 $peer 探测失败（ssh 不通/无权限）——其统计目录未核对"
+            continue
+        fi
+        P_PARENT_OWNER=$(echo "$P_OUT" | sed -n 1p | grep -v 'Killed by signal' || true)
+        P_SUB_OWNER=$(echo "$P_OUT" | sed -n 2p | grep -v 'Killed by signal' || true)
+        P_CONF=$(echo "$P_OUT" | sed -n 3p | grep -v 'Killed by signal' || true)
+        if [ -n "$P_PARENT_OWNER" ]; then
+            [ "$P_PARENT_OWNER" = "$DBUSER" ] \
+                && vpass "备节点 $peer 统计目录 $STAT_PARENT 属主 $DBUSER" \
+                || vfail "备节点 $peer 统计目录 $STAT_PARENT 属主=$P_PARENT_OWNER（期望 $DBUSER）"
+        fi
+        if [ -n "$P_SUB_OWNER" ]; then
+            [ "$P_SUB_OWNER" = "$DBUSER" ] \
+                && vpass "备节点 $peer 统计子目录属主 $DBUSER" \
+                || vfail "备节点 $peer 统计子目录属主=$P_SUB_OWNER（期望 $DBUSER）"
+        fi
+        if [ -n "$P_CONF" ]; then
+            vpass "备节点 $peer 已配 stats_temp_directory（$(echo "$P_CONF" | sed 's/.*= *//')）"
+        else
+            vwarn "备节点 $peer 未见 stats_temp_directory 配置（未显式配=用引擎默认）"
+        fi
+    done
 fi
 
 #--- K. vb_tool / vbadmin ----------------------------------------------------------------

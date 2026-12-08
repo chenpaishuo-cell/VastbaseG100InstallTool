@@ -34,6 +34,7 @@ tests/_tmp_logs/
 release/
 
 config/runtime/
+config/async_pw.tmp
 
 # v2.0.13 HTML 安装报告（含明文密码，运行时产物不进 git）
 reports/
