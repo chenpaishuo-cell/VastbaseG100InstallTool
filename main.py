@@ -664,13 +664,14 @@ def main():
                     post = PostInstall(ssh, config)
                     try:
                         if not post.configure_database_params():
-                            logger.warning("数据库参数配置失败")
-                            phase3_results.append((dn_ips[0], "刷入标准化参数", "失败"))
-                        else:
-                            logger.info("数据库参数配置: 成功")
-                            phase3_results.append((dn_ips[0], "刷入标准化参数", "成功"))
-                    except Exception as e:
-                        phase3_results.append((dn_ips[0], "刷入标准化参数", f"异常: {e}"))
+                            # v2.0.13（12-08 矩阵 S5/S6 实锤）：参数配置失败含
+                            # 「数据库不就绪/集群终态非 Normal」门禁——继续装只会
+                            # 产出假成功（后续 vbadmin/备份/precheck 全软失败，
+                            # 作业照样 success）。升级为致命。
+                            raise RuntimeError(
+                                "数据库参数配置失败（含数据库就绪/集群终态 Normal 门禁）")
+                        logger.info("数据库参数配置: 成功")
+                        phase3_results.append((dn_ips[0], "刷入标准化参数", "成功"))
                     finally:
                         post.close()
                 else:

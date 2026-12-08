@@ -259,8 +259,32 @@ class Installer:
         pgport_val = str(getattr(self, "pgport", "") or self.config.get("PGPORT", "") or "")
         if pgport_val:
             ports[pgport_val] = "数据库端口(PGPORT)"
+        # v2.0.13（2026-12-08 矩阵 S1 实锤）：1dn（cm_count==0）不检查 CM 端口。
+        # 旧逻辑取 config 缺省 15000 一律入清单——共存场景（同机既有 1cm1dn 占
+        # 15000，另装 1dn）被"CM 端口占用"误杀，而 1dn 根本不用 CM 端口。
+        # getattr 兼容 Installer.__new__ 直造（单测）缺属性的构造方式。
         cm_port = str(self.config.get("CM_SERVER_PORT", "15000"))
-        if cm_port and cm_port != str(self.pgport):
+        if getattr(self, "cm_count", 1) > 0 and cm_port:
+            # v2.0.13（2026-12-08 矩阵 S5/S6 实锤）：CM/数据端口派生段碰撞校验。
+            # VastBase CM 拓扑的 DN 主备 HA 端口 = dataPort+1、CM HA 端口 =
+            # cmPort+1——用户填相同/相邻端口（如 dbPort=16200/cmPort=16201）会让
+            # DN 的 HA 通道撞上 cm_server：cm_agent 的 HA 协议包打进 CM（日志
+            # 特征 invalid frontend message type 0）→ CM 永远拿不到 DN 状态 →
+            # 集群卡 Unavailable、DN 卡 Pending，装出死集群。CM 端口须与数据
+            # 端口相隔 ≥2（标准组合 5432/15000 天然满足）。
+            try:
+                _cm_p, _db_p = int(cm_port), int(str(self.pgport))
+                if _cm_p == _db_p or _cm_p in (_db_p + 1,) or (_cm_p + 1) in (_db_p, _db_p + 1):
+                    self.logger.error(
+                        "端口校验失败：CM 端口 {0} 与数据端口 {1} 的派生段相撞"
+                        "（DN HA={2}、CM HA={3}）。CM 端口须与数据端口相隔 ≥2"
+                        "（如 dbPort=5432/cmPort=15000）。".format(
+                            _cm_p, _db_p, _db_p + 1, _cm_p + 1)
+                    )
+                    return False
+            except ValueError:
+                pass
+        if getattr(self, "cm_count", 1) > 0 and cm_port and cm_port != str(self.pgport):
             ports[cm_port] = "CM 端口"
         own_pat = self._own_instance_pattern()
         for port, label in ports.items():
@@ -535,40 +559,61 @@ class Installer:
         if not self._check_residual_dirs_owner():
             return False
 
-        dirs_to_create = [
-            (self.data_dir, "700"),
-            (self.backup_dir, "700"),
-            (self.soft_site, "700"),
-            (self.tool_site, "700"),
-            (self.has_site, "700"),
-            f"{self.backup_dir}/core_pattern",
-            f"{self.backup_dir}/archive_wals"
-        ]
-        for dir_info in dirs_to_create:
-            if isinstance(dir_info, tuple):
-                dir_path, mode = dir_info
-            else:
-                dir_path = dir_info
-                mode = "700"
-            stdout, stderr, code = self.cmd.mkdir(dir_path, mode=mode, sudo=True)
-            if code != 0:
-                self.logger.error(
-                    "目录创建失败: {} ({})".format(dir_path, (stderr or stdout or "").strip())
-                )
-                return False
-            stdout, stderr, code = self.cmd.chown(
-                dir_path, self.username, self.groupname, sudo=True
-            )
-            if code != 0:
-                self.logger.error(
-                    "目录属主设置失败: {} ({})".format(dir_path, (stderr or stdout or "").strip())
-                )
-                return False
+        if not self._create_instance_dirs():
+            return False
         # dbuser 视角实测写入：root 建目录全成功不代表 dbuser 能穿越父目录
         # （复用仲裁节点 /data=旧集群用户 700 的场景），gs_preinstall 才会炸
         if not self._check_dbuser_path_traversal():
             return False
         self.logger.info("用户和目录创建完成")
+        return True
+
+    def _create_instance_dirs(self) -> bool:
+        """创建本实例目录并授权（权限模型对齐用户装机标准）。
+
+        v2.0.13（2026-12-08 R8 用户实测修正）：旧版把 DATA_DIR/BACKUP_DIR 顶目录
+        （如 /data、/backup）也 chmod 700 + chown dbuser——顶目录常被多应用共享
+        （/data/soft 与其它应用目录共存是常态），整目录 700 会把其它应用挡在门外。
+        用户装机标准：
+          mkdir -p /data/{soft,vastdata,vblogs};  chmod 700 /data/{soft,vastdata,vblogs}
+          mkdir -p /backup/{backup,archive_wals,core_pattern}; chmod 700 同上
+          chown vastbase /data /backup（顶目录属 dbuser、保持 755 可遍历；
+          不做 -R 递归——递归会抢走同机其它应用目录的属主）
+        - 顶目录：mkdir -p + 显式 chmod 755 + chown（非递归）。显式 chmod 是因为
+          mkdir -p -m 对已存在目录不改权限——旧版装出的 700 顶目录必须改回来。
+        - 专用子目录：mkdir -p -m 700 + chown（非递归）。
+        """
+        top_dirs = [self.data_dir, self.backup_dir]
+        sub_dirs = [
+            self.soft_site,                      # {DATA_DIR}/soft（安装包）
+            f"{self.data_dir}/vastdata",         # 数据
+            f"{self.data_dir}/vblogs",           # 日志（gs_preinstall/OM 需要）
+            f"{self.data_dir}/tmp",              # 临时区（precheck 上传/staging）
+            f"{self.backup_dir}/core_pattern",   # core dump 归集
+            f"{self.backup_dir}/archive_wals",   # WAL 归档
+            self.tool_site,                      # /home/<u>/tool
+            self.has_site,                       # /home/<u>/has
+        ]
+        for d in top_dirs:
+            self.cmd.mkdir(d, mode="755", sudo=True)
+            # 修复旧版残留的 700 顶目录（mkdir -p -m 不作用于已存在目录）
+            self.ssh.execute_sudo(f"chmod 755 {shlex.quote(d)}")
+        for d in sub_dirs:
+            stdout, stderr, code = self.cmd.mkdir(d, mode="700", sudo=True)
+            if code != 0:
+                self.logger.error(
+                    "目录创建失败: {} ({})".format(d, (stderr or stdout or "").strip())
+                )
+                return False
+        for d in top_dirs + sub_dirs:
+            stdout, stderr, code = self.cmd.chown(
+                d, self.username, self.groupname, sudo=True
+            )
+            if code != 0:
+                self.logger.error(
+                    "目录属主设置失败: {} ({})".format(d, (stderr or stdout or "").strip())
+                )
+                return False
         return True
 
     def _check_residual_dirs_owner(self) -> bool:
@@ -1219,37 +1264,40 @@ exit 0
         注意：license是文件名，不是目录。gs_preinstall和gs_install会自动识别并安装。
         """
         self.logger.info("开始上传许可证...")
-        if not self.license_file:
-            self.logger.warning("未配置许可证文件，将使用临时许可证")
-            return True
-        
-        if not self.file_transfer.check_local_file(self.license_file):
-            self.logger.warning(f"本地许可证文件不存在: {self.license_file}")
-            return True
-        
-        # 目标路径：$SOFT_SITE/vastbase-installer/license (文件名，不是目录)
-        license_path = f"{self.soft_site}/vastbase-installer/license"
-        
-        # 直接上传license文件（不创建目录）
-        success, msg = self.file_transfer.upload(self.license_file, license_path)
-        if not success:
-            self.logger.error("许可证上传失败")
-            return False
-        
-        # 设置文件所有者
-        self.cmd.chown(license_path, self.username, self.groupname, sudo=True)
-        # 设置文件权限为 644
-        self.ssh.execute_sudo(f"chmod 644 {license_path}")
 
-        # v2.0.13（2026-12-03）：旧逻辑此处 `rm -rf /home/<u>/.license`，把
-        # gs_install 已装好的**正式 license**删掉了（重装/幂等重跑时尤其致命：
-        # 删完只剩 initdb 的临时许可，正式授权丢失且不可逆）。改为备份式：
-        # 存在则改名备份，不删。
+        # v2.0.13（2026-12-08 前移）：无论本轮是否带 license，先把上一轮残留的
+        # 正式授权改名备份。旧逻辑此块在下面的早退之后——"无 license 重装"时
+        # 上一轮的 .license 原样存活，_ensure_license_guc 会把它重新激活：
+        # 本轮明明没传 license，装完却带正式授权，"无 license 安装"语义被破坏。
+        # 备份块必须在任何 return 之前。同时保留 12-03 的语义：改名备份，绝不
+        # rm（正式授权不可逆丢失）。
         home_license = f"/home/{self.username}/.license"
         self.ssh.execute_sudo(
             f"if [ -f {home_license} ]; then "
             f"mv -f {home_license} {home_license}.bak.$(date +%Y%m%d%H%M%S); fi; true"
         )
+
+        if not self.license_file:
+            self.logger.warning("未配置许可证文件，将使用临时许可证")
+            return True
+
+        if not self.file_transfer.check_local_file(self.license_file):
+            self.logger.warning(f"本地许可证文件不存在: {self.license_file}")
+            return True
+
+        # 目标路径：$SOFT_SITE/vastbase-installer/license (文件名，不是目录)
+        license_path = f"{self.soft_site}/vastbase-installer/license"
+
+        # 直接上传license文件（不创建目录）
+        success, msg = self.file_transfer.upload(self.license_file, license_path)
+        if not success:
+            self.logger.error("许可证上传失败")
+            return False
+
+        # 设置文件所有者
+        self.cmd.chown(license_path, self.username, self.groupname, sudo=True)
+        # 设置文件权限为 644
+        self.ssh.execute_sudo(f"chmod 644 {license_path}")
 
         self.logger.info("许可证文件已部署")
         return True

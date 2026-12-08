@@ -1,6 +1,30 @@
 
 ## 2.0.13
-date: 2026-11-26（2026-11-28 调整，2026-12-02 补单机 license 修复，2026-12-03 重做单机 license 机制）
+date: 2026-11-26（2026-11-28 调整，2026-12-02 补单机 license 修复，2026-12-03 重做单机 license 机制，2026-12-08 R8 覆盖安装两问题修复）
+
+### 6 场景安装矩阵暴露问题修复（2026-12-08 .23/.24/.25 三机矩阵测试，三轮收敛）
+
+- fix: **CM/数据端口派生段碰撞无校验（矩阵 S5/S6 实锤：装出永久 Unavailable 死集群）**——VastBase CM 拓扑 DN 主备 HA 端口=dataPort+1、CM HA 端口=cmPort+1。用户填相邻端口（dbPort=16200/cmPort=16201）时 DN 的 HA 通道撞上 cm_server：cm_agent 的 HA 协议包打进 CM（日志特征 `invalid frontend message type 0`）→ CM 永远拿不到 DN 状态 → 仲裁失败 → 集群卡 Unavailable、DN 卡 Pending。修复：`_check_port_conflicts` 对 cm_count>0 增加 CM/数据端口派生段碰撞校验（cmPort==dbPort / cmPort==dbPort+1 / cmPort+1==dbPort / cmPort+1==dbPort+1 均拒绝），CM 端口须与数据端口相隔 ≥2
+- fix: **集群假成功三重软失败（矩阵 S5/S6 实锤，重量级）**——gs_install 终态 Abnormal、重启 `cm_ctl start` 601s 超时、主备切换"无法确定原主跳过"三个死亡信号全被 warning 吞掉，装出死集群照样报 success。修复：①`configure_database_params` 重启后 60s 不就绪 → 判败；②CM 形态新增**终态门禁**——重启后 `cluster_state` 非 Normal → 判败（附 cm_ctl view 排查指引）；③main.py 参数配置失败从 warning 升级为 RuntimeError 致命。修复后 S5/S6 集群 9.5 分钟成型 Normal（死集群时需 28 分钟）
+- fix: **1dn 共存安装被 CM 端口预检误杀（矩阵 S1 实锤）**——1dn（cm_count==0）不检查 CM 端口：旧逻辑取缺省 15000 一律入清单，同机既有 1cm1dn 占 15000 时另装 1dn 被误杀
+- fix: **OSWatcher 共存三连缺陷（矩阵 S1/S5 实锤 + 现场复现）**——①看护脚本 `ps -ef|grep OSWatcher` 全局计数：把同机其它实例的 OSWatcher 当成自己的（共存实例永远起不来）；②部署前 `pkill -f OSWatcher.sh` 全局杀：误杀其它实例的监控进程；③厂商 `startOSWbb.sh` 入口 `ps -ef|grep OSWatcher` 全局探测：任何用户的 OSWatcher 在跑都拒绝新启动（共存永久堵死 + 单机偶发竞态拒绝）。修复：看护脚本 ps/kill 全按本用户过滤（`ps -u $(id -un)`）+ 直接启动 `./OSWatcher.sh`（等价复刻厂商 LC_ALL=C + 后台拉起，绕过其全局探测）+ 3 次重试留痕；部署 pkill 加 `-u`；装后验证计数按用户过滤（阈值 ≥1）。附：生成脚本里 `$( )` 无需转义——`\\$` 会以字面反斜杠+`$` 落盘，sh 直接语法错误（本批踩坑实锤，脚本从 kill 行起全部失效）
+- fix: **1dn 覆盖安装后 OM 自启残留行死路径（矩阵 S2 实锤）**——上轮集群的 om_monitor/CheckSshAgent 行残留，1dn 的 vasthome 是纯数据库包（无 OM 组件），两行每分钟报错。`cleanup_stale_crontabs` 在 cm_count==0 时清这两类残留行
+- fix: **无 license 重装静默继承上轮正式授权（矩阵场景设计时发现）**——`upload_license` 的旧授权备份改名块原在两个早退分支之后：无 license 重装时主节点残留 `.license` 原样存活，`_ensure_license_guc` 把它重新激活，"无 license 安装"装完却带正式授权。备份块前移到任何 return 之前
+- fix: **vb_install_check.sh 三处判读修正**——①备份实例存在性改目录判定（`backups/BACKUP`）：`show --instance` 在空备份集时表头不含实例名字面量，grep 文本判误报（矩阵 .24 实锤）；②`/stat_tmp` 属主为其它实例时整体 SKIP（全局唯一挂载点，共存场景不背锅）；③无 license 覆盖安装时备节点残留 `.license`（上轮 gs_install 分发，主节点已被备份改名但备节点无人回收）降 WARN——GUC 未配置不会生效，无碍运行
+- feat: **6 场景安装矩阵驱动脚本**（`scripts/install_matrix_driver.py`，三轮实测沉淀）——multipart 提交→轮询终态→逐节点 vb_install_check→附加探针（/data 其它应用目录权限）→统一报告；场景参数化（模式/license/WDR/AWR/覆盖/端口/用户），`--only=S1,S5` 可单跑，`--skip-prep` 复用环境；含幂等推包（1dn 清理会删机上 HAS 包——排除名单只含本轮引用包，属设计行为）
+
+### 覆盖安装 crontab 清空 + 顶目录权限 + 集群 license GUC + 验收脚本（2026-12-08 用户 .23 实测 R8 报障）
+
+
+- fix: **覆盖安装后整个 crontab 被清空（om_monitor/OSWatch/awr 自愈行全丢，只剩备份行）**——根因是 `ConfigureBackup._cleanup_crontab` 把过滤后的 crontab 内容拼进 `echo '{filtered}'` 传给 shell。crontab 里 vb_tool awr 的采样行自带单引号（`/bin/bash -lc '...' >/dev/null 2>&1`），提前闭合外层引号后，行内的 `>/dev/null` 变成 **echo 自身的输出重定向** → 送到管道的是**空输入** → `crontab -` 把整个 crontab 清空（12-08 日志 20371~20376 行实锤：命令 rc=0、随后 `crontab -l` 只剩 `setup_crontab` 补回的备份一行）。修复：改为管道内过滤 `crontab -l | grep -v -F 'vb_backup.sh' | crontab -`（与 cleanup_stale_crontabs 同款形态），crontab 内容零经过本地字符串拼接，含引号/重定向符的行也天然安全
+- fix: **DATA_DIR/BACKUP_DIR 顶目录（如 /data、/backup）被 chmod 700**——旧版目录创建把顶目录也 700 掉；顶目录常被多应用共享（/data/soft 与其它应用目录共存是常态），整目录 700 把其它应用挡在门外。修正为用户装机标准：顶目录 `mkdir -p` + 显式 `chmod 755`（修复旧装残留的 700）+ chown dbuser（**非递归**，不抢同机其它应用目录属主）；700 只给专用子目录 `{DATA_DIR}/{soft,vastdata,vblogs,tmp}` 与 `{BACKUP_DIR}/{backup,archive_wals,core_pattern}`；目录创建逻辑抽成 `_create_instance_dirs()` 便于测试
+- fix: **vb_probackup 备份实例目录 `{BACKUP_DIR}/backup` 权限漂移**——dbuser mkdir 受 umask 影响落成 755，与其它备份子目录（archive_wals/core_pattern 均 700）不一致。补 `chmod 700`
+- fix: **集群路径 license GUC 缺口（正式授权静默不生效）**——12-08 .23 实测：1cm1dn 装完 `show license_path` = `/etc/vastbase/.license`（boot_val 默认值），`vb_licensetool --dump` 报 `No such file or directory`——集群路径（gs_install）**没有任何代码写 license_path GUC**：WebUI 表单 file input 不回填（浏览器安全特性），隐藏字段 `licenseFileName` 兜底返回 `packages/<名字>`（文件从未保存）→ `upload_license` 本地检查失败跳过 → soft 无 license → gs_install "license file does not exist, no need to copy" → 正式授权从未生效，库一直跑在 3 个月临时许可上（到期即无法启动）；即便 license 上传成功（gs_install 拷到 `$HOME/.license`），GUC 依然无人写。修复：`PostInstall._ensure_license_guc()`——装后参数配置末尾、重启**之前**幂等补写：`$HOME/.license` 在场且 conf 无 GUC → `vb_guc set`（单机 `-D pgdata` / 集群 `-N all -I all`）+ grep 复核（vb_guc 静默不写时直接追加兜底）；license 不在场**绝不写**（指向缺失文件的 GUC 会让下次重启直接 "license reload failed → shutdown"），conf 残留悬空 GUC 时醒目警告。.23 真机闭环：GUC 写入 → cm_ctl 重启 → `show license_path` 返回实际路径 + `--dump` 读出正式授权（G100/2969 年永久）
+- feat: **`scripts/vb_install_check.sh` 安装后验收检查脚本**——「安装成功 ≠ 状态正确」：crontab 清空与顶目录 700 两问题均因装后无人核对而漏过。新脚本与 `vb_check.sh`（运维健康检查）互补，回答「该装的都装了吗、装的都活吗」：11 大项（运行状态[单机/集群自适应三通道判定]/license[vsql show + licensetool --dump 权威验链]/环境变量/目录权限[顶 755 禁 700]/crontab 设计项落位[正向期望+死路径+重复行反向检查]/AWR/OSWatcher/备份/参数/stats tmpfs/vb_tool+vbadmin），PASS/FAIL/WARN/SKIP 分级，FAIL 退出码 1。.23 实测抓出全部 12-08 真问题（CM 判定修正后 46 PASS/0 FAIL 基线）
+- fix: **CM 形态判定不能按 cm_server 进程名**——此代 HAS（3.6_7410）CM 服务进程名是 `has_server`：`vasthome/bin/cm_server` 只是 has_server 的符号链接，进程 comm/args 均显示 has_server，按 cm_server 进程名判形态必漏判（post_install 重启已用 cm_ctl query 语义判据，检查脚本同样改三通道：has_server 进程 + `has/cm_server/cm_server.pid` + 15000 端口，命中≥2 判集群；cm_ctl query 全程 timeout 15 防 CM 半死挂起）
+- 附：.23 现场善后——被清空的 crontab 按 12-03 快照原版恢复（om_monitor/CheckSshAgent/OSWatch/日志清理/备份 7 行，引用路径逐一验证）；/data 700→755；12-03 耦合测试残留 `/data/backup`（属主悬空 uid 1005，1.1G oswbb 归档）挪至 `/root/residue_vbtest_20261203`；12-08 重放测试期间发现用户轮 LOCAL 分支无排除 `rm` 清掉了机内 2.2 测试包（设计行为：LOCAL 分支上传前清 soft 残留），已回传用户实际使用的 3.0_Build9 原包重装
+
+
 
 ### 单机 1dn license 机制重做（2026-12-03 客户现场故障 + .23 六段真机实验定案）
 > ⚠ 本节**取代**上一节「单机 1dn license 落点修复（2026-12-02）」的结论。12-02 那次是凭推测改的（把正式 license 装到 `$GAUSSHOME/etc/.lic`），12-03 在 .23 隔离探针上做了六段实验（起停逐 case 验证），证明 12-02 的结论**错了**，且**照 12-02 的代码装会把库装炸**。以下为真机实测定案。

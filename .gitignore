@@ -12,6 +12,8 @@ logs/
 db_scripts/
 venv/
 packages/*.tar.gz
+# WebUI 现场上传的安装包/license 落盘目录（敏感，绝不进 git）
+packages/uploads/
 .version
 prompt.md
 

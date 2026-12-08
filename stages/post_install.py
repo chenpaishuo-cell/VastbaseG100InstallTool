@@ -225,6 +225,12 @@ class PostInstall:
         else:
             self.logger.info("WDR 快照保持标准化基线 off（未勾选/未配置）")
 
+        # v2.0.13（2026-12-08）：license GUC 幂等补写——必须在下面重启之前，
+        # 一次重启同时应用参数与 license 路径。
+        if not self._ensure_license_guc():
+            # 失败不阻断装后流程（license 有临时许可兜底），但记录失败原因
+            self.logger.warning("license GUC 补写未完成（详见上方日志）")
+
         # 集群模式：分发 pg_hba 0.0.0.0/0 到备 DN 节点（2026-09-18 修复）
         # 根因：gs_guc set -h 只写主节点本地 pg_hba，备节点只有 OM 管理的逐 IP
         # 条目（集群内部通信 OK），外部客户端直连备节点缺全放行条目。
@@ -295,9 +301,38 @@ class PostInstall:
                 break
             self.logger.info("数据库未就绪，{}0秒后重试({}/6)...".format(attempt + 1, attempt + 1))
         if not ready:
-            self.logger.warning("数据库重启后 60 秒仍未就绪，后续操作可能失败")
-        else:
-            self.logger.info("数据库重启完成")
+            # v2.0.13（12-08 矩阵 S5/S6 实锤）：就绪失败从 warning 升级为判败——
+            # 死库（如 DN 卡 Pending 拒连）继续装只会产出"假成功"（vbadmin/备份
+            # /precheck 全软失败，作业照样 success）
+            self.logger.error("数据库重启后 60 秒仍未就绪——判安装失败")
+            return False
+        self.logger.info("数据库重启完成")
+
+        # v2.0.13（12-08 矩阵 S5/S6 实锤）：CM 形态终态门禁——重启后
+        # cluster_state 必须 Normal，否则判安装失败。此前 gs_install Abnormal、
+        # cm_ctl start 601s 超时、主备切换"无法确定原主跳过"三重死亡信号全被
+        # warning 吞掉，装出 DN 永久 Pending 的死集群还报 success（端口撞车
+        # 实锤：cmPort=16201 撞 DN HA 端口=dataPort+1，cm_server 抢绑定后
+        # cm_agent 的 HA 协议包打进 CM——日志特征 invalid frontend message
+        # type 0 → CM 永远拿不到 DN 状态 → 仲裁失败）。
+        if cm_managing:
+            q, _, qrc = self.dbuser_ssh.execute(
+                "source ~/.Vastbase && timeout 30 cm_ctl query", timeout=60
+            )
+            state = ""
+            for ln in (q or "").splitlines():
+                if "cluster_state" in ln:
+                    state = ln.split(":", 1)[-1].strip()
+                    break
+            if qrc != 0 or state != "Normal":
+                self.logger.error(
+                    "[终态门禁] cluster_state={0}（期望 Normal）——集群不可用，"
+                    "判安装失败。排查：cm_ctl view 核对端口/拓扑（CM 端口须与"
+                    "数据端口相隔≥2，DN HA=数据端口+1）；CM 日志在 "
+                    "$DATA_DIR/vblogs/vastbase/cm/cm_server/".format(state or "未知")
+                )
+                return False
+            self.logger.info("[终态门禁] cluster_state: Normal")
 
         # 集群模式查询各节点状态
         if self.dn_count > 1:
@@ -307,6 +342,96 @@ class PostInstall:
             for line in stdout.strip().splitlines():
                 self.logger.info("[query] {}".format(line))
 
+        return True
+
+    def _ensure_license_guc(self) -> bool:
+        """装后幂等补写 license_path GUC（2026-12-08 .23 集群路径实测缺口）。
+
+        【事故形态】12-08 用户 .23 装 1cm1dn：WebUI 传过 license 但 file input
+        为空（浏览器不回填）→ LICENSE_FILE 落到 packages/<名字>（文件从未保存）
+        → upload_license 本地检查失败跳过 → soft 无 license → gs_install "license
+        file does not exist, no need to copy" → $HOME/.license 未装、GUC 未写。
+        集群路径此前【没有任何代码写 license_path GUC】——即便 license 上传成功
+        （gs_install 拷到 $HOME/.license），conf 仍是 boot_val
+        /etc/vastbase/.license（该路径不存在）→ 正式授权实际不生效，库一直跑在
+        3 个月临时许可上，到期即无法启动。实测（show license_path = /etc/vastbase/
+        .license + vb_licensetool --dump 报 No such file or directory）。
+
+        【修法】重启前幂等补写（重启在其后一并应用）：
+          - $HOME/.license 存在且 conf 无 license_path → vb_guc 写
+            "license_path='<home>/.license'"（单机 -D pgdata / 集群 -N all -I all，
+            与标准化参数同款形态）+ grep 复核。
+          - $HOME/.license 存在且 conf 已有 → 跳过（幂等）。
+          - $HOME/.license 不存在 → 不写（写了指向缺失文件的 GUC，下次重启
+            直接 "license reload failed → shutdown"，比不写更糟）；
+            若 conf 残留指向缺失文件的 license_path → 醒目警告
+            （install 侧单机路径 _install_single_license 同款语义，两边对齐）。
+        """
+        home_license = f"/home/{self.username}/.license"
+        conf = f"{self.pgdata}/postgresql.conf"
+        out, _, rc = self.ssh.execute_sudo(f"test -f {home_license}")
+        if rc != 0:
+            # 正式 license 不在场：确认没有会炸重启的残留 GUC
+            chk, _, _ = self.ssh.execute_sudo(
+                f"grep -E '^[[:space:]]*license_path[[:space:]]*=' {conf} 2>/dev/null"
+            )
+            if (chk or "").strip():
+                self.logger.warning(
+                    "[license] 正式 license 不在 {0}，但 postgresql.conf 残留 GUC：{1} "
+                    "——该行指向的文件不存在，下次重启将 \"license reload failed → "
+                    "shutdown\"！请删除该行或补装 license 后重启".format(
+                        conf, chk.strip())
+                )
+            else:
+                self.logger.info(
+                    "[license] 无正式 license（{0} 不存在）：继续使用 vb_initdb "
+                    "自动生成的临时许可（$GAUSSHOME/etc/.lic，3 个月）".format(home_license)
+                )
+            return True
+
+        # 正式 license 在场 → 幂等写 GUC
+        chk, _, _ = self.ssh.execute_sudo(
+            f"grep -cE '^[[:space:]]*license_path[[:space:]]*=' {conf} 2>/dev/null"
+        )
+        if (chk.strip() or "0") != "0":
+            self.logger.info("[license] license_path GUC 已在位（{0}），跳过".format(conf))
+            return True
+        if self.dn_count <= 1:
+            lic_cmd = ("source ~/.Vastbase && vb_guc set -D {} "
+                       "-c \"license_path='{}'\"").format(self.pgdata, home_license)
+        else:
+            lic_cmd = ("source ~/.Vastbase && vb_guc set -N all -I all "
+                       "-c \"license_path='{}'\"").format(home_license)
+        out, err, rc = self.dbuser_ssh.execute(lic_cmd, timeout=120)
+        if rc != 0:
+            self.logger.error(
+                "[license] license_path GUC 写入失败(rc={}): {}".format(
+                    rc, (err or out or "").strip()[:200])
+            )
+            return False
+        # grep 复核（防"命令成功但没写进 conf"——vb_guc 兼容性差异的已知坑族）
+        chk2, _, _ = self.ssh.execute_sudo(
+            f"grep -cE '^[[:space:]]*license_path[[:space:]]*=' {conf} 2>/dev/null"
+        )
+        if (chk2.strip() or "0") == "0":
+            # vb_guc 可能写进 postgresql.conf.auto 而非 postgresql.conf：
+            # 直接追加兜底（单机路径 _install_single_license 同款写法）
+            self.logger.warning(
+                "[license] vb_guc 后 conf 仍无 license_path，改直接追加兜底"
+            )
+            self.ssh.execute_sudo(
+                f"grep -qE \"^[[:space:]]*license_path[[:space:]]*=\" {conf} || "
+                f"printf \"license_path = '{home_license}'\\n\" >> {conf}"
+            )
+            chk3, _, _ = self.ssh.execute_sudo(
+                f"grep -cE '^[[:space:]]*license_path[[:space:]]*=' {conf} 2>/dev/null"
+            )
+            if (chk3.strip() or "0") == "0":
+                self.logger.error("[license] 直接追加仍未落位，请人工核查 conf")
+                return False
+        self.logger.info(
+            "[license] license_path GUC 已写入 → {0}（重启后正式授权生效）".format(home_license)
+        )
         return True
 
     def _distribute_pg_hba_to_standby(self):
@@ -522,6 +647,17 @@ WantedBy=multi-user.target
         整体重写为本工具托管版：部署路径烤入、cd 失败即退出、kill 空参防护
         （xargs -r）、archive 不存在不 mv、启动输出留痕。
         crontab 每 5 分钟调用本脚本，进程在则直接退出，不在则拉起。
+
+        v2.0.13（2026-12-08 矩阵 S1/S5 实锤，共存三连修）：
+        ① ps 计数/kill 全部按【本用户】过滤——全局计数会把同机其它实例的
+          OSWatcher 当成自己的（vastbase1 永远起不来），全局 kill 会误杀
+          其它实例的监控进程；
+        ② 直接启动 ./OSWatcher.sh 绕过厂商 startOSWbb.sh——其入口的
+          `ps -ef | grep OSWatcher` 是全局探测，任何用户的 OSWatcher 在跑
+          都拒绝新启动（共存场景永久堵死 + 单机偶发竞态拒绝）；
+          startOSWbb 的有效逻辑仅 LC_ALL=C + 后台拉起 OSWatcher.sh，此处
+          等价复刻；
+        ③ 启动带 3 次重试 + 失败留痕。
         """
         return (
             "#!/bin/sh\n"
@@ -529,17 +665,31 @@ WantedBy=multi-user.target
             "# 由安装工具生成，勿手工修改；厂商包内同名脚本已被本文件整体覆盖。\n"
             f"checkPath={oswbb_home}\n"
             "currentTime=`date \"+%F_%H%M%S\"`\n"
-            "ops=`ps -ef|grep OSWatcher|grep -v grep|wc -l`\n"
-            "if [ \"$ops\" -gt 1 ]; then\n"
+            "ops=`ps -u $(id -un) -f|grep OSWatcher|grep -v grep|wc -l`\n"
+            "if [ \"$ops\" -ge 1 ]; then\n"
             "    echo 'OSWatcher is running'\n"
             "    exit 0\n"
             "fi\n"
             "cd \"$checkPath\" || exit 1\n"
-            "ps -ef|grep -i OSWatch|grep -v grep|grep -v 'checkOSWatch.sh'"
+            "ps -u $(id -un) -f|grep -i OSWatch|grep -v grep|grep -v 'checkOSWatch.sh'"
             "|awk '{print $2}'|xargs -r kill -9\n"
             "rm -rf locks\n"
             "[ -d archive ] && mv archive archive_bak.$currentTime\n"
-            "nohup ./startOSWbb.sh 10 720 gzip > startOSWbb.sh.out 2>&1 &\n"
+            "LC_ALL=C\n"
+            "export LC_ALL\n"
+            "i=1\n"
+            "while [ \"$i\" -le 3 ]; do\n"
+            "    nohup ./OSWatcher.sh 10 720 gzip > startOSWbb.sh.out 2>&1 &\n"
+            "    sleep 3\n"
+            "    c=`ps -u $(id -un) -f|grep OSWatcher.sh|grep -v grep|wc -l`\n"
+            "    [ \"$c\" -ge 1 ] && exit 0\n"
+            "    echo \"OSWatcher start attempt $i failed; last: `tail -1 startOSWbb.sh.out 2>/dev/null`\"\n"
+            "    ps -u $(id -un) -f|grep -i OSWatch|grep -v grep|grep -v 'checkOSWatch.sh'"
+            "|awk '{print $2}'|xargs -r kill -9\n"
+            "    rm -rf locks\n"
+            "    i=`expr $i + 1`\n"
+            "done\n"
+            "exit 1\n"
         )
 
     def configure_oswatch(self) -> bool:
@@ -562,12 +712,15 @@ WantedBy=multi-user.target
                     # v2.0.13：删旧目录前先杀残留 OSWatcher 进程——旧进程 cwd
                     # 指向即将 rm 的目录（数据写进虚空），且其存在让 guard 的
                     # ps 计数误判"已运行"、新目录永远没有活进程
-                    # （第七跑实测：进程在跑但 archive 0 文件）
+                    # （第七跑实测：进程在跑但 archive 0 文件）。
+                    # v2.0.13（12-08 矩阵 S1 实锤）：pkill 加 -u 只杀【本实例
+                    # 用户】的残留——全局 pkill 会把同机其它实例（共存部署）的
+                    # OSWatcher 一起杀掉。
                     self.ssh.execute_sudo(
-                        "pkill -f OSWatcher.sh 2>/dev/null; "
-                        "pkill -f OSWatcherFM.sh 2>/dev/null; sleep 2; "
-                        "pkill -9 -f OSWatcher.sh 2>/dev/null; "
-                        "pkill -9 -f OSWatcherFM.sh 2>/dev/null; true"
+                        f"pkill -u {self.username} -f OSWatcher.sh 2>/dev/null; "
+                        f"pkill -u {self.username} -f OSWatcherFM.sh 2>/dev/null; sleep 2; "
+                        f"pkill -9 -u {self.username} -f OSWatcher.sh 2>/dev/null; "
+                        f"pkill -9 -u {self.username} -f OSWatcherFM.sh 2>/dev/null; true"
                     )
                     self.ssh.execute_sudo(f"rm -rf {oswbb_home}")
                     self.ssh.execute_sudo(f"mkdir -p {parent} && tar xf {oswbb_home}.tar -C {parent}")
@@ -631,6 +784,9 @@ WantedBy=multi-user.target
 
         # v2.0.13：部署即拉起一次（不等 crontab 的 5 分钟周期），并验证进程在跑。
         # 此前装完要等最长 5 分钟监控才启动，且脚本路径错误要到下个周期才暴露。
+        # v2.0.13（12-08 矩阵）：验证计数按【本实例用户】过滤（ps -u）——全局
+        # 计数在共存场景会把其它实例的 OSWatcher 当成本实例已就绪（假绿），
+        # 反之亦然。阈值 ≥1（OSWatcher.sh 主进程）。
         if osw_deployed:
             self.logger.info("OSWatcher 首次拉起...")
             import time as _time
@@ -641,10 +797,11 @@ WantedBy=multi-user.target
             for attempt in range(4):  # nohup 起进程有秒级延迟，轮询验证
                 _time.sleep(5)
                 ps_out, _, _ = self.ssh.execute(
-                    "ps -ef | grep OSWatcher | grep -v grep | wc -l"
+                    "ps -u {} -f | grep OSWatcher | grep -v grep | wc -l".format(
+                        self.username)
                 )
                 try:
-                    if int((ps_out or "0").strip()) > 1:
+                    if int((ps_out or "0").strip()) >= 1:
                         running = True
                         break
                 except ValueError:
@@ -653,7 +810,9 @@ WantedBy=multi-user.target
                     "OSWatcher 进程未就绪，5秒后重试({}/4)...".format(attempt + 1)
                 )
             if running:
-                self.logger.info("OSWatcher 已启动并通过进程验证（ps 计数>1）")
+                self.logger.info(
+                    "OSWatcher 已启动并通过进程验证（用户 {} ps 计数≥1）".format(
+                        self.username))
             else:
                 self.logger.warning(
                     "OSWatcher 进程验证未通过；现场排查："
@@ -797,6 +956,13 @@ WantedBy=multi-user.target
             stale_patterns.append('vb_backup.sh')
         if not flow.get('logCleanup', True):
             stale_patterns.append('postgresql*.log.gz')
+        # v2.0.13（2026-12-08 矩阵 S2 实锤）：1dn 覆盖安装时上一轮 1cm1dn/集群
+        # 留下的 OM 自启行（om_monitor / CheckSshAgent）是死路径行——1dn 的
+        # vasthome 是纯数据库包（无 OM 组件），这两行每分钟报错。1dn（cm_count
+        # ==0）时无条件清理；集群形态是 OM 正常自启行，不动。
+        if getattr(self, "cm_count", None) == 0:
+            stale_patterns.append('om_monitor')
+            stale_patterns.append('CheckSshAgent.py')
         if not stale_patterns:
             return True
         for pat in stale_patterns:

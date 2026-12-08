@@ -244,13 +244,17 @@ class ConfigureBackup:
         stdout, _, _ = self.ssh.execute(f"crontab -u {u} -l 2>/dev/null")
         if "vb_backup.sh" not in stdout:
             return
-        filtered = "\n".join(
-            line for line in stdout.splitlines() if "vb_backup.sh" not in line
-        ).strip()
-        if filtered:
-            self.ssh.execute(f"echo '{filtered}' | crontab -u {u} -")
-        else:
-            self.ssh.execute(f"crontab -u {u} -r 2>/dev/null")
+        # v2.0.13（2026-12-08 R8 覆盖安装实测事故）：旧实现把过滤后的 crontab
+        # 内容拼进 `echo '{filtered}'` 传给 shell。crontab 里 vb_tool awr 的采样
+        # 行自带单引号（/bin/bash -lc '...'），提前闭合外层引号后，行内的
+        # >/dev/null 变成 echo 自身的输出重定向 → 送到管道的是【空输入】→
+        # `crontab -` 把整个 crontab 清空（om_monitor/OSWatch/core_guard/awr
+        # 自愈行全丢，只剩后续 setup_crontab 补回的备份一行）。
+        # 修法：管道内 grep -v 过滤——crontab 内容零经过本地字符串拼接，
+        # 含引号/重定向符的行也天然安全（与 cleanup_stale_crontabs 同款形态）。
+        self.ssh.execute(
+            f"crontab -u {u} -l 2>/dev/null | grep -v -F 'vb_backup.sh' | crontab -u {u} -"
+        )
         self.logger.info("旧备份 crontab 已清理")
 
     def init_backup(self) -> bool:
@@ -271,8 +275,10 @@ class ConfigureBackup:
             f"chown -R {self.username}:{self.username} {self.backup_root} {self.backup_log_path}"
         )
 
-        # 备份实例目录由 dbuser 自己创建（确保属主与权限正确，vb_probackup init 需可写）
-        self._dbuser_cmd(f'mkdir -p "{self.backup_dir}"')
+        # 备份实例目录由 dbuser 自己创建（确保属主与权限正确，vb_probackup init 需可写）。
+        # v2.0.13（2026-12-08）：按装机标准 chmod 700——dbuser mkdir 受 umask 影响
+        # 落成 755，与其他备份子目录（archive_wals/core_pattern）权限不一致。
+        self._dbuser_cmd(f'mkdir -p "{self.backup_dir}" && chmod 700 "{self.backup_dir}"')
 
         # v2.0.11 改提权检查：vastdata 目录 dbuser 700，非 root 登录用户
         # 裸 test -d 误报"不存在"（实测 23 机 ops 账户 3cm2dn 场景）

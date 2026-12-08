@@ -22,7 +22,8 @@ OSW_HOME = "/data/backup/oswbb"
 # ---------- 1. OSWatcher 托管版看护脚本 ----------
 
 def test_oswatch_guard_script_content():
-    """托管版脚本：路径烤入 + cd 防护 + xargs -r + archive 判断 + nohup 留痕"""
+    """托管版脚本：路径烤入 + cd 防护 + xargs -r + archive 判断 + nohup 留痕
+    + 用户隔离（12-08 矩阵共存三连修：ps/kill 按用户过滤、直接启动绕厂商全局探测）"""
     from stages.post_install import PostInstall
     s = PostInstall._oswatch_guard_script(OSW_HOME)
     assert f"checkPath={OSW_HOME}" in s          # 部署路径烤入（不再依赖厂商变量）
@@ -30,8 +31,17 @@ def test_oswatch_guard_script_content():
     assert 'cd "$checkPath" || exit 1' in s      # cd 失败即退出（不再裸奔四连错）
     assert "xargs -r kill -9" in s               # kill 空参防护
     assert "[ -d archive ] &&" in s              # archive 不存在不 mv
-    assert "nohup ./startOSWbb.sh 10 720 gzip" in s
     assert "startOSWbb.sh.out 2>&1" in s         # 启动输出留痕
+    # 12-08 矩阵 S1/S5 实锤：计数/kill 必须按本用户过滤（全局计数把其它实例的
+    # OSWatcher 当自己的 → 共存实例永远起不来；全局 kill 误杀其它实例监控）
+    assert "ps -u $(id -un) -f|grep OSWatcher" in s
+    assert "ps -ef|grep OSWatcher" not in s.replace("ps -u $(id -un) -f|grep OSWatcher", "")
+    # 直接启动 OSWatcher.sh——绕过厂商 startOSWbb.sh 入口的 `ps -ef|grep
+    # OSWatcher` 全局探测（任何用户在跑都拒绝新启动，共存永久堵死）
+    assert "nohup ./OSWatcher.sh 10 720 gzip" in s
+    assert "nohup ./startOSWbb.sh" not in s
+    assert "LC_ALL=C" in s                       # 等价复刻厂商启动环境
+    assert "while [ \"$i\" -le 3 ]" in s         # 启动 3 次重试
 
 
 def _osw_post(monkeypatch, ps_count="3"):
