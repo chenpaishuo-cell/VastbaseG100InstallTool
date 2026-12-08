@@ -360,6 +360,11 @@ done
 
 #--- J. stats tmpfs -------------------------------------------------------------------
 hdr "J. stats tmpfs"
+# v2.0.13（12-08 用户补）：同时校验【目录授权】与【参数指向】——目录属主正确
+# 但 stats_temp_directory 参数没配/指向别处，运行期统计仍写不进（pgstat.tmp
+# 报错族）。两轴独立判：目录挂载/属主/自启 + 参数生效值。
+STATS_DIR_CONF=$(as_db "vsql -p $PGPORT -Atc 'show stats_temp_directory;'" </dev/null | tail -1)
+STATS_DIR="${STATS_DIR_CONF:-/stat_tmp/pg_stat_tmp}"   # 未配置时引擎用默认
 if [ -d /stat_tmp ]; then
     # 多实例共存：/stat_tmp 是全局唯一挂载点——属主是同机另一实例时（本实例
     # 未配置 statsDir），挂载/未挂载都归别人管，整体 SKIP 不背锅（12-08 矩阵
@@ -375,6 +380,34 @@ if [ -d /stat_tmp ]; then
     fi
 else
     vskip "/stat_tmp 不存在（statsDir 未部署）"
+fi
+# 参数生效值 = show stats_temp_directory；目录授权以该路径的父目录链为准
+if [ -n "$STATS_DIR_CONF" ]; then
+    vpass "stats_temp_directory = $STATS_DIR_CONF（显式配置）"
+else
+    vwarn "stats_temp_directory 未显式配置（引擎默认 $STATS_DIR）——statsDir 流程装过则应已写 conf"
+fi
+STAT_PARENT=$(dirname "$STATS_DIR" 2>/dev/null)
+if [ -n "$STAT_PARENT" ] && [ -d "$STAT_PARENT" ]; then
+    PO=$(owner_of "$STAT_PARENT")
+    if [ "$PO" = "$DBUSER" ]; then
+        vpass "统计目录 $STAT_PARENT 属主 $DBUSER（授权正确）"
+    else
+        vfail "统计目录 $STAT_PARENT 属主=$PO（期望 $DBUSER）——运行期 pgstat.tmp 将 Permission denied"
+    fi
+    # 统计目录本身（引擎自建 pg_stat_tmp 子目录）一并核
+    if [ -d "$STATS_DIR" ]; then
+        CO=$(owner_of "$STATS_DIR")
+        if [ "$CO" = "$DBUSER" ]; then
+            vpass "统计子目录 $STATS_DIR 属主 $DBUSER"
+        else
+            vfail "统计子目录 $STATS_DIR 属主=$CO（期望 $DBUSER）"
+        fi
+    else
+        vwarn "统计子目录 $STATS_DIR 不存在（引擎首次写入时自建；属主依赖父目录 tmpfs 挂载属主）"
+    fi
+else
+    vfail "统计目录父链 $STAT_PARENT 不存在——stats_temp_directory 指向了不存在的路径"
 fi
 
 #--- K. vb_tool / vbadmin ----------------------------------------------------------------
