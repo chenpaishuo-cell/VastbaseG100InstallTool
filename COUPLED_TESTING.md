@@ -9,7 +9,7 @@
 | `scripts/install_matrix_driver.py` | 本机（Windows）跑 | **安装测试流程**：按场景提交真实安装（走 WebUI `/api/install`，与浏览器同链路）→ 轮询终态 → 自动跑验收 → 附加探针 → 统一报告 |
 | `scripts/vb_install_check.sh` | 推到目标机跑 | **装后验收**：11 大项独立判 PASS/FAIL/WARN，FAIL 退出码 1 |
 
-两者都随 win/linux 发布包分发（`scripts/` 目录），客户现场也可单独用 `vb_install_check.sh` 做装后验收。
+两者均为**开发侧资产**（只在代码仓库 `scripts/`，不进客户分发包——12-08 定案：scripts/ 整目录撤出双包）；`vb_install_check.sh` 需要时可单独拷到客户现场做装后验收。
 
 ## 标准流程（修代码 → 发版前）
 

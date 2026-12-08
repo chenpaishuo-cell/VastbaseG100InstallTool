@@ -219,11 +219,8 @@ try {
         "README.md",
         "MAKE_YUM_OFFLINE_PACKAGE.md",
         "README_RELEASE.md",
-        "COUPLED_TESTING.md",   # v2.0.13：耦合测试指南（流程固化）
         "CHANGELOG",
         "config/vb_guc_conf.sh",
-        "scripts/vb_check.sh",            # v2.0.13 r9：运维健康检查（与 Linux 包对齐）
-        "scripts/vb_install_check.sh",    # v2.0.13 r9：装后验收检查（11 大项）
         ".version"
     )
     foreach ($item in $runtimeItems) {

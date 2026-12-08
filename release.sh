@@ -24,7 +24,6 @@ INCLUDE_PATHS=(
   "packages"
   "dependencies"
   "pyruntime"
-  "scripts"
   "static"
   "templates"
   "main.py"
@@ -35,7 +34,6 @@ INCLUDE_PATHS=(
   "README.md"
   "README_RELEASE.md"
   "MAKE_YUM_OFFLINE_PACKAGE.md",
-  "COUPLED_TESTING.md"
   "CHANGELOG"
 )
 
@@ -103,11 +101,9 @@ cleanup_staging() {
   find "$STAGING_DIR/config" -maxdepth 1 -type f -name '*.json' \
     ! -name 'install_config.json' ! -name 'whats_new.json' -delete 2>/dev/null || true
 
-  # v2.0.13 r9：scripts/ 打包卫生——测试结果 txt（含机器信息）与内部测试
-  # 驱动 install_matrix_driver.py（引用测试机 IP）不进分发包；客户侧资产只
-  # 保留 vb_check.sh（运维健康检查）+ vb_install_check.sh（装后验收）。
-  find "$STAGING_DIR/scripts" -name '*测试结果*' -type f -delete 2>/dev/null || true
-  rm -f "$STAGING_DIR/scripts/install_matrix_driver.py" 2>/dev/null || true
+  # v2.0.13 r9：scripts/ 整目录不进分发包——4 个文件（vb_check.sh/
+  # vb_install_check.sh/install_matrix_driver.py/测试结果 txt）均为开发侧
+  # 测试与校验资产，客户分发包只保留安装器本体（12-08 用户定案）。
 }
 
 need_cmd tar
