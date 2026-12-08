@@ -228,7 +228,16 @@ try {
     foreach ($item in $runtimeItems) {
         $sourcePath = Join-Path $scriptRoot $item
         if (Test-Path -LiteralPath $sourcePath) {
-            Copy-Item -LiteralPath $sourcePath -Destination $webAppDistDir -Recurse -Force
+            # v2.0.13 r9：带子目录的条目（scripts/xxx.sh）须先建父目录——
+            # Copy-Item 对文件条目默认拷到目标根（r9 首打包实锤平铺缺陷）
+            $parent = Split-Path $item -Parent
+            if ($parent -and $parent -ne ".") {
+                $destDir = Join-Path $webAppDistDir $parent
+                New-Item -ItemType Directory -Force -Path $destDir | Out-Null
+            } else {
+                $destDir = $webAppDistDir
+            }
+            Copy-Item -LiteralPath $sourcePath -Destination $destDir -Recurse -Force
         }
     }
 
