@@ -1396,7 +1396,7 @@ source {vastbase_rc}
 '''
         cmd = f"cat >> {bashrc} << 'EOF'\n{bashrc_content}\nEOF"
         self.ssh.execute_sudo(cmd)
-        self.ssh.execute_sudo(f"chown {self.username}:{self.username} {bashrc}")
+        self.ssh.execute_sudo(f"chown {self.username}:{self.groupname} {bashrc}")
         
         vastbase_content = f'''{env_start}
 export LANG=en_US.UTF-8
@@ -1405,7 +1405,7 @@ export PGUSER={self.username}
 '''
         cmd = f"cat >> {vastbase_rc} << 'EOF'\n{vastbase_content}\nEOF"
         self.ssh.execute_sudo(cmd)
-        self.ssh.execute_sudo(f"chown {self.username}:{self.username} {vastbase_rc}")
+        self.ssh.execute_sudo(f"chown {self.username}:{self.groupname} {vastbase_rc}")
         
         self.logger.info("环境变量配置完成")
         return True

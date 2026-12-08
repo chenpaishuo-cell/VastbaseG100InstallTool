@@ -32,6 +32,10 @@ class PostInstall:
 
         # 从配置中提取常用变量
         self.username = config.get('USERNAME', 'vastbase')
+        # v2.0.13（12-08 用户 vastbase4+groupname=vastbase 实锤）：chown 的组
+        # 必须用 GROUPNAME——用户名当组名在「组名≠用户名」表单下是 invalid
+        # group 静默失败（oswbb 整树 root:root，看护脚本 Permission denied 三连）
+        self.groupname = config.get('GROUPNAME', self.username)
         self.data_dir = config.get('DATA_DIR', '/data/vastbase')
         self.backup_dir = config.get('BACKUP_DIR', '/backup/vastbase')
         from utils.xml_generator import parse_topology
@@ -138,7 +142,7 @@ class PostInstall:
 
         # 赋予执行权限
         self.ssh.execute_sudo(f"chmod +x {script_path}")
-        self.ssh.execute_sudo(f"chown {self.username}:{self.username} {script_path}")
+        self.ssh.execute_sudo(f"chown {self.username}:{self.groupname} {script_path}")
 
         # 语法门禁：bash -n 预检。2026-09-17 客户事故：308/309_single 模板
         # 缺 fi → 脚本 "unexpected end of file" 暴毙 → 40+ 参数一条没写、
@@ -736,7 +740,7 @@ WantedBy=multi-user.target
                     )
                     self.ssh.execute_sudo(cmd)
                     self.ssh.execute_sudo(f"chmod +x {oswbb_home}/scripts/checkOSWatch.sh")
-                    self.ssh.execute_sudo(f"chown -R {self.username}:{self.username} {oswbb_home}")
+                    self.ssh.execute_sudo(f"chown -R {self.username}:{self.groupname} {oswbb_home}")
 
                     # 集群模式：生成 private.net（节点网络监控）
                     if self.dn_count > 1:
@@ -755,7 +759,7 @@ WantedBy=multi-user.target
                             self.ssh.execute_sudo(cmd)
                             self.ssh.execute_sudo(
                                 f"chmod +x {oswbb_home}/private.net && "
-                                f"chown {self.username}:{self.username} {oswbb_home}/private.net"
+                                f"chown {self.username}:{self.groupname} {oswbb_home}/private.net"
                             )
                             self.logger.info(f"private.net 已生成 ({self.dn_count} 节点)")
 
@@ -859,7 +863,7 @@ WantedBy=multi-user.target
 
         # 赋可执行权限 + 属主
         self.ssh.execute_sudo(f"chmod +x {dest_path}")
-        self.ssh.execute_sudo(f"chown {self.username}:{self.username} {dest_path}")
+        self.ssh.execute_sudo(f"chown {self.username}:{self.groupname} {dest_path}")
 
         # v2.0.11：软链接到 /usr/local/bin（root 执行，幂等 -sf 覆盖旧链），
         # 任意用户任意目录可直接 vb_tool 调用（vb_tool 部署标准步骤）
@@ -1005,7 +1009,7 @@ WantedBy=multi-user.target
         # 确保日志目录存在（crontab 重定向需要）
         self.ssh.execute_sudo(
             f"mkdir -p {backup_log_path} && "
-            f"chown {self.username}:{self.username} {backup_log_path}"
+            f"chown {self.username}:{self.groupname} {backup_log_path}"
         )
 
         dn_log_clean = (
@@ -1150,7 +1154,7 @@ WantedBy=multi-user.target
         script = self._core_guard_script(core_dir)
         deploy_cmd = (
             f"cat > {guard_path} <<'GUARD_EOF'\n{script}GUARD_EOF\n"
-            f"chown {self.username}:{self.username} {guard_path} && chmod 700 {guard_path}"
+            f"chown {self.username}:{self.groupname} {guard_path} && chmod 700 {guard_path}"
         )
         _, err, rc = self.ssh.execute_sudo(deploy_cmd)
         if rc != 0:
@@ -1220,7 +1224,7 @@ WantedBy=multi-user.target
             return True
 
         self.ssh.execute_sudo(f"chmod +x {remote_script}")
-        self.ssh.execute_sudo(f"chown {self.username}:{self.username} {remote_script}")
+        self.ssh.execute_sudo(f"chown {self.username}:{self.groupname} {remote_script}")
 
         # 以 vastbase 用户运行（source 环境变量后执行）。
         # 默认传 nofio：跳过 fio 磁盘压测（fio 需额外装依赖，大部分内网环境装不了，

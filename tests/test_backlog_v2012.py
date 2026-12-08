@@ -77,6 +77,7 @@ def _post_with_df(df_output):
     inst.logger = MagicMock()
     inst.data_dir = "/data"
     inst.username = "vastbase"
+    inst.groupname = "vastbase"
     inst.ssh = MagicMock()
     inst.ssh.execute_sudo = MagicMock(return_value=(df_output, "", 0))
     return inst
@@ -134,6 +135,7 @@ def _post_with_core_env(crontab_existing="", core_pattern="/data/backup/core_pat
     inst.logger = MagicMock()
     inst.data_dir = "/data"
     inst.username = "vastbase"
+    inst.groupname = "vastbase"
     inst.ssh = MagicMock()
     inst.ssh.execute = MagicMock(
         side_effect=lambda cmd, timeout=None: ((crontab_existing, "", 0)

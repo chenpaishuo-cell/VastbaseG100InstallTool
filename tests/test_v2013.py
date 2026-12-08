@@ -54,6 +54,7 @@ def _osw_post(monkeypatch, ps_count="3"):
     inst.logger = MagicMock()
     inst.backup_dir = "/data/backup"
     inst.username = "vastbase"
+    inst.groupname = "vastbase"
     inst.dn_count = 1
     inst.cm_count = 0
     inst.ssh = MagicMock()
@@ -124,6 +125,7 @@ def _vbtool_post(vb_tool_awr):
     inst.config = cfg
     inst.logger = MagicMock()
     inst.username = "vastbase"
+    inst.groupname = "vastbase"
     inst.ssh = MagicMock()
     inst.dbuser_ssh = MagicMock()
     # test -x → OK；vb_tool list → 首行；awr enable/show → 输出

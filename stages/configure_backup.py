@@ -155,6 +155,9 @@ class ConfigureBackup:
         self.logger = get_logger()
 
         self.username = config.get('USERNAME', 'vastbase')
+        # v2.0.13（12-08）：chown 组必须用 GROUPNAME（用户名当组名在组名≠
+        # 用户名表单下 invalid group 静默失败）
+        self.groupname = config.get('GROUPNAME', self.username)
         self.data_dir = config.get('DATA_DIR', '/data')
         self.pgport = config.get('PGPORT', '5432')
         # v2.0.11：备份脚本环境兜底用（非默认 HOME_SITE 的 cron 环境探测）
@@ -272,7 +275,7 @@ class ConfigureBackup:
         self.ssh.execute_sudo(f"chmod 755 {self.backup_root}")
         self.ssh.execute_sudo(f"mkdir -p {self.backup_log_path}")
         self.ssh.execute_sudo(
-            f"chown -R {self.username}:{self.username} {self.backup_root} {self.backup_log_path}"
+            f"chown -R {self.username}:{self.groupname} {self.backup_root} {self.backup_log_path}"
         )
 
         # 备份实例目录由 dbuser 自己创建（确保属主与权限正确，vb_probackup init 需可写）。
@@ -425,7 +428,7 @@ class ConfigureBackup:
         if rc != 0:
             self.logger.error(f"备份脚本写入失败: {script_path}")
             return False
-        self.ssh.execute_sudo(f"chmod +x {script_path} && chown {self.username}:{self.username} {script_path}")
+        self.ssh.execute_sudo(f"chmod +x {script_path} && chown {self.username}:{self.groupname} {script_path}")
 
         self.logger.info(f"备份脚本已生成: {script_path}")
         return True

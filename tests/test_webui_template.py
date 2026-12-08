@@ -56,7 +56,10 @@ def test_config_download_uses_packages_filename_for_upload_paths():
     config = response.get_json()
     assert config["PACKAGE_NORMAL"] == "packages/Vastbase-G100.tar.gz"
     assert config["PACKAGE_HAS"] == "packages/HAS-G100.tar.gz"
-    assert config["LICENSE_FILE"] == "packages/license.dat"
+    # v2.0.13（12-08）：license 记忆名仅在文件真实在 packages/ 时引用——
+    # 下载的配置不再含附件名拼的死路径（安装侧提示 将使用临时许可证）。
+    # 安装包字段保留拼名（GUC 自动匹配按文件名解析版本的用途不受影响）。
+    assert config.get("LICENSE_FILE", "") == ""
 
 
 def test_resource_parsers_handle_online_cpu_and_meminfo():

@@ -376,6 +376,15 @@ def build_runtime_config(save_uploads: bool = True):
             path = save_upload(field) or package_path_from_saved_name(field)
         else:
             path = package_path_from_upload(field) or package_path_from_saved_name(field)
+        # v2.0.13（12-08 用户实锤）：license 的记忆名兜底必须文件真实在场才引用。
+        # 隐藏域 licenseFileName 记着上次会话的选择（浏览器 file input 不回传
+        # 已选文件，draft 只恢复名字）——本次没传文件时凭名字拼 packages/<名>
+        # 是死路径，安装报"本地许可证文件不存在: packages/xxx"别扭且误导
+        # （用户以为要失败，实际走临时许可）。安装包字段不做此收紧：其记忆名
+        # 另有 GUC 自动匹配按文件名解析版本号的用途（解析名字不读文件）。
+        if (path and config_key == "LICENSE_FILE"
+                and not os.path.exists(os.path.join(BASE_DIR, path))):
+            path = ""
         if path:
             config[config_key] = path
 

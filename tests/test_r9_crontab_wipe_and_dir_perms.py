@@ -399,6 +399,7 @@ def test_oswatch_deploy_pkill_scoped_to_user():
     inst.logger = MagicMock()
     inst.backup_dir = "/data/backup"
     inst.username = "vastbase1"
+    inst.groupname = "vastbase1"
     inst.dn_count = 1
     inst.cm_count = 0
     inst.ssh = MagicMock()
@@ -422,3 +423,35 @@ def test_oswatch_deploy_pkill_scoped_to_user():
     # 验证计数也按用户过滤
     exec_cmds = "\n".join(c[0][0] for c in inst.ssh.execute.call_args_list)
     assert "ps -u vastbase1 -f" in exec_cmds, exec_cmds
+
+
+def test_oswatch_chown_uses_groupname_not_username():
+    """oswbb chown 的组必须用 GROUPNAME——用户名当组名在组名≠用户名表单下
+    invalid group 静默失败，oswbb 整树 root:root，看护脚本 Permission denied
+    三连起不来（12-08 用户 vastbase4 + groupname=vastbase 实锤）"""
+    import time as _t
+    from unittest.mock import patch
+    from stages.post_install import PostInstall
+    inst = PostInstall.__new__(PostInstall)
+    inst.config = {"PACKAGE_OSWBB": "packages/oswbb840_v4.3.tar", "NODE_NAMES": []}
+    inst.logger = MagicMock()
+    inst.backup_dir = "/backup4"
+    inst.username = "vastbase4"
+    inst.groupname = "vastbase"          # 组名≠用户名的现场形态
+    inst.dn_count = 1
+    inst.cm_count = 0
+    inst.ssh = MagicMock()
+    inst.ssh.execute = MagicMock(return_value=("0", "", 0))
+    inst.ssh.execute_sudo = MagicMock(return_value=("", "", 0))
+    inst.dbuser_ssh = MagicMock()
+    inst.dbuser_ssh.execute = MagicMock(return_value=("", "", 0))
+    inst.file_transfer = MagicMock()
+    inst.file_transfer.check_local_file = MagicMock(return_value=True)
+    inst.file_transfer.upload = MagicMock(return_value=(True, ""))
+
+    with patch.object(_t, "sleep", lambda s: None):
+        inst.configure_oswatch()
+
+    sudo_cmds = "\n".join(c[0][0] for c in inst.ssh.execute_sudo.call_args_list)
+    assert "chown -R vastbase4:vastbase /backup4/oswbb" in sudo_cmds, sudo_cmds
+    assert "vastbase4:vastbase4" not in sudo_cmds, sudo_cmds
