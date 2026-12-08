@@ -34,7 +34,8 @@ INCLUDE_PATHS=(
   "requirements.txt"
   "README.md"
   "README_RELEASE.md"
-  "MAKE_YUM_OFFLINE_PACKAGE.md"
+  "MAKE_YUM_OFFLINE_PACKAGE.md",
+  "COUPLED_TESTING.md"
   "CHANGELOG"
 )
 
