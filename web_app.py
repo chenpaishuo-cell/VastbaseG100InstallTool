@@ -26,6 +26,9 @@ BASE_DIR = Path(__file__).parent.resolve()
 CONFIG_PATH = BASE_DIR / "config" / "install_config.json"
 RUNTIME_DIR = BASE_DIR / "config" / "runtime"
 UPLOAD_DIR = BASE_DIR / "packages" / "uploads"
+# v3.0.1（T4）：标准化参数脚本上传落盘目录（config/ 下 → GUC_CONF 的
+# startswith('config/') 校验天然放行；release.sh 的 uploads 排除规则同名覆盖）
+GUC_UPLOAD_DIR = BASE_DIR / "config" / "uploads"
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024 * 1024
@@ -107,6 +110,29 @@ def package_path_from_saved_name(field_name: str):
     if not filename:
         return ""
     return f"packages/{secure_filename(filename)}"
+
+
+def save_guc_upload():
+    """v3.0.1（T4）：保存上传的标准化参数脚本到 config/uploads/<时间戳>_<原名>.sh。
+
+    卫生闸门（utils/guc_upload.validate_guc_script）：.sh 白名单 / 1MB 上限 /
+    CRLF→LF+BOM 归一 / 危险行黑名单 / 内容特征校验。节点端另有现行 bash -n
+    语法门禁（post_install.configure_database_params）双保险。
+    返回 (rel_path, err, sha256)：无上传文件时 ('', '', '')。
+    """
+    file = request.files.get("gucScriptUpload")
+    if not file or not file.filename:
+        return "", "", ""
+    from utils.guc_upload import validate_guc_script
+    data = file.read()
+    ok, err, sha, content = validate_guc_script(data, file.filename)
+    if not ok:
+        return "", err, ""
+    filename = secure_filename(file.filename) or "upload.sh"
+    GUC_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    target = GUC_UPLOAD_DIR / f"{int(time.time())}_{filename}"
+    target.write_bytes(content)
+    return rel_path(target), "", sha
 
 
 def bool_value(name: str) -> bool:
@@ -369,7 +395,7 @@ def build_runtime_config(save_uploads: bool = True):
         "yumRepo": "YUM_REPO",
         "oswatchPackage": "PACKAGE_OSWBB",
         "vbToolPackage": "PACKAGE_VB_TOOL",
-        "precheckScript": "PACKAGE_PRECHECK",
+        # v3.0.1（T3）：precheckScript 上传键移除——装后检查改内嵌 vcheck 二进制
     }
     for field, config_key in upload_map.items():
         if save_uploads:
@@ -387,6 +413,21 @@ def build_runtime_config(save_uploads: bool = True):
             path = ""
         if path:
             config[config_key] = path
+
+    # v3.0.1（T4）：标准化参数脚本上传——优先级 上传件 > guc_match auto > 内置默认。
+    # 校验失败不落盘，经 _GUC_UPLOAD_ERROR 由 /api/install 拦截返回 400；
+    # 成功则 GUC_CONF 指向 config/uploads/<ts>_<原名>.sh（节点端走既有 bash -n
+    # 门禁 + B1 动态哨兵复核），并在配置留 sha256 指纹供追溯。
+    if save_uploads:
+        guc_up_path, guc_up_err, guc_up_sha = save_guc_upload()
+        if guc_up_err:
+            config["_GUC_UPLOAD_ERROR"] = guc_up_err
+        elif guc_up_path:
+            config["GUC_CONF"] = guc_up_path
+            config["_GUC_UPLOAD_INFO"] = (
+                f"已启用上传的标准化参数脚本 {guc_up_path}"
+                f"（sha256: {guc_up_sha[:16]}…，覆盖自动匹配与内置脚本）"
+            )
 
     # 安装包已在目标机器上（scp 慢场景免上传）：远端路径覆盖本地包配置，
     # 安装阶段跳过 SFTP，改为在目标机 cp + 解压
@@ -611,7 +652,36 @@ def api_os_patches():
 def api_guc_scripts():
     config_dir = BASE_DIR / "config"
     scripts = sorted(str(p.relative_to(BASE_DIR)).replace("\\", "/") for p in config_dir.glob("*.sh"))
-    return jsonify({"ok": True, "scripts": scripts})
+    # v3.0.1（T4）：历史上传件也入列表（config/uploads/ 在 config/ 下，路径校验放行）
+    uploads_dir = BASE_DIR / "config" / "uploads"
+    if uploads_dir.is_dir():
+        scripts += sorted(
+            str(p.relative_to(BASE_DIR)).replace("\\", "/") for p in uploads_dir.glob("*.sh")
+        )
+    # v3.0.1（T5）：内置脚本更新时间标注（guc_builtin_meta.json；文件被改动
+    # 而未更新 meta 时标注失效并提示，防止"新时间戳盖旧内容"误导用户）
+    meta_view = {}
+    meta_path = BASE_DIR / "config" / "guc_builtin_meta.json"
+    if meta_path.exists():
+        try:
+            import hashlib
+            raw = json.loads(meta_path.read_text(encoding="utf-8"))
+            for key, entry in raw.items():
+                abs_file = BASE_DIR / entry.get("file", "")
+                current = ""
+                if abs_file.is_file():
+                    content = abs_file.read_bytes()
+                    if content.startswith(b"\xef\xbb\xbf"):
+                        content = content[3:]
+                    current = hashlib.sha256(content.replace(b"\r\n", b"\n")).hexdigest()
+                meta_view[key] = {
+                    "synced_at": entry.get("synced_at", ""),
+                    "source": entry.get("source", ""),
+                    "stale": bool(current) and current != entry.get("sha256"),
+                }
+        except (ValueError, OSError):
+            meta_view = {}
+    return jsonify({"ok": True, "scripts": scripts, "meta": meta_view})
 
 
 from utils.guc_parser import parse_script_full, render_full_script
@@ -766,6 +836,12 @@ def api_install():
     if not config.get("CLUSTER_IP"):
         return jsonify({"ok": False, "message": "请至少填写一台机器 IP"}), 400
 
+    # v3.0.1（T4）：参数脚本上传校验失败 → 拒绝启动安装（文件未落盘）
+    guc_upload_error = config.pop("_GUC_UPLOAD_ERROR", "")
+    if guc_upload_error:
+        return jsonify({"ok": False, "message": f"参数脚本上传被拒绝：{guc_upload_error}"}), 400
+    guc_upload_info = config.get("_GUC_UPLOAD_INFO", "")
+
     # 多网卡 IP 重复校验（NAT 批量复制粘贴防呆，见 validate_multi_nic_ips 注释）
     multi_nic_errors = validate_multi_nic_ips(config.get("_WEB_NODES", []))
     if multi_nic_errors:
@@ -805,7 +881,10 @@ def api_install():
         daemon=True,
     )
     thread.start()
-    return jsonify({"ok": True, "jobId": job_id, "logUrl": f"/logs/{job_id}"})
+    resp = {"ok": True, "jobId": job_id, "logUrl": f"/logs/{job_id}"}
+    if guc_upload_info:
+        resp["gucUploadInfo"] = guc_upload_info
+    return jsonify(resp)
 
 
 @app.route("/api/jobs")
@@ -1047,8 +1126,66 @@ def api_changelog():
     return jsonify({"ok": True, "versions": parse_changelog()})
 
 
+def _port_occupant_pid(port):
+    """netstat 定位监听指定端口的 PID（找不到返回 None）。
+
+    netstat -ano 在 Windows/Linux 都可用；只认 LISTENING 行的本地地址尾部
+    端口（IPv4 0.0.0.0:5000 与 IPv6 [::]:5000 都匹配）。
+    """
+    try:
+        out = subprocess.run(
+            ["netstat", "-ano"], capture_output=True, text=True, timeout=10
+        ).stdout or ""
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    tail = f":{port}"
+    for line in out.splitlines():
+        parts = line.split()
+        if (len(parts) >= 5 and parts[0] in ("TCP", "TCP6")
+                and parts[3].upper() == "LISTENING" and parts[1].endswith(tail)):
+            return parts[4]
+    return None
+
+
+def _preflight_port_check(port):
+    """v3.0.1（T7，B8 遗留）：启动前端口占用自检。
+
+    先 socket 连 127.0.0.1:port——能连通=已有进程在听（无论是不是另一个
+    WebUI）；再 GET / 识别占用者形态、netstat 定位 PID。返回
+    (occupied, detail)：occupied=False 时 detail=""。
+    """
+    import socket as _socket
+    probe = _socket.socket()
+    probe.settimeout(1.0)
+    try:
+        probe.connect(("127.0.0.1", port))
+    except OSError:
+        return False, ""
+    finally:
+        probe.close()
+
+    detail = ""
+    try:
+        from urllib.request import urlopen
+        with urlopen(f"http://127.0.0.1:{port}/", timeout=2) as resp:
+            detail = f"GET / 返回 {resp.status}"
+    except Exception:
+        detail = "GET / 无 HTTP 响应（非 Web 服务占用）"
+    pid = _port_occupant_pid(port)
+    pid_hint = f"PID {pid}" if pid else "netstat 未定位到 PID（可手动 netstat -ano | grep :%d）" % port
+    return True, f"{detail}，占用者 {pid_hint}"
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("WEBUI_PORT", "5000"))
+    # v3.0.1（T7，B8 遗留）：端口被占时给出"谁占的+怎么换"，取代 werkzeug
+    # 裸 OSError（WinError 10048 用户无从下手）。
+    occupied, occ_detail = _preflight_port_check(port)
+    if occupied:
+        print(f"[错误] 端口 {port} 已被占用（{occ_detail}），WebUI 启动中止。\n"
+              f"       请结束占用进程，或设置环境变量 WEBUI_PORT 换端口后重启。",
+              file=sys.stderr)
+        sys.exit(1)
     # v2.0.11：Windows（web_app.exe 双击形态）启动后自动弹出浏览器；
     # Linux 端不触发（headless 服务器无浏览器可开）。运行时平台判断，
     # 不走 build 脚本 patch 源码的方式（v2.0.9 教训：就地 patch 中断会污染源码树）。

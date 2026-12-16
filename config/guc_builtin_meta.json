@@ -1,0 +1,86 @@
+{
+  "2210_cluster": {
+    "file": "config/vb_guc_conf_2210_cluster.sh",
+    "sha256": "977dacc2468f3e9d01a99d811b2777a15b2b9cc35559e1ad95595f033ea6fe78",
+    "source": "v2.0.12 标准化文档对齐（12 份官方文档）",
+    "synced_at": "2026-11-24"
+  },
+  "2210_single": {
+    "file": "config/vb_guc_conf_2210_single.sh",
+    "sha256": "a0bad5f2f9b6313c93d0eac52296db5ab08910b2c40725184836d557e9a741f6",
+    "source": "v2.0.12 标准化文档对齐（12 份官方文档）",
+    "synced_at": "2026-11-24"
+  },
+  "2215_2cm2dn": {
+    "file": "config/vb_guc_conf_2215_2cm2dn.sh",
+    "sha256": "72ccee4f199f66ffaf0c444d2669247b124e62edca38e7109878171112102b75",
+    "source": "v3.0.1 T2：补充参数直编块（集群 v2.2.10/单机 v1.1.16 文档）",
+    "synced_at": "2026-12-16"
+  },
+  "2215_cluster": {
+    "file": "config/vb_guc_conf_2215_cluster.sh",
+    "sha256": "637c6f2223f42f27fa08696e8c60d9ce78c8fd11b15308eff61e3a3a9ff516e9",
+    "source": "v3.0.1 T2：补充参数直编块（集群 v2.2.10/单机 v1.1.16 文档）",
+    "synced_at": "2026-12-16"
+  },
+  "2215_single": {
+    "file": "config/vb_guc_conf_2215_single.sh",
+    "sha256": "0db39880b89fcb5db2ec10db3923a7d73a19a96aea5a1f58cfedc39bc252d477",
+    "source": "v3.0.1 T2：补充参数直编块（集群 v2.2.10/单机 v1.1.16 文档）",
+    "synced_at": "2026-12-16"
+  },
+  "308_2cm2dn": {
+    "file": "config/vb_guc_conf_308_2cm2dn.sh",
+    "sha256": "c37ce3ea17c15ce561c291f08b65ee98f91e7b5845e94c1f948f3671a476d4ce",
+    "source": "v2.0.12 标准化文档对齐（12 份官方文档）",
+    "synced_at": "2026-11-24"
+  },
+  "308_cluster": {
+    "file": "config/vb_guc_conf_308_cluster.sh",
+    "sha256": "b5baa396f4aebe0c2fe291b42623829a6f0f3cd567c9a3cc3181798c96288788",
+    "source": "v2.0.12 标准化文档对齐（12 份官方文档）",
+    "synced_at": "2026-11-24"
+  },
+  "308_single": {
+    "file": "config/vb_guc_conf_308_single.sh",
+    "sha256": "b3ab5331c84ccfc1739ff87e2b399b1e19bdf89fde2cfc2c07742144c6ab37bc",
+    "source": "v2.0.12 标准化文档对齐（12 份官方文档）",
+    "synced_at": "2026-11-24"
+  },
+  "309_2cm2dn": {
+    "file": "config/vb_guc_conf_309_2cm2dn.sh",
+    "sha256": "6c9d546579dbc3420147eb1f5b95eecaa1625bfab0e1eb918b9fc0797926a560",
+    "source": "标准化团队 2026-12-16 交付基线刷新（v3.0.1 T6）",
+    "synced_at": "2026-12-16"
+  },
+  "309_cluster": {
+    "file": "config/vb_guc_conf_309_cluster.sh",
+    "sha256": "d9ebf3004ed8477adcada39126bb1aaeba91302ec220d2a3dddfa34ef51c262f",
+    "source": "标准化团队 2026-12-16 交付基线刷新（v3.0.1 T6）",
+    "synced_at": "2026-12-16"
+  },
+  "309_single": {
+    "file": "config/vb_guc_conf_309_single.sh",
+    "sha256": "adc734d5343e3c9349c9c2d7906ee92330a92c8afe5ac08b4b069ee38f200411",
+    "source": "标准化团队 2026-12-16 交付基线刷新（v3.0.1 T6）",
+    "synced_at": "2026-12-16"
+  },
+  "309_vector_cluster": {
+    "file": "config/vb_guc_conf_309_vector_cluster.sh",
+    "sha256": "c967d750faecf19bcc470b089184b4c35aa09e17b25f8d4424a877e5b109f085",
+    "source": "标准化团队 2026-12-16 交付（向量场景，v3.0.1 T6 新增）",
+    "synced_at": "2026-12-16"
+  },
+  "309_vector_standalone": {
+    "file": "config/vb_guc_conf_309_vector_standalone.sh",
+    "sha256": "cb4a6e0a8f5bfaa4d545fbe6135022242b1217be34f6ab54c9c31ee1a5d22d10",
+    "source": "标准化团队 2026-12-16 交付（向量场景，v3.0.1 T6 新增）",
+    "synced_at": "2026-12-16"
+  },
+  "generic": {
+    "file": "config/vb_guc_conf.sh",
+    "sha256": "898bbd9f9bcdb9b70d2704612b56eb791f3db2e60a38fc6537af63d67565b3a3",
+    "source": "通用兜底模板（v2.0.12 标准化文档对齐）",
+    "synced_at": "2026-11-24"
+  }
+}

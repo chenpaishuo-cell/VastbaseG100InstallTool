@@ -1,0 +1,360 @@
+# -*- coding: utf-8 -*-
+"""v3.0.1 backlog 修复单元测试（2026-12-16）。
+
+B2 osPatches 真值闸门（stages.pre_install.patch_os_distribution）：
+  键存在 → 严格按选集过滤，空列表 = 显式全不选 = 全跳过
+  键缺失 → 旧行为全跑（CLI 直跑/旧配置兼容）
+"""
+import sys
+import os
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from unittest.mock import MagicMock
+
+
+def _make_patch_cls(name, applied):
+    """构造不依赖真实 OSPatchManager 构造链的哑补丁类（构造函数零副作用）"""
+
+    class _Patch:
+        METADATA = {"name": name}
+
+        def __init__(self, ssh, logger, config=None):
+            pass
+
+        def apply_patch(self):
+            applied.append(name)
+            return True
+
+    _Patch.__name__ = name
+    return _Patch
+
+
+def _pre_with_patches(monkeypatch, applied, os_id="uos"):
+    import utils.os_patches as os_patches_mod
+    from stages.pre_install import PreInstall
+
+    cls_a = _make_patch_cls("PatchUosFoo", applied)
+    cls_b = _make_patch_cls("PatchUosBar", applied)
+    monkeypatch.setattr(
+        os_patches_mod, "OS_PATCHES", {"uos": [cls_a, cls_b]}, raising=True
+    )
+
+    inst = PreInstall.__new__(PreInstall)
+    inst.ssh = MagicMock()
+    inst.ssh.execute.return_value = (os_id + "\n", "", 0)
+    inst.logger = MagicMock()
+    inst.config = {"USERNAME": "vastbase", "DATA_DIR": "/data"}
+    return inst
+
+
+# ---------- B2: osPatches 真值闸门 ----------
+
+def test_b2_key_absent_runs_all(monkeypatch):
+    """键缺失（CLI 直跑/旧配置）：保持旧行为，全部补丁执行"""
+    applied = []
+    inst = _pre_with_patches(monkeypatch, applied)
+    inst.config = {"USERNAME": "vastbase", "DATA_DIR": "/data"}  # 无 _INSTALL_FLOW
+    assert inst.patch_os_distribution() is True
+    assert applied == ["PatchUosFoo", "PatchUosBar"]
+
+
+def test_b2_empty_selection_skips_all(monkeypatch):
+    """键存在+空列表（WebUI 取消全部勾选）：全跳过——旧代码此处会强制全跑"""
+    applied = []
+    inst = _pre_with_patches(monkeypatch, applied)
+    inst.config["_INSTALL_FLOW"] = {"osPatches": []}
+    assert inst.patch_os_distribution() is True
+    assert applied == []
+
+
+def test_b2_partial_selection_runs_only_selected(monkeypatch):
+    """键存在+部分选择：只跑选中的补丁"""
+    applied = []
+    inst = _pre_with_patches(monkeypatch, applied)
+    inst.config["_INSTALL_FLOW"] = {"osPatches": ["PatchUosBar"]}
+    assert inst.patch_os_distribution() is True
+    assert applied == ["PatchUosBar"]
+
+
+def test_b2_full_selection_runs_all(monkeypatch):
+    """键存在+全选（WebUI 默认勾选态）：全跑，默认行为不回归"""
+    applied = []
+    inst = _pre_with_patches(monkeypatch, applied)
+    inst.config["_INSTALL_FLOW"] = {"osPatches": ["PatchUosFoo", "PatchUosBar"]}
+    assert inst.patch_os_distribution() is True
+    assert applied == ["PatchUosFoo", "PatchUosBar"]
+
+
+def test_b2_patch_failure_aborts(monkeypatch):
+    """选中补丁执行失败：中止返回 False（回归保护）"""
+    applied = []
+
+    class _Bad(_make_patch_cls("PatchUosFoo", applied)):
+        def apply_patch(self):
+            return False
+
+    _Bad.__name__ = "PatchUosFoo"  # 选集过滤按 cls.__name__ 匹配
+
+    import utils.os_patches as os_patches_mod
+    from stages.pre_install import PreInstall
+
+    monkeypatch.setattr(os_patches_mod, "OS_PATCHES", {"uos": [_Bad]}, raising=True)
+    inst = PreInstall.__new__(PreInstall)
+    inst.ssh = MagicMock()
+    inst.ssh.execute.return_value = ("uos\n", "", 0)
+    inst.logger = MagicMock()
+    inst.config = {"_INSTALL_FLOW": {"osPatches": ["PatchUosFoo"]}}
+    assert inst.patch_os_distribution() is False
+
+
+# ---------- B1: 参数复核动态哨兵 ----------
+
+def test_b1_extract_prefers_whitelist_and_skips_tiered():
+    """309/308 形态：优选名单排序；内存分档参数（出厂同名+同名多值）排除"""
+    from stages.post_install import _extract_guc_sentinels
+    script = "\n".join([
+        'vb_guc set -N all -I all -c "wal_level=hot_standby"',
+        'vb_guc set -N all -I all -c "max_connections=800"',
+        'vb_guc set -N all -I all -c "session_timeout=\'30min\'"',
+        'vb_guc set -N all -I all -c "max_process_memory=16GB"',
+        'gs_guc reload -c "vb_enable_compute_xid_horizon=off"',
+    ])
+    sentinels = _extract_guc_sentinels(script)
+    names = [n for n, _ in sentinels]
+    # 优选名单优先：session_timeout 排在 wal_level 前
+    assert names == ["session_timeout", "wal_level"]
+    assert "max_connections" not in names
+    assert "max_process_memory" not in names
+
+
+def test_b1_extract_2215_append_form():
+    """2215 形态：vb_guc set + T2 补充参数 echo 追加，两种形态都能提取"""
+    from stages.post_install import _extract_guc_sentinels
+    script = "\n".join([
+        'vb_guc set -N all -I all -c "session_timeout=\'30min\'"',
+        'vb_guc set -N all -I all -c "wal_level=hot_standby"',
+        'grep -q "^password_effect_time=" conf || echo "password_effect_time=36500" >> conf',
+        'grep -q "^enable_oranumber_type=" conf || echo "enable_oranumber_type=off" >> conf',
+    ])
+    sentinels = dict(_extract_guc_sentinels(script))
+    # 默认 max_count=3：优选前三 = session_timeout/password_effect_time/wal_level
+    assert sentinels["password_effect_time"] == "36500"
+    assert set(sentinels) == {"session_timeout", "password_effect_time", "wal_level"}
+    # 放宽上限时 echo 追加形态的第 4 顺位也能提取
+    wider = dict(_extract_guc_sentinels(script, max_count=5))
+    assert wider["enable_oranumber_type"] == "off"
+    # 旧静态探针在此形态数不到 3 → B1 病理；动态哨兵 ≥2 即可复核
+    assert len(sentinels) >= 3
+
+
+def test_b1_extract_insufficient():
+    """空/无参数脚本 → 哨兵不足 2（configure_database_params 据此中止）"""
+    from stages.post_install import _extract_guc_sentinels
+    assert _extract_guc_sentinels("") == []
+    assert _extract_guc_sentinels("#!/bin/bash\necho hello\n") == []
+
+
+def test_b1_norm_value():
+    from stages.post_install import _norm_guc_value
+    assert _norm_guc_value("  '30min' ") == "30min"
+    assert _norm_guc_value('"hot_standby"') == "hot_standby"
+    assert _norm_guc_value("36500") == "36500"
+
+
+def _post_with_conf(conf_map):
+    """构造带 postgresql.conf 模拟的 PostInstall：按 grep 的参数名回 conf 行"""
+    import re as _re
+    from stages.post_install import PostInstall
+
+    inst = PostInstall.__new__(PostInstall)
+    inst.logger = MagicMock()
+    inst.pgdata = "/data/vastbase"
+
+    def fake_sudo(cmd):
+        m = _re.search(r"\*([A-Za-z_][A-Za-z0-9_]*)\[", cmd)
+        name = m.group(1) if m else ""
+        if name in conf_map:
+            return (conf_map[name], "", 0)
+        return ("", "", 1)
+
+    inst.ssh = MagicMock()
+    inst.ssh.execute_sudo.side_effect = fake_sudo
+    return inst
+
+
+def test_b1_verify_ok():
+    inst = _post_with_conf({
+        "session_timeout": "session_timeout = '30min'\n",
+        "wal_level": "wal_level = hot_standby\n",
+    })
+    assert inst._verify_guc_written(
+        [("session_timeout", "'30min'"), ("wal_level", "hot_standby")],
+        "config/vb_guc_conf_309_cluster.sh",
+    ) is True
+
+
+def test_b1_verify_name_missing():
+    """名未命中：脚本没写入 → False（B6 病理一）"""
+    inst = _post_with_conf({"session_timeout": "session_timeout = '30min'\n"})
+    assert inst._verify_guc_written(
+        [("session_timeout", "'30min'"), ("password_effect_time", "36500")],
+        "config/x.sh",
+    ) is False
+
+
+def test_b1_verify_value_mismatch():
+    """名在但值不一致：被覆盖/渲染异常 → False（B6 病理二）"""
+    inst = _post_with_conf({"session_timeout": "session_timeout = 0\n"})
+    assert inst._verify_guc_written([("session_timeout", "'30min'")], "config/x.sh") is False
+
+
+def test_b1_verify_last_line_wins():
+    """同名多行：PG 语义后行覆盖前行，以最后一条为生效值"""
+    inst = _post_with_conf({
+        "session_timeout": "session_timeout = '10min'\nsession_timeout = '30min'\n",
+    })
+    assert inst._verify_guc_written([("session_timeout", "'30min'")], "config/x.sh") is True
+    assert inst._verify_guc_written([("session_timeout", "'10min'")], "config/x.sh") is False
+
+
+# ---------- B9: 装前全对全端口连通性预检 ----------
+
+def _make_mesh(cluster_ip, host, rc_map=None, cm_count=1):
+    from stages.install import Installer
+
+    inst = Installer.__new__(Installer)
+    inst.cluster_ip = cluster_ip
+    inst.pgport = "5432"
+    inst.config = {"CM_SERVER_PORT": "15000"}
+    inst.cm_count = cm_count
+    inst.logger = MagicMock()
+    inst.ssh = MagicMock()
+    inst.ssh.host = host
+
+    probes = []
+
+    def fake_execute(cmd, timeout=None):
+        probes.append(cmd)
+        key = None
+        m = __import__("re").search(r"/dev/tcp/([\d.]+)/(\d+)", cmd)
+        if m:
+            key = (m.group(1), m.group(2))
+        val = (rc_map or {}).get(key, 1)
+        if isinstance(val, tuple):
+            rc, err = val
+        elif val == 1:
+            rc, err = 1, "bash: connect: Connection refused"
+        else:
+            rc, err = val, ""
+        return ("", err, rc)
+
+    inst.ssh.execute.side_effect = fake_execute
+    inst._probes = probes
+    return inst
+
+
+def test_b9_single_node_skips():
+    """单机无对端：直接放行，零探测"""
+    inst = _make_mesh(["10.0.0.1"], "10.0.0.1")
+    assert inst._check_mesh_connectivity() is True
+    assert inst._probes == []
+
+
+def test_b9_refused_all_passes():
+    """全对端 refused（秒败=可达无人听）= 装前正常形态；端口集 5 个全覆盖"""
+    inst = _make_mesh(["10.0.0.1", "10.0.0.2", "10.0.0.3"], "10.0.0.1")
+    assert inst._check_mesh_connectivity() is True
+    # 2 对端 × 5 端口（5432/5433 DN+HA、15000/15001/15002 CM）= 10 探测
+    assert len(inst._probes) == 10
+    probed = set()
+    for cmd in inst._probes:
+        m = __import__("re").search(r"/dev/tcp/([\d.]+)/(\d+)", cmd)
+        probed.add((m.group(1), m.group(2)))
+    assert ("10.0.0.2", "5432") in probed and ("10.0.0.3", "15002") in probed
+    assert ("10.0.0.1", "5432") not in probed  # 不测自己
+
+
+def test_b9_timeout_blocks():
+    """rc=124（约 3s=SYN 被丢）→ 中止，报文含 host:port 定位"""
+    inst = _make_mesh(
+        ["10.0.0.1", "10.0.0.2"], "10.0.0.1",
+        rc_map={("10.0.0.2", "15000"): 124},
+    )
+    assert inst._check_mesh_connectivity() is False
+    errs = "\n".join(str(c.args[0]) for c in inst.logger.error.call_args_list)
+    assert "10.0.0.2:15000" in errs
+    assert "安全组" in errs
+
+
+def test_b9_open_port_warns_but_passes():
+    """rc=0（对端有人听）→ 警示不中止（归属判断归本机端口冲突预检）"""
+    inst = _make_mesh(
+        ["10.0.0.1", "10.0.0.2"], "10.0.0.1",
+        rc_map={("10.0.0.2", "5432"): 0},
+    )
+    assert inst._check_mesh_connectivity() is True
+    warns = "\n".join(str(c.args[0]) for c in inst.logger.warning.call_args_list)
+    assert "10.0.0.2:5432" in warns
+
+
+def test_b9_1dn_drops_cm_ports():
+    """1dn（cm_count=0）多 IP 场景：只测数据端口段，不测 CM 段"""
+    inst = _make_mesh(["10.0.0.1", "10.0.0.2"], "10.0.0.1", cm_count=0)
+    assert inst._check_mesh_connectivity() is True
+    ports = {__import__("re").search(r"/(\d+)\"$", c).group(1) for c in inst._probes}
+    assert ports == {"5432", "5433"}
+
+
+def test_b9_unreachable_blocks():
+    """rc=1 但 Network is unreachable（路由不通）→ 中止——与 refused 同 rc 不同病理"""
+    inst = _make_mesh(
+        ["10.0.0.1", "10.0.0.2"], "10.0.0.1",
+        rc_map={("10.0.0.2", "5432"): (1, "bash: connect: Network is unreachable")},
+    )
+    assert inst._check_mesh_connectivity() is False
+    errs = "\n".join(str(c.args[0]) for c in inst.logger.error.call_args_list)
+    assert "10.0.0.2:5432" in errs and "网络不可达" in errs
+
+
+def test_b9_refused_in_stdout_passes():
+    """pty 合流形态：refused 文本只出现在 stdout → 仍按正常放行"""
+    inst = _make_mesh(["10.0.0.1", "10.0.0.2"], "10.0.0.1")
+    inst.ssh.execute.side_effect = None
+    inst.ssh.execute.return_value = ("bash: connect: Connection refused", "", 1)
+    assert inst._check_mesh_connectivity() is True
+
+
+# ---------- B3: UOS 内核兼容检查消息形态 ----------
+
+def _uos_kernel(kernel, edition_lines):
+    from utils.os_patches import UOSKernelCompatibilityCheck
+
+    ssh = MagicMock()
+
+    def fake_execute(cmd, timeout=None):
+        if "uname -r" in cmd:
+            return (kernel + "\n", "", 0)
+        if "/etc/os-version" in cmd:
+            return (edition_lines, "", 0)
+        return ("", "", 1)
+
+    ssh.execute.side_effect = fake_execute
+    logger = MagicMock()
+    return UOSKernelCompatibilityCheck(ssh, logger, {}), logger
+
+
+def test_b3_kernel_affected_blocks_with_distinct_message():
+    """命中不兼容区间：阻断 + 文案点名"策略性阻断"并给豁免指引，不再冒充补丁失败"""
+    inst, logger = _uos_kernel("4.19.90-2304.5.0.x86_64", "EditionName=E\n")
+    assert inst.apply_patch() is False
+    errs = "\n".join(str(c.args[0]) for c in logger.error.call_args_list)
+    assert "策略性阻断" in errs
+    assert "补丁应用失败" not in errs
+    assert "取消勾选" in errs
+
+
+def test_b3_kernel_clean_passes():
+    """内核不在区间：通过"""
+    inst, logger = _uos_kernel("4.19.90-2212.5.0.x86_64", "EditionName=E\n")
+    assert inst.apply_patch() is True

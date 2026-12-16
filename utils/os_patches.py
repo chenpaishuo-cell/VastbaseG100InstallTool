@@ -240,7 +240,8 @@ class UOSKernelCompatibilityCheck(OSPatchManager):
         "name": "UOS 内核版本不兼容检查",
         "description": (
             "当前已知UOS部分内核版本与数据库集群存在兼容性问题，"
-            "不建议在这些内核版本上安装数据库"
+            "不建议在这些内核版本上安装数据库；"
+            "如已知情评估风险，可取消勾选本项跳过检查"
         ),
         "affected_versions": [
             "e: 4.19.90-2304.5.0 ~ 4.19.90-2403.3.0.0270.104",
@@ -302,6 +303,35 @@ class UOSKernelCompatibilityCheck(OSPatchManager):
         raise RuntimeError(
             "当前内核版本 {} 存在已知兼容性问题，不建议安装数据库".format(self.os_version)
         )
+
+    def apply_patch(self):
+        """v3.0.1（B3）：策略性阻断与补丁执行失败分流。
+
+        旧形态：命中不兼容区间 → function() raise → 基类统一报
+        "补丁应用失败"，现场无法区分"补丁坏了"和"策略性拒绝安装"。
+        改为独立文案点名病理 + 知情豁免指引（取消勾选本项即跳过——
+        B2 修复后勾选语义已真实生效）。
+        """
+        if not self.os_version:
+            self.logger.info("无法获取内核版本，跳过兼容性检查: {}".format(self.name))
+            return True
+        if not self.check_version_affected():
+            self.logger.info(
+                "UOS 内核兼容性检查通过（内核 {} 不在不兼容区间）".format(self.os_version)
+            )
+            return True
+        self.logger.error(
+            "内核兼容性预检不通过：内核 {} 与数据库集群存在已知兼容性问题"
+            "（注意：这不是补丁执行失败，而是策略性阻断安装）".format(self.os_version)
+        )
+        self.logger.error(
+            "受影响区间：E 版 {}; A 版 {}".format(self._E_RANGES, self._A_RANGES)
+        )
+        self.logger.error(
+            "处理建议：更换/升级内核版本后重试；或已知情评估风险，"
+            "在补丁列表取消勾选「{}」跳过本项".format(self.name)
+        )
+        return False
 
 
 class UbuntuDefaultShellFix(OSPatchManager):

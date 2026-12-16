@@ -274,7 +274,7 @@ def main():
     parser.add_argument(
         '--skip-postcheck',
         action='store_true',
-        help='跳过安装后检查（precheck 脚本 + 集群主备切换测试）'
+        help='跳过安装后检查（vcheck 上线检查 + 集群主备切换测试）'
     )
     parser.add_argument(
         '--skip-postinstall',
@@ -710,24 +710,24 @@ def main():
             else:
                 logger.info("跳过装后配置")
 
-            # --- Phase 3.5: 安装后检查 (precheck + 集群主备切换测试) ---
-            # precheck 每个节点跑；主备切换仅集群（dn_count>1）。
+            # --- Phase 3.5: 安装后检查 (vcheck 上线检查 + 集群主备切换测试) ---
+            # vcheck 每个 DN 节点跑；主备切换仅集群（dn_count>1）。
             if not args.skip_postcheck:
-                # precheck：在所有 DN 节点跑（单机=1个DN，集群=多个DN；纯CM节点无DN数据跳过）
+                # vcheck：在所有 DN 节点跑（单机=1个DN，集群=多个DN；纯CM节点无DN数据跳过）
                 for i, ip in enumerate(dn_ips):
-                    logger.info(f"\n阶段 3.5: precheck 检查 [{ip}] ({i+1}/{len(dn_ips)})")
+                    logger.info(f"\n阶段 3.5: vcheck 上线检查 [{ip}] ({i+1}/{len(dn_ips)})")
                     node_ssh = connect_node(ip)
                     if not node_ssh:
-                        logger.warning(f"precheck SSH 连接失败，跳过: {ip}")
+                        logger.warning(f"vcheck SSH 连接失败，跳过: {ip}")
                         continue
                     try:
                         post = PostInstall(node_ssh, config)
                         try:
-                            post.run_precheck()
+                            post.run_vcheck()
                         finally:
                             post.close()
                     except Exception as e:
-                        logger.warning(f"precheck 异常 [{ip}]: {e}")
+                        logger.warning(f"vcheck 异常 [{ip}]: {e}")
                     finally:
                         release_node(node_ssh)
 
@@ -744,7 +744,7 @@ def main():
                 else:
                     logger.info("单机模式，跳过主备切换测试")
             else:
-                logger.info("跳过安装后检查（precheck + 主备切换）")
+                logger.info("跳过安装后检查（vcheck 上线检查 + 主备切换）")
 
             # --- Phase 4: 备份配置 (primary node, opt-in) ---
             flow = config.get('_INSTALL_FLOW', {})

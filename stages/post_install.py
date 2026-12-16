@@ -6,10 +6,76 @@
 """
 
 import os
+import re
+import shlex
 from core.command_runner import CommandRunner
 from core.ssh_executor import connect_dbuser
 from utils.file_transfer import FileTransfer
 from utils.logger import get_logger
+
+
+# ---------- v3.0.1 B1：参数复核动态哨兵 ----------
+
+# 哨兵优选名单：全模板无条件写入的关键参数（顺序即优先级）。
+# 2215 族的 password_effect_time/enable_oranumber_type/lower_case_table_names
+# 走直编追加（T2），由 echo 追加形态一并提取。
+_GUC_SENTINEL_PREFERRED = [
+    "session_timeout", "password_effect_time", "wal_level",
+    "enable_oranumber_type", "lower_case_table_names", "instr_unique_sql_max_mem",
+]
+
+# 排除名单：内存分档参数在模板里同名多值（if/else 按档位取不同值），
+# 静态提取拿不到本机实际写入值；且出厂 postgresql.conf 本就带这些名，
+# 名-only 复核必被出厂值假绿——双重理由排除。
+_GUC_SENTINEL_SKIP = {
+    "max_process_memory", "shared_buffers", "max_connections",
+    "work_mem", "maintenance_work_mem", "cstore_buffers",
+}
+
+# vb_guc/gs_guc set 的 -c "name=value"（含单机改写后 -D <pgdata> -c 形态）
+_GUC_SET_RE = re.compile(
+    r'(?:vb_guc|gs_guc)\s+set[^\n]*?-c\s+"([A-Za-z_][A-Za-z0-9_]*)=([^"\n]+)"'
+)
+# 2215 补充参数直编追加形态：echo "name=value" >> postgresql.conf
+_GUC_APPEND_RE = re.compile(
+    r'echo\s+"([A-Za-z_][A-Za-z0-9_]*)=([^"\n]+)"\s*>>'
+)
+
+
+def _norm_guc_value(value):
+    """归一化参数值：去首尾空白与成对外层引号，供脚本期望值与 conf 实际值对拍。"""
+    v = (value or "").strip()
+    while len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+        v = v[1:-1].strip()
+    return v
+
+
+def _extract_guc_sentinels(script_content, max_count=3):
+    """从渲染后的参数脚本提取"名+值"复核哨兵（v3.0.1 B1）。
+
+    覆盖两种写入形态：vb_guc/gs_guc set 的 -c "name=value"、
+    2215 补充参数的 echo "name=value" >> 追加。
+    优选名单排序优先，不足 max_count 时按模板出现顺序回填；
+    分档参数/重名取首个。返回 [(name, value), ...]。
+    """
+    pairs = []
+    seen = set()
+    for pattern in (_GUC_SET_RE, _GUC_APPEND_RE):
+        for m in pattern.finditer(script_content or ""):
+            name, value = m.group(1), m.group(2).strip()
+            if name in _GUC_SENTINEL_SKIP or name in seen or not value:
+                continue
+            pairs.append((name, value))
+            seen.add(name)
+
+    selected = [nv for nv in pairs if nv[0] in _GUC_SENTINEL_PREFERRED]
+    selected.sort(key=lambda nv: _GUC_SENTINEL_PREFERRED.index(nv[0]))
+    for nv in pairs:
+        if len(selected) >= max_count:
+            break
+        if nv not in selected:
+            selected.append(nv)
+    return selected[:max_count]
 
 
 class PostInstall:
@@ -96,6 +162,41 @@ class PostInstall:
         self.logger.info("vbadmin 密码配置完成")
         return True
 
+    def _verify_guc_written(self, sentinels, guc_conf):
+        """v3.0.1 B1：动态哨兵复核 postgresql.conf（名+值双卡）。
+
+        每个哨兵 grep 命中且末位值与模板一致才通过（PG 语义同名后行
+        覆盖前行，取最后一条为生效值）。失败文案区分两种病理（B6）：
+        名未命中=脚本未真正写入；值不一致=被覆盖或渲染异常。
+        """
+        conf = f"{self.pgdata}/postgresql.conf"
+        missing, mismatched = [], []
+        for name, value in sentinels:
+            stdout, _, _ = self.ssh.execute_sudo(
+                "grep -E '^[[:space:]]*{}[[:space:]]*=' {}".format(name, conf)
+            )
+            lines = [l for l in (stdout or "").strip().splitlines() if "=" in l]
+            if not lines:
+                missing.append(name)
+                continue
+            effective = _norm_guc_value(lines[-1].split("=", 1)[1])
+            if effective != _norm_guc_value(value):
+                mismatched.append(
+                    "{}（期望 {}，实际 {}）".format(name, value, effective)
+                )
+        if missing:
+            self.logger.error(
+                "参数复核失败：{} 未写入 postgresql.conf——参数脚本可能"
+                "未真正写入（半途而废/写错文件），请检查 [vb_guc_conf] 日志；"
+                "模板 {}".format(missing, guc_conf)
+            )
+        if mismatched:
+            self.logger.error(
+                "参数复核失败：{}——写入值与模板期望不一致，可能被后续命令"
+                "覆盖或模板渲染异常；模板 {}".format(mismatched, guc_conf)
+            )
+        return not (missing or mismatched)
+
     def configure_database_params(self) -> bool:
         """
         配置数据库参数
@@ -118,6 +219,10 @@ class PostInstall:
             script_content = f.read()
         script_content = script_content.replace('{{DATA_DIR}}', self.data_dir)
         script_content = script_content.replace('{{BACKUP_DIR}}', self.backup_dir)
+        # v3.0.1（T2）：2215 补充参数块的 vsql 探测端口（resource_limit PSU 探测）
+        script_content = script_content.replace(
+            '{{PGPORT}}', str(self.config.get('PGPORT', '5432'))
+        )
 
         # 单机模式去掉 -N all -I all
         if self.dn_count <= 1:
@@ -174,21 +279,26 @@ class PostInstall:
             self.logger.error("数据库参数配置失败(rc={}): {}".format(code, stderr.strip()))
             return False
 
-        # 效果复核：关键参数必须已写入 postgresql.conf（防脚本"成功"但没写参）。
+        # 效果复核（v3.0.1 B1 动态哨兵）：从渲染后脚本提取"名+值"对逐个验证。
+        # 旧静态探针写死 session_timeout|password_effect_time|wal_level 三名计数≥3：
+        # ① 2215 族模板无 password_effect_time（补充参数走直编追加）→ 确定性误报；
+        # ② 名-only 计数会被出厂同名参数假绿。改为名+值双卡，模板自适配。
         # v2.0.11 改提权：conf 在 dbuser 700 目录下，非 root 登录用户 grep 不了
-        conf = f"{self.pgdata}/postgresql.conf"
-        stdout, _, _ = self.ssh.execute_sudo(
-            f"grep -cE '^(session_timeout|password_effect_time|wal_level)' {conf}"
-        )
-        written = int(stdout.strip() or 0)
-        if written < 3:
+        sentinels = _extract_guc_sentinels(script_content)
+        if len(sentinels) < 2:
             self.logger.error(
-                "参数复核失败：postgresql.conf 关键参数只命中 {} 处（期望≥3），"
-                "脚本可能未真正写入，请检查 [vb_guc_conf] 日志".format(written)
+                "参数复核异常：模板 {} 中可提取的参数哨兵不足 2 个（{}），"
+                "模板可能损坏，请检查".format(guc_conf, sentinels)
             )
             return False
+        if not self._verify_guc_written(sentinels, guc_conf):
+            return False
 
-        self.logger.info("数据库参数配置完成（关键参数复核通过）")
+        self.logger.info(
+            "数据库参数配置完成（动态哨兵复核通过：{}）".format(
+                ", ".join("{}={}".format(n, v) for n, v in sentinels)
+            )
+        )
 
         # v2.0.11 兜底：确保主库可写。2.2 系安装包（实测 2.2_31338）的 gs_install
         # 对 1cm1dn 单 DN 会在初始配置段写 default_transaction_read_only=on，
@@ -1185,87 +1295,133 @@ WantedBy=multi-user.target
         self.logger.info("core 防护 crontab 已添加（每日 01:30，>7天清除+保留最新10个）")
         return True
 
-    def run_precheck(self) -> bool:
-        """上传并运行 precheck 脚本，下载产出的检查报告 html 到本地。
+    # v3.0.1（T3）：vcheck 0.12.8 内嵌三架构（packages/vcheck/<arch>/vcheck，
+    # 同 pyruntime 模式不进 git、release.sh 打包硬校验携带）
+    VCHECK_ARCH_MAP = {
+        'x86_64': 'linux_amd64',
+        'aarch64': 'linux_arm64',
+        'loongarch64': 'linux_loong64',
+    }
 
-        步骤：上传 precheck*.sh 到 /home/<username>/precheck.sh → chmod +x →
-        以 vastbase 用户运行 → 找到生成的 html → 下载到本地 logs/precheck_<host>_<时间>.html。
-        单机集群都跑。
+    def run_vcheck(self) -> bool:
+        """上传并运行 vcheck 上线检查（替换旧 precheck*.sh 脚本）。
+
+        节点内本机巡检形态（root 运行）：uname -m 选架构 → SFTP 上传二进制到
+        /tmp/vcheck_install/ → root 执行 `vcheck check -t PRECHECK -P <PGPORT>
+        -U <安装用户>`（root 级检查项直接跑，SQL 项自动 su - 安装用户走本地
+        免密，全程零密码依赖；比旧 precheck 的 dbuser 无 sudo 形态覆盖更全）→
+        从输出解析巡检 ID → `vcheck report <ID> --format html` → 下载回本地
+        logs/vcheck_<host>_<时间>.html（文件名带 host 防多机互踩）。
+
+        软失败语义与旧 precheck 一致：退出码 1（FATAL）/2（ERROR）只告警不阻断
+        安装，报告拉回供人工判读；4/6（连接/权限）与其他非零同样只告警。
+        vcheck 的磁盘压测项（db_disk_bench）无 fio 时自动记 UNKNOWN 跳过，
+        旧 PRECHECK_FIO 开关随之退役。
         """
-        self.logger.info("开始运行 precheck 检查...")
+        self.logger.info("开始运行 vcheck 上线检查...")
         # v2.0.12：先做数据盘水位检查（backlog #1——装完库只读先 df 再怀疑别的）
         try:
             self.check_disk_watermark()
         except Exception as e:
             self.logger.warning(f"磁盘水位检查异常（不影响后续）: {e}")
-        precheck_pkg = self.config.get('PACKAGE_PRECHECK', '')
 
-        # 未配置时自动扫描 packages/ 下的 precheck*.sh
-        if not precheck_pkg:
-            import glob
-            project_root = self.config.get('_PROJECT_ROOT', '')
-            candidates = sorted(glob.glob(os.path.join(project_root, 'packages', 'precheck*.sh')))
-            if candidates:
-                precheck_pkg = candidates[-1]
-                self.logger.info(f"自动发现 precheck 脚本: {precheck_pkg}")
-            else:
-                self.logger.info("未配置 precheck 脚本且 packages/ 无 precheck*.sh，跳过")
-                return True
-
-        if not self.file_transfer.check_local_file(precheck_pkg):
-            self.logger.warning(f"precheck 脚本不存在: {precheck_pkg}")
+        # 架构选型
+        stdout, _, _ = self.ssh.execute("uname -m")
+        machine = (stdout or "").strip()
+        arch_dir = self.VCHECK_ARCH_MAP.get(machine)
+        if not arch_dir:
+            self.logger.warning(
+                f"无法识别的目标机架构 {machine!r}（支持 x86_64/aarch64/loongarch64），跳过 vcheck 上线检查"
+            )
             return True
 
-        remote_script = f"/home/{self.username}/precheck.sh"
-        self.logger.info(f"上传 precheck 脚本: {precheck_pkg} -> {remote_script}")
-        success, msg = self.file_transfer.upload(precheck_pkg, remote_script)
+        # 本地二进制（发布包携带三架构；开发 clone 缺失时软跳过）
+        project_root = self.config.get('_PROJECT_ROOT', os.getcwd())
+        local_bin = os.path.join(project_root, 'packages', 'vcheck', arch_dir, 'vcheck')
+        if not self.file_transfer.check_local_file(local_bin):
+            self.logger.warning(
+                f"内置 vcheck 二进制缺失: {local_bin}（发布包应携带 packages/vcheck 三架构），跳过上线检查"
+            )
+            return True
+
+        # 上传（root 会话；/tmp 自清理，不污染 /home/<user>）
+        remote_dir = '/tmp/vcheck_install'
+        remote_bin = f'{remote_dir}/vcheck'
+        self.ssh.execute(f"rm -rf {remote_dir} && mkdir -p {remote_dir}")
+        self.logger.info(f"上传 vcheck 二进制 [{arch_dir}] -> {remote_bin}")
+        success, msg = self.file_transfer.upload(local_bin, remote_bin)
         if not success:
-            self.logger.warning(f"precheck 脚本上传失败: {msg}")
+            self.logger.warning(f"vcheck 二进制上传失败: {msg}")
             return True
+        self.ssh.execute(f"chmod +x {remote_bin}")
 
-        self.ssh.execute_sudo(f"chmod +x {remote_script}")
-        self.ssh.execute_sudo(f"chown {self.username}:{self.groupname} {remote_script}")
+        # vsql 路径预探测：root 环境 PATH 无 vsql，显式给 --client-path
+        # 免赌 vcheck 自动发现的常见安装路径假设（探测失败留空走自动发现）
+        vsql_out, _, _ = self.ssh.execute(
+            f"su - {self.username} -c 'command -v vsql' 2>/dev/null"
+        )
+        vsql_path = (vsql_out or '').strip().splitlines()[0].strip() if (vsql_out or '').strip() else ''
+        client_arg = f" --client-path {shlex.quote(vsql_path)}" if vsql_path else ''
 
-        # 以 vastbase 用户运行（source 环境变量后执行）。
-        # 默认传 nofio：跳过 fio 磁盘压测（fio 需额外装依赖，大部分内网环境装不了，
-        # 不跳过会导致 precheck 失败）。需要压测时在配置设 PRECHECK_FIO=true。
-        run_fio_val = self.config.get('PRECHECK_FIO', False)
-        if isinstance(run_fio_val, str):
-            run_fio = run_fio_val.strip().lower() in ("1", "true", "yes", "on")
+        # 运行上线检查（-y 跳确认、--no-tui 逐行输出便于日志留痕）
+        pgport = str(self.config.get('PGPORT', '5432'))
+        run_cmd = (
+            f"cd {remote_dir} && ./vcheck check -t PRECHECK -y --no-tui"
+            f" -P {pgport} -U {self.username}{client_arg}"
+        )
+        self.logger.info(f"以 root 本机形态运行 vcheck（端口 {pgport}，安装用户 {self.username}）...")
+        stdout, stderr, code = self.ssh.execute(run_cmd, timeout=1200)
+        out_blob = (stdout or '') + '\n' + (stderr or '')
+        for line in out_blob.strip().splitlines():
+            if line.strip():
+                self.logger.info(f"[vcheck] {line.strip()}")
+        if code == 0:
+            self.logger.info("vcheck 上线检查通过（无 FATAL/ERROR 项）")
+        elif code == 1:
+            self.logger.warning("vcheck 上线检查存在 FATAL 项——不阻断安装，请人工复核下载的报告")
+        elif code == 2:
+            self.logger.warning("vcheck 上线检查存在 ERROR 项——不阻断安装，请人工复核下载的报告")
+        elif code in (4, 6):
+            self.logger.warning(
+                f"vcheck 未能在目标库执行(rc={code}，连接/权限层)：{out_blob.strip()[-300:]}"
+            )
         else:
-            run_fio = bool(run_fio_val)
-        precheck_arg = "" if run_fio else " nofio"
-        self.logger.info(f"以 {self.username} 用户运行 precheck{precheck_arg}...")
-        stdout, stderr, code = self.dbuser_ssh.execute(
-            f"cd /home/{self.username} && sh {remote_script}{precheck_arg}",
-            timeout=600,
-        )
-        for line in stdout.strip().splitlines():
-            self.logger.info(f"[precheck] {line}")
-        if code != 0:
-            self.logger.warning(f"precheck 运行返回非零(rc={code}): {stderr.strip()[:500]}")
+            self.logger.warning(f"vcheck 运行返回非零(rc={code}): {out_blob.strip()[-300:]}")
 
-        # 查找生成的 html 报告（取最新的一份 .html）
-        find_cmd = (
-            f"cd /home/{self.username} && ls -t *.html 2>/dev/null | head -1"
-        )
-        html_name, _, _ = self.dbuser_ssh.execute(find_cmd)
-        html_name = html_name.strip()
-        if not html_name:
-            self.logger.warning("未找到 precheck 生成的 html 报告")
+        # 解析巡检 ID（输出提示"报告已入库（巡检 ID …）"；兜底走 report list 首行）
+        m = re.search(r'check_\d{8}_\d{6}_[0-9a-f]{4,}', out_blob)
+        check_id = m.group(0) if m else ''
+        if not check_id:
+            list_out, _, _ = self.ssh.execute(f"cd {remote_dir} && ./vcheck report list")
+            m2 = re.search(r'check_\d{8}_\d{6}_[0-9a-f]{4,}', list_out or '')
+            check_id = m2.group(0) if m2 else ''
+        if not check_id:
+            self.logger.warning("未能获取 vcheck 巡检 ID（无报告可下载）")
+            self.ssh.execute(f"rm -rf {remote_dir}")
             return True
 
-        remote_html = f"/home/{self.username}/{html_name}"
-        # 下载到本地 logs/，文件名带 host 区分多节点
+        # 生成 html 报告并下载（下载成功才清理远端；失败留档供手工拉取）
+        self.ssh.execute(
+            f"cd {remote_dir} && ./vcheck report {check_id} --format html -o {remote_dir}/report"
+        )
+        find_out, _, _ = self.ssh.execute(
+            f"find {remote_dir}/report -name '*.html' 2>/dev/null | head -1"
+        )
+        remote_html = (find_out or '').strip()
+        if not remote_html:
+            self.logger.warning(f"vcheck html 报告未找到（巡检 ID {check_id}），远端留档 {remote_dir}")
+            return True
+
         import time
-        local_dir = os.path.join(self.config.get('_PROJECT_ROOT', os.getcwd()), 'logs')
+        local_dir = os.path.join(project_root, 'logs')
         os.makedirs(local_dir, exist_ok=True)
-        local_html = os.path.join(local_dir, f"precheck_{self.ssh.host}_{int(time.time())}.html")
+        local_html = os.path.join(local_dir, f"vcheck_{self.ssh.host}_{int(time.time())}.html")
         _, dl_err, dl_code = self.ssh.download_file(remote_html, local_html)
         if dl_code != 0:
-            self.logger.warning(f"precheck html 下载失败: {dl_err}")
-        else:
-            self.logger.info(f"precheck 报告已下载: {local_html}")
+            self.logger.warning(f"vcheck html 下载失败: {dl_err}（远端留档: {remote_html}）")
+            return True
+        self.logger.info(f"vcheck 上线检查报告已下载: {local_html}")
+        self.ssh.execute(f"rm -rf {remote_dir}")
         return True
 
     def cluster_switchover_test(self) -> bool:

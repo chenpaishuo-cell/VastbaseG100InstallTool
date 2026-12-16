@@ -49,6 +49,14 @@ config/vector_*.json
 # 运维脚本真机测试结果（含机器信息，不进 git）
 scripts/*测试结果*.txt
 
+# v3.0.1（T4）WebUI 上传的标准化参数脚本（现场交付件，不进 git；release.sh 的
+# uploads 目录名排除规则同名覆盖，不会进发布包）
+config/uploads/
+
 # v2.0.11 内置便携解释器（50MB 二进制不进 git，release.sh 打包含）
 pyruntime/
+
+# v3.0.1（T3）内嵌 vcheck 0.12.8 三架构二进制（共 ~67MB 不进 git，release.sh
+# 打包硬校验携带；源件来自团队交付包 D:\项目\VB安装工具\vcheck\vcheck-0.12.8\）
+packages/vcheck/
 

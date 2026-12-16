@@ -33,7 +33,7 @@ INCLUDE_PATHS=(
   "requirements.txt"
   "README.md"
   "README_RELEASE.md"
-  "MAKE_YUM_OFFLINE_PACKAGE.md",
+  "MAKE_YUM_OFFLINE_PACKAGE.md"
   "CHANGELOG"
 )
 
@@ -116,6 +116,19 @@ for file in "${REQUIRED_FILES[@]}"; do
 done
 
 [ -d "dependencies" ] || die "Required runtime directory not found: dependencies"
+
+# v3.0.1（T3）：内嵌 vcheck 三架构二进制必须随包（不进 git，此处硬校验防漏带）
+for arch in linux_amd64 linux_arm64 linux_loong64; do
+  [ -f "packages/vcheck/$arch/vcheck" ] || die "Embedded vcheck binary not found: packages/vcheck/$arch/vcheck"
+done
+
+# v3.0.1（T5）：内置参数脚本 meta 指纹一致性（改脚本未重新登记 = 漂移即拒打包）
+PY_BIN="$(command -v python3 || command -v python || command -v py || true)"
+if [ -n "$PY_BIN" ]; then
+  "$PY_BIN" scripts/check_guc_meta.py || die "guc_builtin_meta.json 与实际脚本不一致（先重新登记再打包）"
+else
+  die "未找到 python 解释器，无法校验 guc_builtin_meta（T5 发版闸门）"
+fi
 
 info "Building release: ${RELEASE_NAME}"
 rm -rf "$STAGING_DIR" "$ARCHIVE_PATH"

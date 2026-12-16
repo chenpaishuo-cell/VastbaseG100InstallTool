@@ -577,7 +577,10 @@ submitBtn.addEventListener("click", async () => {
     // 2.0：新标签页看进度，配置页保留，可继续配下一台
     window.open(payload.logUrl, "_blank");
     if (typeof refreshTasks === "function") refreshTasks();
-    alert("安装任务已提交，进度已在新标签页打开。可继续配置下一台。");
+    // v3.0.1（T4）：上传件覆盖回显（sha256 指纹随任务留痕）
+    const gucNote = payload.gucUploadInfo
+      ? `\n${payload.gucUploadInfo}` : "";
+    alert("安装任务已提交，进度已在新标签页打开。可继续配置下一台。" + gucNote);
     submitBtn.disabled = false;
     submitBtn.textContent = "执行安装";
   } catch (error) {
@@ -610,12 +613,40 @@ if (gucConf) {
       autoOpt.value = "auto";
       autoOpt.textContent = "自动匹配（按安装包版本）";
       gucConf.appendChild(autoOpt);
+      // v3.0.1（T5）：内置脚本选项带更新时间标注（meta 键 = 文件名去壳）
+      const meta = data.meta || {};
+      const metaFor = (path) => {
+        const m = path.match(/^config\/vb_guc_conf(?:_(.+))?\.sh$/);
+        if (!m) return null;
+        return meta[m[1] || "generic"] || null;
+      };
+      let staleSeen = false;
       data.scripts.forEach(path => {
         const opt = document.createElement("option");
         opt.value = path;
-        opt.textContent = path.replace(/^config\//, "");
+        let label = path.replace(/^config\//, "");
+        const entry = metaFor(path);
+        if (entry && entry.synced_at) {
+          label += `（更新 ${entry.synced_at}${entry.stale ? " ⚠已改动未登记" : ""}）`;
+          if (entry.stale) staleSeen = true;
+        }
+        opt.textContent = label;
         gucConf.appendChild(opt);
       });
+      const metaHint = document.getElementById("gucBuiltinMeta");
+      if (metaHint) {
+        const groups = {};
+        Object.entries(meta).forEach(([k, v]) => {
+          const g = v.synced_at + (v.stale ? "⚠" : "");
+          (groups[g] = groups[g] || new Set()).add(k.split("_")[0]);
+        });
+        const parts = Object.entries(groups).map(([date, fams]) =>
+          `${[...fams].sort().join("/")} 系 ${date}`);
+        metaHint.textContent = `内置脚本更新时间：${parts.join("；")}。` +
+          "2.2.19 按 PSU 段自动归入 308/309 系（PSU0~4→308，PSU5+→309）。" +
+          (staleSeen ? " ⚠ 有脚本改动后未同步登记（guc_builtin_meta.json）。" : "") +
+          "标准团队有新版请用下方上传控件覆盖。";
+      }
       const want = saved || "auto";
       if ([...gucConf.options].some(o => o.value === want)) {
         gucConf.value = want;

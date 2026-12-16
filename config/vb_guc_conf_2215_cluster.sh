@@ -182,3 +182,24 @@ SecureAccess
 
 # pg_hba 放行远程连接（集群走 gs_guc）
 gs_guc set -h "host all all 0.0.0.0/0 sha256"
+
+# ---------- 补充参数（v3.0.1；2215 族标准化文档钦定"不支持 guc 配置"，直编 postgresql.conf）----------
+# 《2.2.15+Has3.2 集群部署方案 v2.2.10》§3.3.1 4)：lower_case_table_names=1、
+# password_effect_time=36500、enable_oranumber_type=off；2.2.15 PSU10 及以上补 resource_limit=off。
+# 文档用 gs_ssh 批量编辑=各节点都写；工具按节点本地追加，语义等价且不依赖 hostfile。
+SUPP_CONF="${PGDATA}/postgresql.conf"
+supp_append() {
+    grep -q "^${1}=" "${SUPP_CONF}" 2>/dev/null || echo "${1}=${2}" >> "${SUPP_CONF}"
+}
+supp_append lower_case_table_names 1
+supp_append password_effect_time 36500
+supp_append enable_oranumber_type off
+# resource_limit 仅 PSU10+ 二进制认识：低 PSU 追加未知 GUC = 实例拒启（FATAL），
+# 运行时探测认识才写，自校准免维护 build->PSU 映射表
+if vsql -p {{PGPORT}} -d vastbase -c "show resource_limit" >/dev/null 2>&1; then
+    supp_append resource_limit off
+    echo "[supp] resource_limit=off 已追加（PSU10+）"
+else
+    echo "[supp] resource_limit GUC 不被当前二进制识别（PSU<10），跳过（低 PSU 写未知 GUC 会拒启）"
+fi
+echo "[supp] 2215 补充参数处理完成"

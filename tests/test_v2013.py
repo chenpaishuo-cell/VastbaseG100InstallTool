@@ -269,7 +269,11 @@ def test_vbtool_package_v2527_present():
 # ---------- 3. WebUI 更新公告窗 ----------
 
 def test_whats_new_api():
-    """/api/whats-new 返回 whats_new.json 内容（version + items）"""
+    """/api/whats-new 返回 whats_new.json 内容（version + items）。
+
+    v3.0.1 调整：whats_new.json 每版重写，钉死旧版条目文案每发版必红；
+    改为断言 version 与 VERSION 文件一致（发版漏改 whats_new 即炸）+ 结构完整。
+    """
     import web_app
     importlib.reload(web_app)
     web_app.app.config["TESTING"] = True
@@ -277,13 +281,15 @@ def test_whats_new_api():
     resp = client.get("/api/whats-new")
     assert resp.status_code == 200
     data = resp.get_json()
-    assert data.get("version") == "2.0.13"
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, "VERSION"), encoding="utf-8") as fh:
+        version = fh.read().strip()
+    assert data.get("version") == version
+    assert version in (data.get("title") or "")
+    assert data.get("date")  # yyyy-mm-dd
     items = data.get("items", [])
     assert len(items) >= 3
-    assert any("OSWatcher" in i or "OSW" in i for i in items)
-    # v2.0.13（11-28 调整）：公告须注明 AWR/WDR 二选一 + root 密码不一致修复
-    assert any("二选一" in i or "互斥" in i for i in items)
-    assert any("root 密码不一致" in i for i in items)
+    assert all(isinstance(i, str) and i.strip() for i in items)
 
 
 def test_whats_new_frontend_assets():

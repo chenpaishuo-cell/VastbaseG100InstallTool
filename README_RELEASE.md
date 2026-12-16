@@ -59,7 +59,7 @@
 | `HAS_SITE` | 否 | `/home/vastbase/has` | HAS 目录 |
 | `DATA_DIR` | 否 | `/data` | 数据目录 |
 | `BACKUP_DIR` | 否 | `/backup` | 备份目录 |
-| `GUC_CONF` | 否 | `config/vb_guc_conf.sh` | 装后刷入的标准化参数脚本路径 |
+| `GUC_CONF` | 否 | `config/vb_guc_conf.sh` | 装后刷入的标准化参数脚本路径。优先级：WebUI 上传件 > 按版本/模式自动匹配 > 默认模板（v3.0.1） |
 | `PKG_ECOSYSTEM` | 否 | `""` | 包管理体系：`rpm`/`rhel`/`deb`，空则自动检测 |
 | `IF_CHROND` | 否 | `0` | 是否启用时间同步：`1`=启用, `0`=禁用 |
 | `PACKAGE_NORMAL` | 是 | — | 数据库主包路径（相对 `packages/`） |
@@ -91,7 +91,7 @@
 | `oswatch` | `true` | 部署 OSWatcher |
 | `systemd` | `false` | 配置 systemd 服务 |
 | `backup` | `false` | 配置自动备份 |
-| `osPatches` | `[]` | 要运行的 OS 补丁类名列表，为空则运行所有匹配补丁 |
+| `osPatches` | `[]` | 要运行的 OS 补丁类名列表；键存在时空列表=全不选（跳过所有补丁），键缺失才回落为运行所有匹配补丁（v3.0.1 B2） |
 
 ### 安装流程阶段
 
@@ -163,9 +163,18 @@
 | `--skip-preinstall` | 否 | — | 跳过装前系统配置 |
 | `--skip-install` | 否 | — | 跳过核心安装 |
 | `--skip-postinstall` | 否 | — | 跳过装后配置 |
+| `--skip-postcheck` | 否 | — | 跳过装后 vcheck 上线检查 |
 | `--log-level` | 否 | `INFO` | 日志级别：`DEBUG` / `INFO` / `WARN` / `ERROR` |
 
 \* `--host` 和 `--password` 在使用配置文件时可省略，CLI 独立运行时通常需要指定。
+
+## 装后上线检查（vcheck）
+
+v3.0.1 起装后检查使用内嵌的 vcheck 0.12.8 巡检工具（`packages/vcheck/` 三架构二进制，随发布包分发）：
+
+- 安装完成后自动在 DN 节点以 root 本机形态执行 `vcheck check -t PRECHECK -P <PGPORT> -U <安装用户>`，全程零密码依赖
+- 巡检报告 HTML 自动拉回到工具运行机的 `logs/vcheck_<主机IP>_<时间>.html`，多机文件名不互踩
+- FATAL/ERROR 告警不阻断安装流程，报告交人工判读；`--skip-postcheck` 可跳过
 
 ## 启动方式
 

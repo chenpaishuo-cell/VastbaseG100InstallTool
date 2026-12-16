@@ -26,13 +26,16 @@ auto-install-python/
 ├── config/
 │   ├── install_config.json   # 安装配置模板
 │   ├── vb_guc_conf.sh        # 数据库参数配置脚本模板（默认）
-│   └── vb_guc_conf_*.sh      # 其他版本参数脚本（可选）
+│   ├── vb_guc_conf_*.sh      # 其他版本参数脚本（可选）
+│   ├── guc_builtin_meta.json # 内置参数脚本登记表（更新时间/sha256，T5）
+│   └── uploads/              # WebUI 上传的标准化参数脚本落盘处（不进 git/发布包）
 ├── core/                # SSH 执行、命令运行、交互处理
 ├── stages/              # 安装各阶段模块
-├── utils/               # XML 生成、文件传输、日志
+├── utils/               # XML 生成、文件传输、日志、上传校验
 ├── templates/           # WebUI HTML 模板
 ├── static/              # WebUI 静态资源
 ├── packages/            # 安装包存放目录（需手动放入）
+│   └── vcheck/          # 内嵌 vcheck 0.12.8 巡检二进制（amd64/arm64/loong64 三架构，T3）
 └── dependencies/        # Python 离线 wheel 包（按架构和版本分目录）
 ```
 
@@ -321,7 +324,7 @@ pip download \
 | `HAS_SITE` | 否 | `/home/vastbase/has` | HAS 目录 |
 | `DATA_DIR` | 否 | `/data` | 数据目录 |
 | `BACKUP_DIR` | 否 | `/backup` | 备份目录 |
-| `GUC_CONF` | 否 | `config/vb_guc_conf.sh` | 装后刷入的标准化参数脚本路径 |
+| `GUC_CONF` | 否 | `config/vb_guc_conf.sh` | 装后刷入的标准化参数脚本路径。优先级：WebUI 上传件 > 按版本/模式自动匹配 > 默认模板；须位于 `config/` 下且不含 `..`（v3.0.1） |
 | `PKG_ECOSYSTEM` | 否 | `""` | 包管理体系：`rpm`/`rhel`/`deb`，空则自动检测 |
 | `IF_CHROND` | 否 | `0` | 是否启用时间同步：`1`=启用, `0`=禁用 |
 | `PACKAGE_NORMAL` | 是 | — | 数据库主包路径（相对 `packages/`） |
@@ -415,7 +418,7 @@ pip download \
 | `oswatch` | `true` | 部署 OSWatcher |
 | `systemd` | `false` | 配置 systemd 服务 |
 | `backup` | `false` | 配置自动备份 |
-| `osPatches` | `[]` | 要运行的 OS 补丁类名列表，为空则运行所有匹配补丁 |
+| `osPatches` | `[]` | 要运行的 OS 补丁类名列表；键存在时空列表=全不选（跳过所有补丁），键缺失才回落为运行所有匹配补丁（v3.0.1 B2） |
 
 ## CLI 使用方法
 
@@ -436,6 +439,7 @@ python main.py [选项]
 | `--skip-preinstall` | 跳过装前系统配置 | - |
 | `--skip-install` | 跳过核心安装 | - |
 | `--skip-postinstall` | 跳过装后配置 | - |
+| `--skip-postcheck` | 跳过装后 vcheck 上线检查 | - |
 | `--log-level` | 日志级别：DEBUG/INFO/WARN/ERROR | `INFO` |
 
 ### 示例
@@ -552,6 +556,7 @@ WebUI 中勾选「异步密码」会自动将 `ROOT_PASSWORD` 输出为列表格
 | Phase 1.5 | 手动建立 dbuser SSH 互信（规避 deb 生态 `gs_sshexkey` 兼容问题） | 集群且 `PKG_ECOSYSTEM` 为 `deb` |
 | Phase 2 | 核心安装（上传解压安装包、生成 XML、gs_preinstall、gs_install） | 主节点 |
 | Phase 3 | 装后配置（环境变量、stats tmpfs、OSWatch、systemd、数据库参数、vbadmin 密码） | 所有节点 + DN 节点 |
+| Phase 3.5 | vcheck 上线检查（内嵌 vcheck 0.12.8 巡检二进制，报告拉回本机 logs/，告警不阻断；`--skip-postcheck` 跳过） | DN 节点 |
 | Phase 4 | 备份配置（`vb_probackup` 初始化、验证、备份脚本、crontab） | 主 DN 节点，可选；其余 DN 节点同步部署脚本 |
 
 ## 日志

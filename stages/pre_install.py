@@ -475,9 +475,14 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
             self.logger.info("OS '{}' 无需补丁".format(os_id))
             return True
 
-        selected = self.config.get('_INSTALL_FLOW', {}).get('osPatches', [])
+        # v3.0.1(B2)：osPatches 键存在即严格按选集过滤——空列表=显式全不选=全跳过
+        #（WebUI 取消全部勾选的语义，修复旧代码"空选集 falsy 直通=强制全跑"）；
+        # 键缺失（CLI 直跑/旧配置文件）保持旧行为全跑，兼容不回归
+        flow = self.config.get('_INSTALL_FLOW', {})
+        has_selection = 'osPatches' in flow
+        selected = flow.get('osPatches') or []
         for cls in patches:
-            if selected and cls.__name__ not in selected:
+            if has_selection and cls.__name__ not in selected:
                 self.logger.info("跳过未选中的补丁: {}".format(cls.METADATA.get("name", "")))
                 continue
             patch = cls(self.ssh, self.logger, self.config)

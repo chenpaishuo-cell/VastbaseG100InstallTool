@@ -320,6 +320,93 @@ class Installer:
             return False
         return True
 
+    def _check_mesh_connectivity(self) -> bool:
+        """v3.0.1 B9：装前全对全 CM/DB 端口 TCP 连通性预检。
+
+        背景（2026-12-11 云安全组单向丢包案）：ping + SSH 预检全绿 ≠
+        CM/DB 高位端口可达——云安全组只放行 22/ICMP 时，装完集群 CM
+        凑不齐互联（DCF 选不出 leader）、数据库拉不起，现场极难定位。
+        装前从本节点对所有对端逐端口 /dev/tcp 探测，按 rc+stderr 三分类
+        （2026-12-16 真机实测：refused 与 Network is unreachable 都是
+        rc=1 秒败，必须读输出判读，不能只看 rc）：
+          rc=1 + "Connection refused"  = 网络可达、无人监听 = 装前正常形态 ✓
+          rc=1 + unreachable/no route  = 路由不通（网段/网关错）→ 中止
+          rc=0   端口有人听（对端有残留实例/复用，提示不中止；
+                 本机侧占用由 _check_port_conflicts 判归属）
+          rc=124 timeout 3s = SYN 被静默丢弃 = 安全组/防火墙拦截指纹 → 中止
+        全对全由 Installer 逐节点执行天然合成（每节点各测其余对端）。
+        端口集：PGPORT、PGPORT+1（DN HA）、CM、CM+1（CM HA）、CM+2
+        （12-11 案实测 CM 用 base/+1/+2 三连段）。
+        """
+        # getattr 兼容 Installer.__new__ 直造（单测）缺属性的构造方式
+        cluster_ip = getattr(self, "cluster_ip", None) or []
+        peers = [ip for ip in cluster_ip if ip and ip != self.ssh.host]
+        if len(cluster_ip) <= 1 or not peers:
+            # 单机无对端，无互联需求
+            return True
+
+        try:
+            db_p = int(str(self.pgport))
+            ports = [(str(db_p), "数据端口"), (str(db_p + 1), "DN HA")]
+        except (TypeError, ValueError):
+            ports = []
+        if getattr(self, "cm_count", 1) > 0:
+            try:
+                cm_p = int(str(self.config.get("CM_SERVER_PORT", "15000")))
+                ports += [(str(cm_p + i), "CM 端口段") for i in (0, 1, 2)]
+            except (TypeError, ValueError):
+                pass
+        if not ports:
+            return True
+
+        blocked, unreachable, listening = [], [], []
+        for ip in peers:
+            for port, label in ports:
+                # stderr 兼 pty 合流形态并入 stdout 判读
+                stdout, stderr, rc = self.ssh.execute(
+                    'timeout 3 bash -c "echo > /dev/tcp/{0}/{1}"'.format(ip, port),
+                    timeout=10,
+                )
+                blob = ((stdout or "") + (stderr or "")).strip()
+                where = "{0}:{1}（{2}）".format(ip, port, label)
+                if rc == 124:
+                    blocked.append(where + " SYN 被静默丢弃")
+                elif rc == 0:
+                    listening.append(where)
+                elif "refused" in blob.lower():
+                    pass  # 秒败 refused = 可达无人听 = 装前正常形态
+                else:
+                    last = blob.splitlines()[-1] if blob else "rc={}".format(rc)
+                    unreachable.append(where + " " + last[:80])
+        if listening:
+            self.logger.warning(
+                "注意：对端端口装前已在监听 {}——对端可能有残留实例或端口被复用，"
+                "若安装异常请先排查对端".format(", ".join(listening))
+            )
+        if blocked or unreachable:
+            for line in blocked:
+                self.logger.error(
+                    "装前网络预检失败：本节点 [{0}] -> {1}，TCP 约 3 秒超时"
+                    "（SYN 被静默丢弃 = 安全组/防火墙拦截指纹）".format(
+                        self.ssh.host, line)
+                )
+            for line in unreachable:
+                self.logger.error(
+                    "装前网络预检失败：本节点 [{0}] -> {1}，网络不可达"
+                    "（路由/网段不通，检查 IP 与路由）".format(self.ssh.host, line)
+                )
+            self.logger.error(
+                "此形态下装完的集群 CM 无法互联（DCF 选主失败、数据库拉不起）。"
+                "处理建议：云控制台/防火墙放行集群节点间 CM/DB 端口互访"
+                "（建议内网全互通），放行后重试。"
+            )
+            return False
+        self.logger.info(
+            "全对全端口连通性预检通过（本节点 -> {} 对端，refused=正常装前形态）".format(
+                ", ".join(peers))
+        )
+        return True
+
     def cleanup_old_installation(self) -> bool:
         """清理旧安装"""
         self.logger.info("开始清理旧安装...")
@@ -466,6 +553,9 @@ class Installer:
         self.logger.info("开始创建用户和目录...")
         # v2.0.11 #4：端口前置校验（cleanup 未勾选时也拦截异实例端口冲突）
         if not self._check_port_conflicts():
+            return False
+        # v3.0.1 B9：全对全 CM/DB 端口连通性预检（每节点测对端，逐节点合成全对全）
+        if not self._check_mesh_connectivity():
             return False
         stdout, stderr, code = self.ssh.execute(
             "getent group {}".format(shlex.quote(self.groupname))

@@ -14,7 +14,9 @@ import glob
 CONF_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config')
 
 ALL_SCRIPTS = sorted(glob.glob(os.path.join(CONF_DIR, 'vb_guc_conf*.sh')))
-SINGLES = [p for p in ALL_SCRIPTS if '_single' in os.path.basename(p)]
+# v3.0.1：vector_standalone（向量单机）命名不带 _single，但同属单机形态须同等守护
+SINGLES = [p for p in ALL_SCRIPTS
+           if '_single' in os.path.basename(p) or '_standalone' in os.path.basename(p)]
 
 
 def _content(path):
@@ -120,6 +122,10 @@ def test_v2012_std_refresh():
 def test_password_effect_time_not_zero():
     """v2.0.11：password_effect_time=0 在 3.0.8 等版本有效域外（30~36500）被 vb_guc
     静默拒绝，脚本意图不落盘（2026-09-17 客户实测）。所有脚本一律 36500。
+
+    v3.0.1 例外（T6）：309 全变体（含 vector 两变体）改采标准化团队 2026-12-16
+    基线 password_effect_time=0（用户决策采纳，3.0.9 有效域接受 0，两族两策：
+    309=0 / 2215=36500）。本守卫收敛为只约束非 309 族。
     """
     import glob
     base = os.path.join(os.path.dirname(__file__), '..', 'config')
@@ -128,5 +134,93 @@ def test_password_effect_time_not_zero():
         c = _content(path)
         if 'password_effect_time' not in c:
             continue
+        if name.startswith('vb_guc_conf_309'):
+            continue  # v3.0.1：309 族按团队基线用 0（见 test_v301_309_baseline_refresh）
         assert 'password_effect_time=0"' not in c and "password_effect_time=0'" not in c, \
             f"{name} password_effect_time=0 越界（vb_guc 静默拒绝），须用 36500"
+
+
+# ---------- v3.0.1（T2+T6）：参数脚本新基线回归钉 ----------
+
+V309_VARIANTS = ('vb_guc_conf_309_cluster.sh', 'vb_guc_conf_309_single.sh',
+                 'vb_guc_conf_309_2cm2dn.sh', 'vb_guc_conf_309_vector_cluster.sh',
+                 'vb_guc_conf_309_vector_standalone.sh')
+
+
+def test_v301_309_baseline_refresh():
+    """T6：309 基线刷新（标准化团队 2026-12-16 交付，用户决策采纳）：
+    - password_effect_time 36500→0（两族两策：309=0 / 2215=36500）
+    - 新增 instr_unique_sql_max_mem=1024（随 instr_unique_sql_count 提档）
+    - qrw_inlist2join_optmode 值 'disable' 须带引号（枚举型字面量）
+    - archive_dest 保持 {{BACKUP_DIR}} 模板化（团队稿硬编码为工具侧有意改造）
+    """
+    for fn in V309_VARIANTS:
+        c = _content(os.path.join(CONF_DIR, fn))
+        assert 'password_effect_time=0"' in c, f"{fn}: password_effect_time 应为 0（团队基线）"
+        assert 'password_effect_time=36500' not in c, f"{fn}: 36500 为旧值"
+        assert 'instr_unique_sql_max_mem=1024' in c, f"{fn}: 缺 instr_unique_sql_max_mem=1024"
+        assert "instr_unique_sql_count=200000" in c, f"{fn}: instr_unique_sql_count 应保持 200000"
+        assert "qrw_inlist2join_optmode='disable'" in c, f"{fn}: qrw 值须带引号 'disable'"
+        assert 'qrw_inlist2join_optmode=disable"' not in c, f"{fn}: qrw 值缺引号形态必须在场外"
+        assert "{{BACKUP_DIR}}/archive_wals/" in c, f"{fn}: archive_dest 须保持模板化"
+
+
+def test_v301_2215_supp_params():
+    """T2：2215 补充参数块（文档钦定"不支持 guc 配置"→直编 postgresql.conf）：
+    - supp_append 幂等守卫（grep 命中不重写）
+    - 四参数：lower_case_table_names=1 / password_effect_time=36500 /
+      enable_oranumber_type=off / resource_limit=off（PSU10+ 运行时探测）
+    - resource_limit 用 vsql -p {{PGPORT}} 探测：低 PSU 写未知 GUC=实例拒启
+    - vb_guc 主体不得写这三个非 GUC 参数（会被静默拒绝→假配置）
+    """
+    for variant in ('cluster', '2cm2dn', 'single'):
+        fn = f'vb_guc_conf_2215_{variant}.sh'
+        c = _content(os.path.join(CONF_DIR, fn))
+        assert 'SUPP_CONF="${PGDATA}/postgresql.conf"' in c, f"{fn}: 缺 SUPP_CONF 定义"
+        assert 'grep -q "^${1}=" "${SUPP_CONF}"' in c, f"{fn}: 缺幂等守卫 grep"
+        for args in ('supp_append lower_case_table_names 1',
+                     'supp_append password_effect_time 36500',
+                     'supp_append enable_oranumber_type off',
+                     'supp_append resource_limit off'):
+            assert args in c, f"{fn}: 缺 {args}"
+        assert 'vsql -p {{PGPORT}} -d vastbase -c "show resource_limit"' in c, \
+            f"{fn}: resource_limit 须运行时探测（{{PGPORT}} 占位符）"
+        # vb_guc 主体写非 GUC 参数 = 静默拒绝假配置（B1 哨兵也会漏掉这三名）
+        for bad in ('vb_guc set -c "lower_case_table_names', 'vb_guc set -c "enable_oranumber_type',
+                    'vb_guc set -c "password_effect_time'):
+            assert bad not in c, f"{fn}: {bad} 不允许（2215 文档钦定非 GUC，直编配置文件）"
+        # 2215 password_effect_time 保持 36500（两族两策）
+        assert 'password_effect_time=36500' in c, f"{fn}: 2215 族保持 36500"
+
+
+def test_v301_vector_memory_tiers():
+    """T6：309 vector 两变体内存分档（团队向量场景基线）：
+    - ≤8G：vector_buffers 固定 512MB、work_mem=16MB、maintenance=128MB
+    - >8G：shared_buffers 降 1/10 让内存给 vector_buffers（2/10~3/10）
+    - 顶档 maintenance_work_mem=1GB、wal_buffers=256MB
+    - 头部须有"手动选择"提示（包名无法自动区分向量版）
+    """
+    for fn in ('vb_guc_conf_309_vector_cluster.sh', 'vb_guc_conf_309_vector_standalone.sh'):
+        c = _content(os.path.join(CONF_DIR, fn))
+        assert 'vector_buffers=512MB' in c, f"{fn}: 低档 vector_buffers 应 512MB"
+        assert 'work_mem=16MB' in c and 'maintenance_work_mem=128MB' in c, f"{fn}: 低档 work/maintenance 缺"
+        assert 'shared_buffers=$((memory*1/10))GB' in c, f"{fn}: 高档 shared_buffers 应 1/10"
+        assert 'vector_buffers=$((memory*2/10))GB' in c, f"{fn}: 中档 vector_buffers 应 2/10"
+        assert 'vector_buffers=$((memory*3/10))GB' in c, f"{fn}: 顶档 vector_buffers 应 3/10"
+        assert 'maintenance_work_mem=1GB' in c, f"{fn}: 顶档 maintenance 应 1GB"
+        assert 'wal_buffers=256MB' in c, f"{fn}: 顶档 wal_buffers 应 256MB"
+        assert '手动选择' in c, f"{fn}: 头部缺'WebUI 手动选择'提示"
+        assert 'vector_buffer_thread_num=2' in c, f"{fn}: 向量专属参数缺"
+
+
+def test_v301_pgport_replacement_pinned():
+    """T2 静态钉形态：post_install 引擎必须含 {{PGPORT}} 替换（2215 resource_limit
+    探测端口占位符）。缺此替换=2215 脚本带着字面量 {{PGPORT}} 上机=vsql 语法炸。
+    （repo 惯例：inspect.getsource 断言好形态在场——pytest 面钉不住远端执行面）
+    """
+    import inspect
+    from stages import post_install
+    src = inspect.getsource(post_install)
+    assert src.count("'{{PGPORT}}'") >= 1, "post_install 须包含 {{PGPORT}} 占位符替换逻辑"
+    assert "replace(\n            '{{PGPORT}}'" in src or "'{{PGPORT}}'" in src, \
+        "post_install 的 {{PGPORT}} 替换形态须保留"

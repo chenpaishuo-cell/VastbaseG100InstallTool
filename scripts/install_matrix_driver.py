@@ -180,7 +180,7 @@ def base_fields(sc):
         "packagesOnTarget": "1",
         "remoteDbPackage": sc["remoteDb"],
         "oswatchPackageName": "oswbb840_v4.3.tar",
-        "precheckScriptName": "precheck20260112.sh",
+        # v3.0.1（T3）：precheckScriptName 字段移除（装后检查改内嵌 vcheck 二进制）
         "vbToolPackageName": "vb_tool_v2.5.27",
         "flowCleanup": sc["cleanup"],
         "flowPrepare": "1", "flowPreinstall": "1", "flowInstall": "1",

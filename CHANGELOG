@@ -1,4 +1,35 @@
 
+## 3.0.1
+date: 2026-12-16（分支 3.0 首版：BACKLOG P0/P1 清偿 + 标准化团队 2026-12-16 基线对齐 + vcheck 替换 precheck）
+
+### BACKLOG 修复（T1，B 编号对齐 BACKLOG.md）
+
+- fix(B2/P0): **osPatches 空选集=强制全跑（真值闸门反了）**——WebUI 取消全部补丁勾选时旧代码把空列表当 falsy 直通跑全部补丁。修复：`_INSTALL_FLOW` 里 osPatches 键**存在即严格按选集过滤**（空=显式全不选=全跳过），键缺失（CLI/旧配置）保持旧行为全跑，兼容不回归
+- fix(B1/P0): **参数复核探针写死三个参数名，2215 族确定性误报**——旧静态探针查 password_effect_time 等三参数，2215 族这仨走直编追加必然 miss → 每次装后复核误报。修复：改为从渲染后脚本内容动态提取哨兵「名+值」对（vb_guc/gs_guc set 的 -c "name=value" 与 echo "name=value" >> 两种形态），优选名单排序、内存分档同名多值参数排除（出厂 conf 本就带这些名，名-only 复核必被出厂值假绿），≥2 个哨兵才复核；postgresql.conf 逐名 grep 末行生效值比对（PG 同名后行覆盖语义）
+- fix(B6/P1，随 B1): **复核失败文案区分两种病理**——名未命中=脚本未真正写入；值不一致=被覆盖或渲染异常，分别报错不再一刀切
+- fix(B9/P0): **装前全对全 CM/DB 端口 TCP 双向互测缺失（12-11 云安全组单向丢包案的教训）**——装前只查本机端口占用，不查节点间连通性；云安全组单向丢包时装到一半才炸。修复：`_check_mesh_connectivity` 每节点对全部对端探 {PGPORT, PGPORT+1(DN HA), CM, CM+1(CM HA), CM+2}，**rc+stderr 三态分类**（rc=1+refused=正常未装；rc=1+unreachable=阻断；rc=124≈3s=SYN 静默丢弃=云安全组/防火墙指纹=阻断并附控制台放行指引；rc=0=对端已有监听=仅告警）； Installer 迭代节点使 per-node-to-peers 合成全对全矩阵
+- fix(B3/P1): **UOS 内核兼容检查形态误导**——纯阻断项混在补丁列表里，失败时报"补丁应用失败"误导排障方向。修复：apply_patch 分流「策略性阻断」（明示这不是补丁执行失败、给出换内核/取消勾选跳过两条路——B2 修复后取消勾选即真正跳过）
+- B7: **文档定案关闭**——2215 官方文档把 password_effect_time 列为"不支持 guc 配置"的补充参数，走直编是文档钦定非版本缺陷（随 T2 落地）
+
+### 标准化参数脚本基线（T2/T6，团队 2026-12-16 交付对齐）
+
+- feat(T2): **2215 三变体补充参数直编块**——文档钦定 lower_case_table_names=1 / password_effect_time=36500 / enable_oranumber_type=off "不支持 guc 配置"，模板尾部追加 grep 幂等守卫直编 postgresql.conf；resource_limit=off 仅 PSU10+ 有效，用 `vsql -p {{PGPORT}} show resource_limit` 运行时探测（低 PSU 写未知 GUC=实例拒启 FATAL，自校准免维护 build→PSU 映射表）；新增 {{PGPORT}} 引擎占位符替换
+- feat(T6): **309 基线刷新 + 向量变体**——password_effect_time 36500→0（**2026-12-16 用户裁决采纳团队值，两族两策：309=0 / 2215=36500 勿拉齐**；3.0.9 有效域接受 0）、新增 instr_unique_sql_max_mem=1024、qrw_inlist2join_optmode='disable' 带引号；archive_dest 保持 {{BACKUP_DIR}} 模板化（团队稿硬编码为有意改造）。新增 309_vector_cluster / 309_vector_standalone 两变体（vector_buffers 提档 ≤8G 固定 512MB、高档 2/10~3/10；shared_buffers 高档降 1/10 让内存；work_mem/maintenance 加大；顶档 wal_buffers 256MB；包名无法自动区分向量版，WebUI 手动选择）；2.2.19 按 PSU 段映射 308/309 系（PSU0~4→308，PSU5+→309）保持既有行为
+
+### vcheck 0.12.8 替换 precheck 脚本（T3）
+
+- feat: **装后上线检查改用内嵌 vcheck 二进制**——packages/vcheck/ 内嵌 linux_amd64/arm64/loong64 三架构（共 ~67MB，同 pyruntime 模式不进 git，release.sh 硬校验防漏带），uname -m 选型 SFTP 上传 /tmp/vcheck_install/，**root 本机形态**执行 `vcheck check -t PRECHECK -P <PGPORT> -U <安装用户>`（root 级检查项直接跑、SQL 项自动 su - 安装用户本地免密、全程零密码依赖，覆盖面大于旧 dbuser 无 sudo 形态），巡检 ID 双路解析（stdout 提示行→report list 兜底），`vcheck report <ID> --format html` 拉回 logs/vcheck_<host>_<时间>.html（文件名带 host 防多机互踩）；退出码语义化：1(FATAL)/2(ERROR) 告警不阻断（报告拉回人工判读）、4/6(连接/权限) 告警；.23 真机 298 项实测全链通（PASS 123/FAIL 20/SKIP 154，报告 1MB 下载成功）
+- change: **旧 precheck 退役**——packages/precheck20260112.sh 删除；PACKAGE_PRECHECK/PRECHECK_FIO 配置键、WebUI precheckScript 上传映射、矩阵驱动 precheckScriptName 字段一并移除；vcheck 的 db_disk_bench 项无 fio 自动 UNKNOWN（对齐旧"默认 nofio"语义）
+
+### 标准化参数脚本上传接口 + 内置更新时间标注（T4/T5）
+
+- feat(T4): **WebUI 上传标准团队最新参数脚本**——落盘 config/uploads/<时间戳>_<原名>.sh（config/ 下天然过 GUC_CONF 路径白名单），优先级**上传件 > 自动匹配 > 内置默认**；卫生闸门：.sh 白名单 + 1MB 上限 + CRLF→LF/BOM 归一（vb_tool 铁律：Windows 编辑器出的 .sh 直接上机必炸）+ 危险行黑名单（rm -rf /、mkfs、dd 裸盘写、fork 炸弹、curl|sh、关机重启等，注释行豁免）+ 内容特征校验（须含 vb_guc/gs_guc set 或 postgresql.conf 直编追加）；sha256 指纹随任务留痕、提交回显；历史上传件入参数脚本下拉列表；节点端另有 bash -n 语法门禁 + B1 动态哨兵双保险
+- feat(T5): **内置脚本更新时间标注**——config/guc_builtin_meta.json（family_variant→file/sha256/synced_at/source，14 条），WebUI 下拉选项带"（更新 yyyy-mm-dd）"、下方汇总提示（含 2.2.19 按 PSU 归 308/309 系口径与"有新版请上传"引导）；脚本改动未重新登记时标 ⚠ 已改动未登记；发版闸门 scripts/check_guc_meta.py 双向对账（meta↔实际文件 sha256 漂移/漏登记即拒打包，release.sh 挂钩）
+
+### WebUI 启动端口自检（T7，B8 遗留）
+
+- fix(T7): **web_app 端口被占时报"谁占的+怎么换"再退出**——此前 werkzeug 裸抛 WinError 10048 用户无从下手。启动前 socket 连 127.0.0.1:port 探测 + GET / 识别占用者形态 + netstat 定位 PID，被占即打印「端口 N 已被占用（GET / 返回 xxx，占用者 PID nnn）… 请结束占用进程或设置 WEBUI_PORT 换端口」并 exit 1
+
 ## 2.0.13
 date: 2026-11-26（2026-11-28 调整，2026-12-02 补单机 license 修复，2026-12-03 重做单机 license 机制，2026-12-08 R8 覆盖安装两问题修复）
 
