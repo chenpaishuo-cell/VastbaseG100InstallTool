@@ -577,12 +577,15 @@ def run_segment(sc, seg, guc_upload, rep):
 
 def _wipe_user(ip, u):
     """杀进程→等→两连 userdel→复核；pkill 与 userdel 有竞速（R1-F02 后 v09 残留
-    .23 实锤），必须 sleep+重试+复核。"""
+    .23 实锤），必须 sleep+重试+复核。
+    T10（R2 轮首实锤）：单元路径误写 {{u}} 被 .format 转成字面 {u}——rm 删的
+    是不存在文件，孤儿单元从未被代码清掉（R1 轮中 8 个孤儿全由此来）。单元路径
+    用单括号 {u} 才是替换位；{{ }} 仅用于 shell 花括号组。"""
     ssh_run(ip,
             "id {u} >/dev/null 2>&1 && {{ crontab -r -u {u} 2>/dev/null; "
             "pkill -9 -u {u} 2>/dev/null; sleep 2; "
             "userdel -r {u} 2>/dev/null; sleep 1; userdel -r {u} 2>/dev/null; }}; "
-            "rm -f /etc/systemd/system/set_tmpfs_owner_{{u}}.service; true".format(u=u),
+            "rm -f /etc/systemd/system/set_tmpfs_owner_{u}.service; true".format(u=u),
             timeout=120)
     rc, out, _ = ssh_run(ip, "id %s" % u)
     if rc == 0:
