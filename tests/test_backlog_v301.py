@@ -218,6 +218,51 @@ def test_b1_verify_last_line_wins():
     assert inst._verify_guc_written([("session_timeout", "'10min'")], "config/x.sh") is False
 
 
+# ---------- R1-D1: 2215 参数复核假 mismatch（行尾工厂注释未剥离） ----------
+
+def test_d1_norm_strips_trailing_comment():
+    """R1-F10 真机证据原文：期望值与实际值相等，差异仅行尾出厂注释"""
+    from stages.post_install import _norm_guc_value
+    assert _norm_guc_value(
+        " '30min'\t\t\t# allowed duration of any unused session, "
+        "0s-86400s(1 day), 0 is disabled"
+    ) == "30min"
+    assert _norm_guc_value(
+        "hot_standby\t\t\t# minimal, archive, hot_standby or logical"
+    ) == "hot_standby"
+    # 注释内含单引号（R1-F10 password_force_alter 证据形态）也须先于引号感知截断
+    assert _norm_guc_value(
+        "off      #The user's password is forced to alter, when it is new"
+    ) == "off"
+
+
+def test_d1_comment_inside_quotes_preserved():
+    """引号内的 # 是值的一部分（postgresql.conf 语义），不得截断"""
+    from stages.post_install import _norm_guc_value
+    assert _norm_guc_value("'a#b'") == "a#b"
+    assert _norm_guc_value('"x # y" # real comment') == "x # y"
+
+
+def test_d1_verify_2215_inplace_with_comment():
+    """2215 vb_guc 原地改写保留出厂注释的 conf 形态：复核须通过。
+
+    R1 六段（F10/F11/F12×2）全被此形态误杀——值已真实写入。
+    """
+    inst = _post_with_conf({
+        "session_timeout": "session_timeout = '30min'\t\t\t"
+                           "# allowed duration of any unused session\n",
+        "wal_level": "wal_level = hot_standby\t\t\t"
+                     "# minimal, archive, hot_standby or logical\n",
+        "password_force_alter": "password_force_alter = off      "
+                                "#The user's password is forced to alter, when it is new\n",
+    })
+    assert inst._verify_guc_written(
+        [("session_timeout", "'30min'"), ("wal_level", "hot_standby"),
+         ("password_force_alter", "off")],
+        "config/vb_guc_conf_2215_single.sh",
+    ) is True
+
+
 # ---------- B9: 装前全对全端口连通性预检 ----------
 
 def _make_mesh(cluster_ip, host, rc_map=None, cm_count=1):

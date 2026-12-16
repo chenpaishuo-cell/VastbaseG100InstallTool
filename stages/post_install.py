@@ -42,9 +42,33 @@ _GUC_APPEND_RE = re.compile(
 )
 
 
+def _strip_guc_comment(raw):
+    """剥离值尾 # 注释（postgresql.conf 语义：引号外的 # 即注释起点）。
+
+    R1-D1（2026-12-16 真机实锤）：2.2.15 引擎的 vb_guc **原地改写**参数行并
+    保留出厂注释（3.x 系是追加干净新行到文件尾），复核取到的"实际值"形如
+    '30min'\\t\\t\\t# allowed duration...——不切注释则与模板期望假 mismatch，
+    F10/F11/F12 六段全被门禁误杀（参数实际已写入成功）。
+    """
+    out, quote = [], None
+    for ch in raw or "":
+        if quote:
+            out.append(ch)
+            if ch == quote:
+                quote = None
+        elif ch in ("'", '"'):
+            quote = ch
+            out.append(ch)
+        elif ch == "#":
+            break
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
 def _norm_guc_value(value):
-    """归一化参数值：去首尾空白与成对外层引号，供脚本期望值与 conf 实际值对拍。"""
-    v = (value or "").strip()
+    """归一化参数值：剥引号外 # 注释 → 去首尾空白与成对外层引号，供对拍。"""
+    v = _strip_guc_comment(value).strip()
     while len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
         v = v[1:-1].strip()
     return v
