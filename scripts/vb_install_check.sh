@@ -429,9 +429,14 @@ if [ -n "$PEERS" ]; then
         [ "$peer" = "$(hostname -I 2>/dev/null | awk '{print $1}')" ] && continue
         # 先判该节点是否真有 DN 实例——CM-only 节点（3cm2dn 的第三个 CM）没有
         # 数据目录/统计目录，核对它必然误报（12-09 实测：CM-only 机无
-        # /stat_tmp、非 stats_temp_directory 属正常形态）
+        # /stat_tmp、非 stats_temp_directory 属正常形态）。
+        # R1-T8 修正（12-16）：原写法两处失效——①`-u $(id -un)`=root 而 DN 进程
+        # 属 DBUSER，本就匹配不到真进程；②pgrep -f 会自匹配远端 bash -c 包装
+        # 进程（其命令行含模式串原文）→ 守卫永真。R1-F03/F06/F09 .25(CM-only
+        # 被产品下发 /stat_tmp root 属主) 误 FAIL 实锤。改字符类 [ ] 阻断自匹配
+        # + 去 -u 过滤（DN 进程属 DBUSER 而非 root）。
         P_DN=$(timeout 20 ssh -o BatchMode=yes -o StrictHostKeyChecking=no "$peer" \
-            "pgrep -u $(id -un) -f 'bin/vastbase .*-D' >/dev/null 2>&1 && echo HAS_DN || echo NO_DN" 2>&1 | tail -1)
+            "pgrep -f 'bin/vastbase[ ].*-D' >/dev/null 2>&1 && echo HAS_DN || echo NO_DN" 2>&1 | tail -1)
         if [ "$P_DN" != "HAS_DN" ]; then
             vskip "节点 $peer 无 DN 实例（CM-only）——统计目录不适用"
             continue

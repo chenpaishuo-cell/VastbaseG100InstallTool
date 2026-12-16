@@ -122,7 +122,9 @@ def _sc(name, title, ips, mode, user, family, pkg, port, data_dir,
         has=has, wdr=wdr, awr=awr,
         license=LICENSE_LOCAL if license_on else "",
         upload=upload, stats=stats, wait=wait,
-        checks=[(ip, user) for ip in (ips if mode != "3cm2dn" else ips[:2])],
+        # 检查节点=DN 落位节点：1dn/1cm1dn 只有主节点有 DB（1cm1dn 的 CM-only
+        # 节点不建安装用户、无 DB 组件——R1-F02 实锤）；3cm2dn = 前两台双 DN
+        checks=[(ips[0], user)] if mode != "3cm2dn" else [(ip, user) for ip in ips[:2]],
     )
 
 
@@ -325,8 +327,15 @@ def base_fields(sc):
 
 
 def ensure_packages(sc):
-    """幂等推包：DB/HAS 从安装包目录推到主节点 /data/soft（局域网秒级）。"""
+    """幂等推包：DB/HAS 从安装包目录推到主节点 /data/soft（局域网秒级）。
+
+    ★CM 场景 softSite=/data/soft 会被产品 flowCleanup 在覆盖段末尾整目录清掉
+    （R1-F03 实锤）——推包前必须 mkdir -p 重建。
+    """
     primary = sc["ips"][0]
+    # chmod 700：净机上产品自建的 softSite 是 700；T1 事故后 mkdir -p 重建出 755，
+    # 产品对已存在目录不做权限收敛 → check 全线误红（O6 噪声）。重建即归位。
+    ssh_run(primary, "mkdir -p /data/soft && chmod 700 /data/soft")
     rc, out, _ = ssh_run(primary, "test -r '%s' && echo OK || echo MISS" % _remote_db(sc["pkg"]))
     if "MISS" in out:
         log("  [pkg] 主节点缺 DB 包，重推 %s" % DB_PKGS[sc["pkg"]])
@@ -359,11 +368,15 @@ def probe_os_password(ip, user, expect_pw):
 
 
 def probe_db_password(ip, user, port, account, pw):
-    """DB 密码双向：su 安装用户后 vsql 本机 TCP 正/错连。account=user 或 vbadmin。"""
+    """DB 密码双向：su 安装用户后 vsql 走**业务 IP**（127.0.0.1 命中 initdb 默认
+    trust 行，不能作为密码验证通道）。
+    T7（R1 实锤）：`echo $?` 写在 su -c 的双引号里会被外层 shell 提前展开成
+    历史值恒 0——探针永远"接受"。必须转义为 \\$? 让内层 login shell 在 vsql
+    之后展开真实 rc（2026-12-16 .23 实测：内层 rc=7 旧写法打 0/转义打 7）。"""
     cmd = ("su - {u} -c \"source ~/.Vastbase >/dev/null 2>&1; "
-           "PGPASSWORD='{p}' vsql -h 127.0.0.1 -p {port} -U {acct} -d postgres "
-           "-tAc 'select 1' >/dev/null 2>&1; echo $?\"").format(
-               u=user, p="{p}", port=port, acct=account)
+           "PGPASSWORD='{p}' vsql -h {ip} -p {port} -U {acct} -d postgres "
+           "-tAc 'select 1' >/dev/null 2>&1; echo \\$?\"").format(
+               u=user, p="{p}", port=port, acct=account, ip=ip)
 
     def _rc0(pw_try):
         _, o, _ = ssh_run(ip, cmd.format(p=pw_try), timeout=60)
@@ -562,23 +575,41 @@ def run_segment(sc, seg, guc_upload, rep):
     return ok_all
 
 
+def _wipe_user(ip, u):
+    """杀进程→等→两连 userdel→复核；pkill 与 userdel 有竞速（R1-F02 后 v09 残留
+    .23 实锤），必须 sleep+重试+复核。"""
+    ssh_run(ip,
+            "id {u} >/dev/null 2>&1 && {{ crontab -r -u {u} 2>/dev/null; "
+            "pkill -9 -u {u} 2>/dev/null; sleep 2; "
+            "userdel -r {u} 2>/dev/null; sleep 1; userdel -r {u} 2>/dev/null; }}; "
+            "rm -f /etc/systemd/system/set_tmpfs_owner_{{u}}.service; true".format(u=u),
+            timeout=120)
+    rc, out, _ = ssh_run(ip, "id %s" % u)
+    if rc == 0:
+        log("  [clean] ⚠ 用户 %s 在 %s 残留未删净（下场景按既有用户路径走）" % (u, ip))
+
+
 def clean_scenario(sc):
-    """场景间清场：只动本场景用户名下（跨集群保护语义）。保留 /data/soft 包缓存。"""
+    """场景间清场：只动本场景用户名下（跨集群保护语义）。
+
+    ★绝不 rm -rf dataDir 本体（CM 场景 dataDir=/data 是共享根，R1-F02 后误删
+    整个 /data 连坐 12 场景全灭的元凶）——只删 DATA 四件套子路径 + HOME + /backup
+    三件套；/data/soft 包缓存与 /data/otherapp 哨兵永不动。
+    """
     u = sc["user"]
+    d = sc["dataDir"]
+    rm = ["%s/vastdata" % d, "%s/vblogs" % d, "%s/tmp" % d, "%s/vastbase" % d,
+          "/home/%s" % u,
+          "/backup/backup", "/backup/archive_wals", "/backup/core_pattern"]
+    if d == "/data1":  # 1dn 专用根可整删
+        rm.append(d)
     for ip in sc["ips"]:
+        _wipe_user(ip, u)
         ssh_run(ip,
-                "id {u} >/dev/null 2>&1 && {{ crontab -r -u {u} 2>/dev/null; "
-                "pkill -9 -u {u} 2>/dev/null; userdel -r {u} 2>/dev/null; }}; "
-                "rm -f /etc/systemd/system/set_tmpfs_owner_{{u}}.service; "
                 "systemctl daemon-reload 2>/dev/null; "
-                "rm -rf {d1} {dirs}; true".format(
-                    u=u, d1=sc["dataDir"],
-                    dirs=" ".join(p for p in (
-                        "%s/vastdata" % sc["dataDir"], "%s/vblogs" % sc["dataDir"],
-                        "%s/tmp" % sc["dataDir"], "%s/vastbase" % sc["dataDir"],
-                        "/home/%s" % u,
-                        sc["backup"] if sc["dataDir"] != "/data" else "")
-                        if p)))
+                "umount /stat_tmp 2>/dev/null; "
+                r"sed -i '\|/stat_tmp|d' /etc/fstab 2>/dev/null; "
+                "rm -rf %s; true" % " ".join(rm))
         log("  [clean] %s 已清（用户 %s）" % (ip, u))
 
 
@@ -639,10 +670,7 @@ def probe_clean(rep):
     for ip in ALL_NODES:
         log("CLEAN %s ..." % ip)
         for u in WIPE_USERS:
-            ssh_run(ip,
-                    "id {u} >/dev/null 2>&1 && {{ crontab -r -u {u} 2>/dev/null; "
-                    "pkill -9 -u {u} 2>/dev/null; userdel -r {u} 2>/dev/null; "
-                    "rm -f /etc/systemd/system/set_tmpfs_owner_{{u}}.service; }}; true".format(u=u))
+            _wipe_user(ip, u)
         ssh_run(ip, "systemctl daemon-reload 2>/dev/null; "
                     "umount /stat_tmp 2>/dev/null; "
                     r"sed -i '\|/stat_tmp|d' /etc/fstab; "
