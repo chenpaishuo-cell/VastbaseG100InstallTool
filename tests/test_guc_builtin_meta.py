@@ -97,3 +97,5 @@ def test_static_pins_ui_meta_surface():
     assert 'id="gucBuiltinMeta"' in idx
     rel = open(os.path.join(PROJ_ROOT, "release.sh"), encoding="utf-8").read()
     assert "check_guc_meta.py" in rel                 # 发版闸门挂钩
+    # v3.0.1 追加：meta 必须在打包 json 白名单里（漏带=包内更新时间标注空转）
+    assert "! -name 'guc_builtin_meta.json'" in rel

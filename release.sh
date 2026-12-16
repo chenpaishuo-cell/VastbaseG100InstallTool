@@ -97,9 +97,11 @@ cleanup_staging() {
 
   # 打包卫生：config/ 下测试配置 json（test_*.json / config_*.json / vector_*.json）
   # 含明文测试密码，运行时用不到（只读 install_config.json + vb_guc_conf*.sh +
-  # whats_new.json）。白名单保留上述三件，其余 .json 全删。
+  # whats_new.json + guc_builtin_meta.json）。白名单保留上述四件，其余 .json 全删。
+  # v3.0.1（T5）：guc_builtin_meta.json 必须随包（WebUI 更新时间标注读取）。
   find "$STAGING_DIR/config" -maxdepth 1 -type f -name '*.json' \
-    ! -name 'install_config.json' ! -name 'whats_new.json' -delete 2>/dev/null || true
+    ! -name 'install_config.json' ! -name 'whats_new.json' \
+    ! -name 'guc_builtin_meta.json' -delete 2>/dev/null || true
 
   # v2.0.13 r9：scripts/ 整目录不进分发包——4 个文件（vb_check.sh/
   # vb_install_check.sh/install_matrix_driver.py/测试结果 txt）均为开发侧
