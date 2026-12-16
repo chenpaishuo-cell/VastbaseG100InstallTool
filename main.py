@@ -812,6 +812,16 @@ def main():
                 log_archive_collected = True
             except Exception as collect_err:
                 logger.warning("失败日志收集异常: {}".format(collect_err))
+        # v3.0.1（B10）：失败现场残留清单——按配置推导路径逐项探测，本地出
+        # 清理报告 + 节点侧落 /tmp 标记（下轮预检消费）。只告警绝不清删。
+        if ssh and args.mode != 'uninstall':
+            try:
+                from utils.residue import generate_residue_report
+                _residue = generate_residue_report(ssh, config, project_root, logger)
+                if _residue:
+                    logger.info(f"★残留清理清单已生成: {_residue}")
+            except Exception as residue_err:
+                logger.warning(f"残留清单生成失败（不影响失败处理）: {residue_err}")
         logger.error(f"执行失败: {e}")
         # v2.0.13：失败也出报告（含失败信息，便于交付留档/排障）
         if args.mode != 'uninstall':

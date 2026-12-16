@@ -627,7 +627,20 @@ class PostInstall:
         stats_root = self.config.get('STATS_TEMP_ROOT', '/stat_tmp')   # tmpfs 挂载点
         stats_dir = f"{stats_root}/pg_stat_tmp"                         # stats_temp_directory 指向
         size = self.config.get('STATS_TEMP_SIZE', '1G')
-        u, g = self.username, self.username
+        # v3.0.1（B11）：组名以 OS 实际为准动态探测——预建用户组名≠用户名时
+        # （12-11 案：用户 vastbase3、OS 组 vastbase），写死 u:u 即 invalid group，
+        # chown 与 systemd 单元两处 rc=1。探测失败回退 GROUPNAME 配置。
+        u = self.username
+        g = self.groupname
+        grp_out, _, grp_code = self.ssh.execute(
+            "id -gn {}".format(shlex.quote(u))
+        )
+        if grp_code == 0 and (grp_out or '').strip():
+            g = grp_out.strip().splitlines()[0].strip()
+            if g != self.groupname:
+                self.logger.info(
+                    "stats tmpfs 属组以 OS 实际为准: {}（配置 GROUPNAME={}）".format(g, self.groupname)
+                )
 
         # 1. 建挂载点 /stat_tmp（仅挂载点本身；pg_stat_tmp 必须在 mount 之后建，
         #    否则 mount tmpfs 会遮蔽磁盘上预建的 pg_stat_tmp）

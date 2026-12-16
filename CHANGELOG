@@ -30,6 +30,13 @@ date: 2026-12-16（分支 3.0 首版：BACKLOG P0/P1 清偿 + 标准化团队 20
 
 - fix(T7): **web_app 端口被占时报"谁占的+怎么换"再退出**——此前 werkzeug 裸抛 WinError 10048 用户无从下手。启动前 socket 连 127.0.0.1:port 探测 + GET / 识别占用者形态 + netstat 定位 PID，被占即打印「端口 N 已被占用（GET / 返回 xxx，占用者 PID nnn）… 请结束占用进程或设置 WEBUI_PORT 换端口」并 exit 1
 
+### BACKLOG 第二批（B4/B5/B10/B11，2026-12-16）
+
+- fix(B4): **chpasswd 失败日志必带 stderr + pwhistory 根因提示**——12-09 UOS 现场用户密码设置失败只打一行「用户密码重置失败: vastbase」不含 stderr，真因（等保加固 `pam_pwhistory enforce_for_root` 拒绝复用旧密码）stderr 里本来就有，现场绕一大圈手测 chpasswd 才破案。两处 chpasswd 调用点收敛为 `Installer._chpasswd()`：rc+stderr 必录（空则明示「(空)」），stderr 命中 already been used / 密码已使用 / pwhistory 时追加根因解读（opasswd 按密码值记历史且 userdel 不清除 → 换新密码即解）
+- fix(B5): **表单默认密码常量的重装陷阱提示**——默认值 `Vbase@admin` 保留（去掉会强迫每次安装手输，回归），输入框 title + 表单固定警示行「等保加固机型重装请更换新密码」双提示（与 B4 根因联动：pwhistory 按密码值记历史，常量默认密码重装必撞）
+- fix(B10): **安装失败残留清理清单 + 下轮预检消费 + 同机共存识别**——12-11 客户案同一晚 7 次安装尝试连撞 50306/51808/50202/51806，工具超时杀 gs_install 留半装状态，用户只能猜路径。新增 `utils/residue.py` 三件套：①失败时 main.py except 分支按配置推导 14 轴路径（vastdata/vblogs/tmp/vastbase、HOME/TOOL/SOFT/HAS/BACKUP、stat_tmp、.Vastbase、vcheck 临时目录、set_tmpfs_owner 单元、crontab）逐项 `test -e` 探测，本地 `logs/residue_cleanup_<ts>.md` 出清理清单（root 命令块只给人看，工具绝不自动执行）；②节点侧 `/tmp/vb_install_residual_<user>.json` 落标记（/tmp 生命周期与"当晚连续重试"痛点窗口匹配），preinstall `check_residual_state()` 读到即打印精确路径与清理指引；③`ps -eo user:32,comm=` 识别同机其它用户名下的 gaussdb/has_server/cm_agent/om_monitor → 仲裁复用/多实例提示（Python 侧按用户精确隔离，本用户进程不误报）。.24 活实例/.25 真机验证 12/12
+- fix(B11): **stats tmpfs 组名写死用户名，组≠用户名时 chown 与 systemd 单元双 rc=1**——12-11 案用户 vastbase3、OS 组 vastbase，`chown vastbase3:vastbase3` invalid group。`configure_stats_directory` 以 `id -gn <user>` 实际组为准（探测失败回退 GROUPNAME 配置），chown 与 set_tmpfs_owner 单元两处同源 u/g；.24/.25 真机实测 id -gn 形态
+
 ## 2.0.13
 date: 2026-11-26（2026-11-28 调整，2026-12-02 补单机 license 修复，2026-12-03 重做单机 license 机制，2026-12-08 R8 覆盖安装两问题修复）
 

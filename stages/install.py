@@ -166,7 +166,7 @@ class Installer:
         return True
     
     def _own_instance_pattern(self):
-        """本实例路径归属正则：HOME_SITE 或 PGDATA(DATA_DIR/vastdata) 出现且后随非 \\w 字符。
+        r"""本实例路径归属正则：HOME_SITE 或 PGDATA(DATA_DIR/vastdata) 出现且后随非 \w 字符。
         边界很重要：/home/vastbase 不能匹配 /home/vastbase1（'1' 是 \\w，被 (?!\w) 排除），
         避免把共存实例误判为本实例。DATA_DIR 用 /vastdata 子路径精确匹配
         （裸 /data 太宽：复用仲裁场景旧实例 PGDATA 常也挂在 /data 下）。
@@ -548,6 +548,36 @@ class Installer:
         )
         return True
 
+    def _chpasswd(self) -> bool:
+        """设置/重置安装用户 OS 密码（v3.0.1 B4：失败日志必须带 stderr）。
+
+        12-09 UOS 客户实锤：等保加固机 pam_pwhistory enforce_for_root 拒绝复用
+        旧密码（"密码已使用"），旧日志只打一行"用户密码重置失败"不含 stderr，
+        现场绕一大圈手测 chpasswd 才破案。/etc/security/opasswd 按密码值记历史
+        且 userdel 不清除 → 表单默认密码是常量时，加固机重装必炸（B5 联动）。
+        """
+        stdout, stderr, code = self.ssh.execute_sudo(
+            "echo {} | chpasswd".format(
+                shlex.quote("{}:{}".format(self.username, self.db_password))
+            )
+        )
+        if code == 0:
+            return True
+        err_blob = (stderr or '').strip() or (stdout or '').strip()
+        self.logger.error(
+            "用户密码设置失败: {}（rc={}）stderr: {}".format(
+                self.username, code, err_blob or '(空)'
+            )
+        )
+        low = err_blob.lower()
+        if 'already been used' in low or '密码已使用' in err_blob or 'pwhistory' in low:
+            self.logger.error(
+                "★根因疑似 pam_pwhistory 密码历史校验（等保加固常见，root 也拦）："
+                "/etc/security/opasswd 按密码值记历史且 userdel 不清除。"
+                "请更换一个未用过的密码后重试（表单默认密码是常量，重装必撞）。"
+            )
+        return False
+
     def create_user_and_directories(self) -> bool:
         """创建用户和目录"""
         self.logger.info("开始创建用户和目录...")
@@ -581,13 +611,7 @@ class Installer:
                 self.logger.error("用户创建失败: {}".format(self.username))
                 return False
 
-            stdout, stderr, code = self.ssh.execute_sudo(
-                "echo {} | chpasswd".format(
-                    shlex.quote("{}:{}".format(self.username, self.db_password))
-                )
-            )
-            if code != 0:
-                self.logger.error("用户密码设置失败: {}".format(self.username))
+            if not self._chpasswd():
                 return False
         else:
             # 用户已存在（预建或上次残留）——安全检查：确认该用户名下没有正在运行的
@@ -599,13 +623,7 @@ class Installer:
             # 残留 vastbase 用户保留的是上次安装的旧密码，而 gs_preinstall
             # createTrustForCommonUser 用本次配置密码建 vastbase 互信，旧密码
             # 不匹配 → GAUSS-51632。强制 chpasswd 刷掉，与新建分支写法一致。
-            stdout, stderr, code = self.ssh.execute_sudo(
-                "echo {} | chpasswd".format(
-                    shlex.quote("{}:{}".format(self.username, self.db_password))
-                )
-            )
-            if code != 0:
-                self.logger.error("用户密码重置失败: {}".format(self.username))
+            if not self._chpasswd():
                 return False
             self.logger.info(
                 "用户 [{}] 已存在，已强制重置密码为当前配置值".format(self.username)

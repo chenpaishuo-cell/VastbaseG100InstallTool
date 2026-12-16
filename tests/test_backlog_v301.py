@@ -358,3 +358,293 @@ def test_b3_kernel_clean_passes():
     """内核不在区间：通过"""
     inst, logger = _uos_kernel("4.19.90-2212.5.0.x86_64", "EditionName=E\n")
     assert inst.apply_patch() is True
+
+
+# ---------- B4: chpasswd 失败日志带 stderr + pwhistory 根因提示 ----------
+
+def _installer_with_chpasswd(rc, stderr="", stdout=""):
+    from stages.install import Installer
+
+    inst = Installer.__new__(Installer)
+    inst.username = "vastbase"
+    inst.db_password = "Vbase@admin"
+    inst.logger = MagicMock()
+    inst.ssh = MagicMock()
+    inst.ssh.execute_sudo.return_value = (stdout, stderr, rc)
+    return inst
+
+
+def test_b4_chpasswd_success():
+    inst = _installer_with_chpasswd(0)
+    assert inst._chpasswd() is True
+    inst.logger.error.assert_not_called()
+
+
+def test_b4_chpasswd_failure_logs_stderr():
+    """rc!=0：错误日志必须含 rc 与 stderr 原文——12-09 UOS 案旧日志只有一行无 stderr"""
+    inst = _installer_with_chpasswd(1, stderr="chpasswd: password for vastbase was already used\n")
+    assert inst._chpasswd() is False
+    errs = "\n".join(str(c.args[0]) for c in inst.logger.error.call_args_list)
+    assert "rc=1" in errs
+    assert "was already used" in errs
+
+
+def test_b4_chpasswd_pwhistory_hint_en():
+    """stderr 含英文"already been used" → 追加 pam_pwhistory 根因提示与换密码指引"""
+    inst = _installer_with_chpasswd(1, stderr="passwd: Authentication token manipulation error")
+    # 该 stderr 不含关键词——换真实 pwhistory 形态
+    inst2 = _installer_with_chpasswd(1, stderr="Password has already been used.")
+    assert inst2._chpasswd() is False
+    errs = "\n".join(str(c.args[0]) for c in inst2.logger.error.call_args_list)
+    assert "pam_pwhistory" in errs
+    assert "opasswd" in errs
+
+
+def test_b4_chpasswd_pwhistory_hint_cn():
+    """中文"密码已使用"形态同样触发提示"""
+    inst = _installer_with_chpasswd(1, stderr="密码已使用。请选择其他密码")
+    assert inst._chpasswd() is False
+    errs = "\n".join(str(c.args[0]) for c in inst.logger.error.call_args_list)
+    assert "pam_pwhistory" in errs
+
+
+def test_b4_chpasswd_empty_stderr_shows_placeholder():
+    """stderr/stdout 全空：日志明示（空）而非吞掉"""
+    inst = _installer_with_chpasswd(1)
+    assert inst._chpasswd() is False
+    errs = "\n".join(str(c.args[0]) for c in inst.logger.error.call_args_list)
+    assert "(空)" in errs
+
+
+def test_b4_chpasswd_unrelated_error_no_false_hint():
+    """无关错误（如用户不存在）不误报 pwhistory"""
+    inst = _installer_with_chpasswd(1, stderr="chpasswd: user 'vastbase' does not exist")
+    assert inst._chpasswd() is False
+    errs = "\n".join(str(c.args[0]) for c in inst.logger.error.call_args_list)
+    assert "pam_pwhistory" not in errs
+
+
+# ---------- B5: 表单默认密码常量重装陷阱提示 ----------
+
+def test_b5_form_password_tooltip_and_warning():
+    """index.html：默认密码输入框带 pwhistory 陷阱 tooltip + 显式警示行"""
+    import io, os
+    html_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "templates", "index.html",
+    )
+    with io.open(html_path, "r", encoding="utf-8") as f:
+        html = f.read()
+    # 默认值保留（避免每次安装手输的回归）+ tooltip 指向密码历史陷阱
+    assert 'name="dbPassword" value="Vbase@admin"' in html
+    assert "pam_pwhistory" in html
+    # 独立警示行（非仅 hover 可见）
+    assert "重装请更换新密码" in html
+
+
+# ---------- B11: stats tmpfs 组名动态探测 ----------
+
+def _post_stats(id_gn_out, id_gn_rc=0):
+    """构造 configure_stats_directory 最小执行环境，返回 (inst, sudo_cmds, chown_calls)"""
+    from stages.post_install import PostInstall
+
+    inst = PostInstall.__new__(PostInstall)
+    inst.logger = MagicMock()
+    inst.config = {"STATS_TEMP_ROOT": "/stat_tmp"}
+    inst.username = "vastbase3"
+    inst.groupname = "vastbase3"  # 12-11 案：配置沿用用户名，实际组是 vastbase
+    inst.pgdata = "/data/vastbase"
+    inst.ssh = MagicMock()
+    inst.dbuser_ssh = MagicMock()
+    inst.dbuser_ssh.execute.return_value = ("", "", 0)  # gs_guc reload 成功
+
+    def fake_execute(cmd, timeout=None):
+        if cmd.startswith("id -gn"):
+            return (id_gn_out, "", id_gn_rc)
+        if "fstab" in cmd:
+            return ("", "", 1)  # fstab 无条目 → 追加
+        return ("", "", 0)
+
+    inst.ssh.execute.side_effect = fake_execute
+    sudo_cmds = []
+    inst.ssh.execute_sudo.side_effect = lambda c, **k: (sudo_cmds.append(c), ("", "", 0))[1]
+
+    chown_calls = []
+    cmd = MagicMock()
+    cmd.chown.side_effect = lambda path, u, g, sudo=True: chown_calls.append((path, u, g))
+    inst.cmd = cmd
+    return inst, sudo_cmds, chown_calls
+
+
+def test_b11_group_dynamic_probe_wins():
+    """OS 实际组≠配置组：chown 与 systemd 单元两处都用实际组 vastbase"""
+    inst, sudo_cmds, chown_calls = _post_stats("vastbase\n")
+    assert inst.configure_stats_directory() is True
+    assert ("/stat_tmp/pg_stat_tmp", "vastbase3", "vastbase") in chown_calls
+    assert ("/stat_tmp", "vastbase3", "vastbase") in chown_calls
+    unit = next(c for c in sudo_cmds if "set_tmpfs_owner_vastbase3.service" in c)
+    assert "chown -R vastbase3:vastbase /stat_tmp" in unit
+    infos = "\n".join(str(c.args[0]) for c in inst.logger.info.call_args_list)
+    assert "OS 实际为准" in infos
+
+
+def test_b11_probe_failure_falls_back_to_config():
+    """id -gn 失败：回退 GROUPNAME 配置值（旧行为不回归）"""
+    inst, sudo_cmds, chown_calls = _post_stats("", id_gn_rc=1)
+    assert inst.configure_stats_directory() is True
+    assert ("/stat_tmp/pg_stat_tmp", "vastbase3", "vastbase3") in chown_calls
+    unit = next(c for c in sudo_cmds if "set_tmpfs_owner_vastbase3.service" in c)
+    assert "chown -R vastbase3:vastbase3 /stat_tmp" in unit
+
+
+def test_b11_same_group_no_noise():
+    """组名一致：正常路径，不产生"以 OS 实际为准"噪音日志"""
+    inst, _, _ = _post_stats("vastbase3\n")
+    assert inst.configure_stats_directory() is True
+    infos = "\n".join(str(c.args[0]) for c in inst.logger.info.call_args_list)
+    assert "OS 实际为准" not in infos
+
+
+# ---------- B10: 失败残留清理清单 + 预检消费 + 共存识别 ----------
+
+def _residue_ssh(exists_paths, marker_content=None, ps_out=""):
+    """伪 SSH：test -e 按路径回 rc；cat marker / ps 按命令回固定内容"""
+    ssh = MagicMock()
+    ssh.host = "10.0.0.1"
+
+    def fake_execute(cmd, timeout=None):
+        if cmd.startswith("cat /tmp/vb_install_residual"):
+            if marker_content is None:
+                return ("", "", 1)
+            return (marker_content, "", 0)
+        if cmd.startswith("ps -eo"):
+            if not ps_out:
+                return ("", "", 1)
+            return (ps_out, "", 0)
+        if cmd.startswith("crontab -u"):
+            return ("# no crontab\n", "", 1)
+        return ("", "", 1)
+
+    def fake_sudo(cmd, **kw):
+        if cmd.startswith("test -e"):
+            path = cmd.split('"')[1]
+            return ("", "", 0 if path in exists_paths else 1)
+        return ("", "", 0)
+
+    ssh.execute.side_effect = fake_execute
+    ssh.execute_sudo.side_effect = fake_sudo
+    return ssh
+
+
+_RESIDUE_CFG = {
+    "USERNAME": "vastbase3",
+    "DATA_DIR": "/data",
+    "HOME_SITE": "/home/vastbase3/vasthome",
+    "GROUPNAME": "vastbase",
+    "MODE": "1dn",
+}
+
+
+def test_b10_build_items_covers_all_axes():
+    """路径推导：数据目录四件套 + Home/工具/软包/HAS/备份/stat_tmp/环境/单元全覆盖"""
+    from utils.residue import build_residue_items
+    username, items = build_residue_items(_RESIDUE_CFG)
+    assert username == "vastbase3"
+    paths = {p for _, p in items}
+    for expect in (
+        "/data/vastdata", "/data/vblogs", "/data/tmp", "/data/vastbase",
+        "/home/vastbase3/vasthome", "/stat_tmp",
+        "/home/vastbase3/.Vastbase", "/tmp/vcheck_install",
+        "/etc/systemd/system/set_tmpfs_owner_vastbase3.service",
+    ):
+        assert expect in paths, expect
+
+
+def test_b10_report_lists_only_existing_and_has_cleanup_block(tmp_path):
+    """报告：只列在盘项 + root 清理命令块含 systemd/crontab/umount/rm -rf 精准路径"""
+    from utils.residue import generate_residue_report
+    ssh = _residue_ssh(exists_paths={"/data/vastdata", "/home/vastbase3/vasthome"})
+    logger = MagicMock()
+    report = generate_residue_report(ssh, _RESIDUE_CFG, str(tmp_path), logger)
+    text = open(report, encoding="utf-8").read()
+    assert "/data/vastdata" in text and "/home/vastbase3/vasthome" in text
+    assert "/data/vblogs" not in text  # 不在盘的不列
+    assert "rm -rf '/data/vastdata' '/home/vastbase3/vasthome'" in text
+    assert "set_tmpfs_owner_vastbase3" in text
+    assert "umount /stat_tmp" in text
+    assert "userdel -r vastbase3" in text
+    # 节点侧标记：existing 路径写入 /tmp marker
+    sudo_cmds = [str(c.args[0]) for c in ssh.execute_sudo.call_args_list]
+    marker_write = next(c for c in sudo_cmds if "vb_install_residual_vastbase3.json" in c)
+    assert "/data/vastdata" in marker_write
+
+
+def test_b10_check_reads_marker_and_warns_paths():
+    """预检：读到标记 → 逐条 warning 精确路径 + 清理指引"""
+    import json as _json
+    from utils.residue import check_residual_state
+    marker = _json.dumps({
+        "ts": 1765000000, "username": "vastbase3",
+        "paths": [{"label": "数据库数据目录", "path": "/data/vastdata"}],
+    })
+    ssh = _residue_ssh([], marker_content=marker)
+    logger = MagicMock()
+    assert check_residual_state(ssh, _RESIDUE_CFG, logger) is True
+    warns = "\n".join(str(c.args[0]) for c in logger.warning.call_args_list)
+    assert "/data/vastdata" in warns
+    assert "清理旧安装" in warns
+
+
+def test_b10_check_no_marker_no_warning():
+    from utils.residue import check_residual_state
+    ssh = _residue_ssh([])
+    logger = MagicMock()
+    check_residual_state(ssh, _RESIDUE_CFG, logger)
+    logger.warning.assert_not_called()
+
+
+def test_b10_coexistence_other_user_warns():
+    """其它用户名下有 gaussdb/cm 进程 → 仲裁复用/多实例告警"""
+    from utils.residue import check_residual_state
+    ps_out = "old_vastbase                  gaussdb\nold_vastbase                  cm_agent\n"
+    ssh = _residue_ssh([], ps_out=ps_out)
+    logger = MagicMock()
+    check_residual_state(ssh, _RESIDUE_CFG, logger)
+    warns = "\n".join(str(c.args[0]) for c in logger.warning.call_args_list)
+    assert "old_vastbase" in warns
+    assert "仲裁复用" in warns or "多实例" in warns
+
+
+def test_b10_coexistence_own_user_silent():
+    """本用户进程（正常安装残留/复装）不触发共存告警"""
+    from utils.residue import check_residual_state
+    ps_out = "vastbase3                     gaussdb\n"
+    ssh = _residue_ssh([], ps_out=ps_out)
+    logger = MagicMock()
+    check_residual_state(ssh, _RESIDUE_CFG, logger)
+    logger.warning.assert_not_called()
+
+
+def test_b10_main_failure_hook_wired():
+    """main.py 失败分支已挂 generate_residue_report（源码静态钉——import 链在位）"""
+    import io, os
+    main_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "main.py"
+    )
+    with io.open(main_path, "r", encoding="utf-8") as f:
+        src = f.read()
+    assert "from utils.residue import generate_residue_report" in src
+    assert "generate_residue_report(ssh, config, project_root, logger)" in src
+
+
+def test_b10_preinstall_hook_wired():
+    """pre_install.py run() 头部已挂 check_residual_state"""
+    import io, os
+    pi_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "stages", "pre_install.py",
+    )
+    with io.open(pi_path, "r", encoding="utf-8") as f:
+        src = f.read()
+    assert "from utils.residue import check_residual_state" in src
+    assert "check_residual_state(self.ssh, self.config, self.logger)" in src

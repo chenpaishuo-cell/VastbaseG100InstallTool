@@ -89,8 +89,9 @@
               <label>安装用户名<input name="username" id="username" value="vastbase"></label>
               <label>节点 root 密码（集群互信用）<input name="sshRootPassword" type="password" placeholder="SSH 登录为 root 时留空" title="仅每台机器的 SSH 登录用户名非 root 时需要：gs_preinstall 集群互信要求节点 root 的真密码；留空则等同 SSH 登录密码"></label>
               <label>安装组名<input name="groupname" value="vastbase"></label>
-              <label>数据库初始用户密码<input name="dbPassword" value="Vbase@admin"></label>
+              <label>数据库初始用户密码（兼作 OS 用户密码）<input name="dbPassword" value="Vbase@admin" title="该密码同时用于 chpasswd 设置 OS 用户密码；等保加固机（pam_pwhistory）按密码值记历史且 userdel 不清除，重装复用同密码会被拒，届时请换新密码"></label>
               <label>数据库 vbadmin 密码<input name="vbadminPassword" value=""></label>
+              <div class="field wide" style="font-size:12px;color:#b45309;">⚠ 等保加固机型（pam_pwhistory 密码历史校验）重装请更换新密码——历史按密码值记录，默认密码复用必被拒（root 也拦）。</div>
               <div class="field wide">
                 <label><span>sudo权限 <span class="help-icon" title="“有限”只提供ifconfig和fio的免密sudo权限">?</span></span></label>
                 <div class="check-grid">

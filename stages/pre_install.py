@@ -658,6 +658,13 @@ kernel.core_pattern = {backup_dir}/core_pattern/core-%e-%p-%t
         self.logger.info("开始执行装前系统配置")
         self.logger.info("=" * 60)
 
+        # v3.0.1（B10）：失败残留标记消费 + 同机共存实例识别（只告警不阻断）
+        try:
+            from utils.residue import check_residual_state
+            check_residual_state(self.ssh, self.config, self.logger)
+        except Exception as e:
+            self.logger.warning(f"残留/共存预检异常（忽略）: {e}")
+
         # 执行各个配置步骤
         if not self.patch_os_distribution():
             return False
