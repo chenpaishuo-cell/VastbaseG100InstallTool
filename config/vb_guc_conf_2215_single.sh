@@ -108,7 +108,7 @@ vb_guc set -c "enable_nestloop=off"
 vb_guc set -c "enable_pbe_optimization=off"
 vb_guc set -c "enable_asp=on"
 vb_guc set -c "asp_retention_days=7"
-vb_guc set -c "recovery_max_workers=4"
+vb_guc set -c "recovery_max_workers=1" # 2026-12-17 复核 v1.1.17：官方统一 1（串行回放），旧值 4 下线
 vb_guc set -c "enable_alarm=off"
 vb_guc set -c "enable_codegen=off"
 vb_guc set -c "update_lockwait_timeout=5min"
@@ -186,7 +186,7 @@ grep -q "host all all 0.0.0.0/0 sha256" ${PGDATA}/pg_hba.conf 2>/dev/null || \
 echo "host all all 0.0.0.0/0 sha256" >> ${PGDATA}/pg_hba.conf
 
 # ---------- 补充参数（v3.0.1；2215 族标准化文档钦定"不支持 guc 配置"，直编 postgresql.conf）----------
-# 《2215 单机部署文档 v1.1.16》§3)：lower_case_table_names=1、password_effect_time=36500、
+# 《2215 单机部署文档 v1.1.17（2026-12-17 复核版次）》§3)：lower_case_table_names=1、password_effect_time=36500、
 # enable_oranumber_type=off；2.2.15 PSU10 及以上补 resource_limit=off（单机直接编辑配置文件）。
 SUPP_CONF="${PGDATA}/postgresql.conf"
 supp_append() {

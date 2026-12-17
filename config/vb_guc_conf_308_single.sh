@@ -114,7 +114,7 @@ vb_guc set -c "qrw_inlist2join_optmode=disable"
 vb_guc set -c "enable_hashsaop=on"
 vb_guc set -c "enable_asp=on"
 vb_guc set -c "asp_retention_days=7"
-vb_guc set -c "recovery_max_workers=4"
+vb_guc set -c "recovery_max_workers=1" # 2026-12-17 复核 v2.0.10：官方统一 1（串行回放），旧值 4 下线
 vb_guc set -c "enable_alarm=off"
 vb_guc set -c "enable_codegen=off"
 vb_guc set -c "update_lockwait_timeout=5min"
@@ -193,3 +193,37 @@ SecureAccess
 # pg_hba 放行远程连接（单机无 cluster_static_config，用 echo）
 grep -q "host all all 0.0.0.0/0 sha256" ${PGDATA}/pg_hba.conf 2>/dev/null || \
 echo "host all all 0.0.0.0/0 sha256" >> ${PGDATA}/pg_hba.conf
+
+# ---------- 补充参数（2026-12-17 复核新增；308 族官方 v2.0.10 钦定直编 postgresql.conf）----------
+# 《3.0.8+Has3.5 单机部署方案 v2.0.10》参数配置章：enable_oranumber_type=off、resource_limit=off、
+# new_sort=off、vb_enable_remove_unused_outputs=on、b_format_behavior_compat_options=...。
+# （password_effect_time/lower_case 本族官方走 vb_guc set，上面 otherKeyParams 已含；单机直接编辑配置文件。）
+# b_format 值去引号传入：官方引号仅习惯（值无空格，conf 语义等价）。
+SUPP_CONF="${PGDATA}/postgresql.conf"
+supp_append() {
+    grep -q "^${1}=" "${SUPP_CONF}" 2>/dev/null || echo "${1}=${2}" >> "${SUPP_CONF}"
+}
+supp_append enable_oranumber_type off
+# 引擎参数按二进制认识才写：低 PSU 追加未知 GUC = 实例拒启（FATAL），
+# vsql show 运行时探测自校准（2215 PSU10 同款护栏）
+if vsql -p {{PGPORT}} -d vastbase -c "show resource_limit" >/dev/null 2>&1; then
+    supp_append resource_limit off
+else
+    echo "[supp] resource_limit GUC 不被当前二进制识别，跳过（低 PSU 写未知 GUC 会拒启）"
+fi
+if vsql -p {{PGPORT}} -d vastbase -c "show new_sort" >/dev/null 2>&1; then
+    supp_append new_sort off
+else
+    echo "[supp] new_sort GUC 不被当前二进制识别，跳过（低 PSU 写未知 GUC 会拒启）"
+fi
+if vsql -p {{PGPORT}} -d vastbase -c "show vb_enable_remove_unused_outputs" >/dev/null 2>&1; then
+    supp_append vb_enable_remove_unused_outputs on
+else
+    echo "[supp] vb_enable_remove_unused_outputs GUC 不被当前二进制识别，跳过（低 PSU 写未知 GUC 会拒启）"
+fi
+if vsql -p {{PGPORT}} -d vastbase -c "show b_format_behavior_compat_options" >/dev/null 2>&1; then
+    supp_append b_format_behavior_compat_options set_keyword_as_colname,b_format_escape,show_attalias_as_colname,pg_todate_format,enable_autoinc_adaptive_maxvalue
+else
+    echo "[supp] b_format_behavior_compat_options GUC 不被当前二进制识别，跳过（低 PSU 写未知 GUC 会拒启）"
+fi
+echo "[supp] 308 补充参数处理完成"

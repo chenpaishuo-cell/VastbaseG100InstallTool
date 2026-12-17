@@ -13,39 +13,39 @@
   },
   "2215_2cm2dn": {
     "file": "config/vb_guc_conf_2215_2cm2dn.sh",
-    "sha256": "76be4af8f1ddc3aed1bae9c134b4ac36ef5ebeee63493f547a93439dc03f6a49",
-    "source": "v3.0.1 T2：补充参数直编块（集群 v2.2.10/单机 v1.1.16 文档）",
-    "synced_at": "2026-12-16"
+    "sha256": "744e37da35dd3509d07c6a24c74f1492fc7f5864748c224e3ec19eec27a54106",
+    "source": "2026-12-17 复核对齐（2CM2DN v1.1.15/集群 v2.2.11；recovery_max_workers 4→1）",
+    "synced_at": "2026-12-17"
   },
   "2215_cluster": {
     "file": "config/vb_guc_conf_2215_cluster.sh",
-    "sha256": "c4bce6070d9c2061d616826c1b27930d5c68aa0a9b68bfbaeea7af41357f876d",
-    "source": "v3.0.1 T2：补充参数直编块（集群 v2.2.10/单机 v1.1.16 文档）",
-    "synced_at": "2026-12-16"
+    "sha256": "6c72f6b1c371a2474012144079f95c05c7ff04c42b12bcd9881859e61891e947",
+    "source": "2026-12-17 复核对齐（集群 v2.2.11；recovery_max_workers 4→1）",
+    "synced_at": "2026-12-17"
   },
   "2215_single": {
     "file": "config/vb_guc_conf_2215_single.sh",
-    "sha256": "0db39880b89fcb5db2ec10db3923a7d73a19a96aea5a1f58cfedc39bc252d477",
-    "source": "v3.0.1 T2：补充参数直编块（集群 v2.2.10/单机 v1.1.16 文档）",
-    "synced_at": "2026-12-16"
+    "sha256": "1111bbe9f50b98a26619511bbe4896ffd8e1a06236683058fc0586eb2347e97f",
+    "source": "2026-12-17 复核对齐（单机 v1.1.17；recovery_max_workers 4→1）",
+    "synced_at": "2026-12-17"
   },
   "308_2cm2dn": {
     "file": "config/vb_guc_conf_308_2cm2dn.sh",
-    "sha256": "c37ce3ea17c15ce561c291f08b65ee98f91e7b5845e94c1f948f3671a476d4ce",
-    "source": "v2.0.12 标准化文档对齐（12 份官方文档）",
-    "synced_at": "2026-11-24"
+    "sha256": "d80e236bf00d305524f305e2c77535abaa52b73a158034231fbf14203cdb054d",
+    "source": "2026-12-17 复核对齐（集群 v2.0.11 派生；recovery 4→1+官方五参数直编块）",
+    "synced_at": "2026-12-17"
   },
   "308_cluster": {
     "file": "config/vb_guc_conf_308_cluster.sh",
-    "sha256": "b5baa396f4aebe0c2fe291b42623829a6f0f3cd567c9a3cc3181798c96288788",
-    "source": "v2.0.12 标准化文档对齐（12 份官方文档）",
-    "synced_at": "2026-11-24"
+    "sha256": "42d7135f8498fc4a96d286348e375dff0f1a154e835a1913baffa03bacdfe036",
+    "source": "2026-12-17 复核对齐（集群 v2.0.11；recovery 4→1+官方五参数直编块）",
+    "synced_at": "2026-12-17"
   },
   "308_single": {
     "file": "config/vb_guc_conf_308_single.sh",
-    "sha256": "b3ab5331c84ccfc1739ff87e2b399b1e19bdf89fde2cfc2c07742144c6ab37bc",
-    "source": "v2.0.12 标准化文档对齐（12 份官方文档）",
-    "synced_at": "2026-11-24"
+    "sha256": "d3b0dc30ec0d67a81aafa3735dfd9dfc552791555a15ce90052fbdffa265a2e4",
+    "source": "2026-12-17 复核对齐（单机 v2.0.10；recovery 4→1+官方五参数直编块）",
+    "synced_at": "2026-12-17"
   },
   "309_2cm2dn": {
     "file": "config/vb_guc_conf_309_2cm2dn.sh",

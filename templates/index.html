@@ -10,9 +10,12 @@
 <body class="bg-page text-ink antialiased">
   <main class="shell mx-auto w-[min(1480px,calc(100vw-40px))] py-6 pb-12 max-[900px]:w-[calc(100vw-24px)]">
     <header class="topbar mb-[18px] flex items-center justify-between gap-5 max-[900px]:items-start max-[900px]:flex-col">
-      <div>
-        <p class="eyebrow mb-1 font-bold text-brand">Vastbase Installer</p>
-        <h1 class="m-0 text-3xl font-bold tracking-normal">数据库自动化安装</h1>
+      <div class="flex items-center gap-4">
+        <img src="{{ url_for('static', filename='img/logo.png') }}?v=2" alt="Vastbase" class="h-[44px] w-auto" />
+        <div>
+          <p class="eyebrow mb-1 font-bold text-brand">Vastbase Installer</p>
+          <h1 class="m-0 text-3xl font-bold tracking-normal">数据库自动化安装</h1>
+        </div>
       </div>
       <div class="flex items-center gap-2.5">
         <button class="ghost inline-flex min-h-[38px] items-center justify-center rounded-md border border-line bg-white px-4 py-2 font-bold text-ink disabled:cursor-not-allowed disabled:opacity-60" id="configBtn" type="button">生成配置</button>

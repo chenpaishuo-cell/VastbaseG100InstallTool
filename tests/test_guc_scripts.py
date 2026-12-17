@@ -193,6 +193,54 @@ def test_v301_2215_supp_params():
         assert 'password_effect_time=36500' in c, f"{fn}: 2215 族保持 36500"
 
 
+def test_20261217_presync_recheck():
+    """2026-12-17 打包前标准化参数复核对齐（官方 dump 全文行级对拍裁决）：
+    - recovery_max_workers 全族统一 1（串行回放）：官方注释"备机读/VEM 快照下
+      并行回放均会导致夯库"；2215/308 六模板旧值 4 全部下线，309/2210 本就 1
+    - 308 族补官方 v2.0.10/11 新增五参数直编块：enable_oranumber_type=off、
+      resource_limit=off、new_sort=off、vb_enable_remove_unused_outputs=on、
+      b_format_behavior_compat_options（值去引号传给 supp_append：D2 备机镜像
+      echo "{name}={value}" 遇嵌套引号会断裂；无空格逗号串 conf 语义等价）
+    - b_format 等 4 参数 vsql show 运行时探测：低 PSU 写未知 GUC=实例拒启
+      （与 2215 PSU10 resource_limit 同款护栏）
+    - 人工按需块不自动写：2cm2dn 场景（wait_static_primary_times/
+      cms_enable_*/third_party_gateway_ip/most_available_sync=on reload）官方钦定
+      "运维介入"，工具不落盘（对齐 HAS 禁自动 failover 定案）
+    """
+    import glob
+    base = os.path.join(os.path.dirname(__file__), '..', 'config')
+    for path in glob.glob(os.path.join(base, 'vb_guc_conf*.sh')):
+        name = os.path.basename(path)
+        c = _content(path)
+        assert 'recovery_max_workers=4' not in c, f"{name}: recovery_max_workers=4 为旧值（官方统一 1）"
+        if 'recovery_max_workers' in c:
+            assert 'recovery_max_workers=1' in c, f"{name}: recovery_max_workers 须为 1"
+    # 308 三变体五参数直编块
+    for variant in ('cluster', '2cm2dn', 'single'):
+        fn = f'vb_guc_conf_308_{variant}.sh'
+        c = _content(os.path.join(CONF_DIR, fn))
+        assert 'SUPP_CONF="${PGDATA}/postgresql.conf"' in c, f"{fn}: 缺 SUPP_CONF 定义"
+        assert 'supp_append enable_oranumber_type off' in c, f"{fn}: 缺 oranumber 直编"
+        for args in ('supp_append resource_limit off',
+                     'supp_append new_sort off',
+                     'supp_append vb_enable_remove_unused_outputs on',
+                     'supp_append b_format_behavior_compat_options set_keyword_as_colname,b_format_escape,show_attalias_as_colname,pg_todate_format,enable_autoinc_adaptive_maxvalue'):
+            assert args in c, f"{fn}: 缺 {args.split(' ')[1]}"
+            # 引擎新参数必须探测后写（低 PSU 未知 GUC 拒启）
+            guc = args.split(' ')[1]
+            assert f'vsql -p {{{{PGPORT}}}} -d vastbase -c "show {guc}"' in c, \
+                f"{fn}: {guc} 须运行时探测"
+        # 值带引号传给 supp_append → D2 备机镜像 echo 嵌套引号断裂，禁止
+        assert "supp_append b_format_behavior_compat_options '" not in c and \
+               'supp_append b_format_behavior_compat_options "' not in c, \
+            f"{fn}: b_format 值不得带引号（D2 镜像 echo 嵌套引号断裂）"
+    # 2215 族 recovery=1 落位（带复核注释）
+    for variant in ('cluster', '2cm2dn', 'single'):
+        fn = f'vb_guc_conf_2215_{variant}.sh'
+        c = _content(os.path.join(CONF_DIR, fn))
+        assert 'recovery_max_workers=1' in c, f"{fn}: recovery 须为 1（2026-12-17 复核）"
+
+
 def test_v301_vector_memory_tiers():
     """T6：309 vector 两变体内存分档（团队向量场景基线）：
     - ≤8G：vector_buffers 固定 512MB、work_mem=16MB、maintenance=128MB

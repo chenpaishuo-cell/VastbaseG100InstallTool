@@ -107,7 +107,7 @@ vb_guc set -N all -I all -c "enable_nestloop=off"
 vb_guc set -N all -I all -c "enable_pbe_optimization=off"
 vb_guc set -N all -I all -c "enable_asp=on"
 vb_guc set -N all -I all -c "asp_retention_days=7"
-vb_guc set -N all -I all -c "recovery_max_workers=4"
+vb_guc set -N all -I all -c "recovery_max_workers=1" # 2026-12-17 复核 v1.1.15：官方统一 1（串行回放，备机读/VEM 快照下并行回放会夯库），旧值 4 下线
 vb_guc set -N all -I all -c "enable_alarm=off"
 vb_guc set -N all -I all -c "enable_codegen=off"
 vb_guc set -N all -I all -c "update_lockwait_timeout=5min"
@@ -184,7 +184,7 @@ SecureAccess
 gs_guc set -h "host all all 0.0.0.0/0 sha256"
 
 # ---------- 补充参数（v3.0.1；2215 族标准化文档钦定"不支持 guc 配置"，直编 postgresql.conf）----------
-# 《2.2.15+Has3.2 集群部署方案 v2.2.10》§3.3.1 4)：lower_case_table_names=1、
+# 《2.2.15+Has3.2 集群部署方案 v2.2.11 / 2CM2DN v1.1.15（2026-12-17 复核版次）》§3.3.1 4)：lower_case_table_names=1、
 # password_effect_time=36500、enable_oranumber_type=off；2.2.15 PSU10 及以上补 resource_limit=off。
 # 文档用 gs_ssh 批量编辑=各节点都写；本脚本只在执行节点本地追加（"等价"仅单机成立），
 # 集群形态由工具层 post_install._distribute_supp_params_to_standby 镜像到各备 DN（R2-D2 2026-12-17）。
