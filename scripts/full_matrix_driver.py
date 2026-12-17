@@ -179,6 +179,13 @@ def ssh_run(ip, cmd, timeout=180):
     cli.connect(ip, 22, "root", ROOT_PW, timeout=20)
     try:
         _, out, err = cli.exec_command(cmd, timeout=timeout)
+        # T12（R2 实锤）：exec_command 的 timeout 只约束读，不管退出状态——
+        # 远端命令不退出时 recv_exit_status 永久挂（R2-F10 曾挂 6.5h，
+        # py-spy 栈=recv_exit_status←probe_db_password）。必须先 wait 退出事件。
+        if not out.channel.status_event.wait(timeout):
+            out.channel.close()
+            raise TimeoutError("ssh_run %s 远端命令 %ds 未退出: %.100s"
+                               % (ip, timeout, cmd))
         rc = out.channel.recv_exit_status()
         return rc, out.read().decode("utf-8", "replace"), err.read().decode("utf-8", "replace")
     finally:
@@ -367,24 +374,34 @@ def probe_os_password(ip, user, expect_pw):
         "正密码=%s 错密码=%s" % (ok_pos, ok_neg))
 
 
-def probe_db_password(ip, user, port, account, pw):
+def probe_db_password(ip, user, port, account, pw, old_vsql=False):
     """DB 密码双向：su 安装用户后 vsql 走**业务 IP**（127.0.0.1 命中 initdb 默认
     trust 行，不能作为密码验证通道）。
     T7（R1 实锤）：`echo $?` 写在 su -c 的双引号里会被外层 shell 提前展开成
-    历史值恒 0——探针永远"接受"。必须转义为 \\$? 让内层 login shell 在 vsql
-    之后展开真实 rc（2026-12-16 .23 实测：内层 rc=7 旧写法打 0/转义打 7）。"""
-    cmd = ("su - {u} -c \"source ~/.Vastbase >/dev/null 2>&1; "
-           "PGPASSWORD='{p}' vsql -h {ip} -p {port} -U {acct} -d postgres "
-           "-tAc 'select 1' >/dev/null 2>&1; echo \\$?\"").format(
-               u=user, p="{p}", port=port, acct=account, ip=ip)
+    历史值恒 0——必须转义为 \\$? 让内层 login shell 在 vsql 之后展开真实 rc。
+    T13（R2 实锤，.23 V15 现场三向验证）：2.2.15 老 vsql **不认 PGPASSWORD**
+    （设了也弹 `Password for user ...:` 提示），且无 tty 时回落读 stdin——
+    paramiko 通道不写不关 = 永久挂（R2-F10 挂 6.5h，wchan=pipe_wait 实锤）。
+    老版正解 = `-W '<密码>'` 带参（实测正密码 RC=0/错密码 RC=2）；3.x 族
+    vsql 认 PGPASSWORD 无提示，维持原通道。双保险：远端 timeout 20 包裹 +
+    stdin </dev/null，再遇提示也 EOF 速败不挂。vsql 的 FATAL 原因落 stderr
+    供报告归因（如初始用户禁远程）。"""
+    vw = "vsql -W '{p}'" if old_vsql else "PGPASSWORD='{p}' vsql"
+    cmd = ("timeout 20 su - {u} -c \"source ~/.Vastbase >/dev/null 2>&1; "
+           "{vw} -h {ip} -p {port} -U {acct} -d postgres "
+           "-tAc 'select 1' >/dev/null 2>/tmp/.pwprobe.err; "
+           "RC=\\$?; tail -1 /tmp/.pwprobe.err 1>&2; echo \\$RC\" </dev/null").format(
+               u=user, vw=vw, port=port, acct=account, ip=ip)
 
     def _rc0(pw_try):
-        _, o, _ = ssh_run(ip, cmd.format(p=pw_try), timeout=60)
+        _, o, e = ssh_run(ip, cmd.format(p=pw_try), timeout=60)
         last = (o.strip().splitlines() or [""])[-1].strip()
-        return last == "0"
-    pos = _rc0(pw)
-    neg = not _rc0(pw + "X9")
-    return pos and neg, "正=%s 错被拒=%s" % (pos, neg)
+        reason = (e.strip().splitlines() or [""])[-1].strip()
+        return last == "0", reason
+    pos, why = _rc0(pw)
+    neg_acc, _ = _rc0(pw + "X9")   # neg_acc=错密码被接受（True 才是坏事）
+    return pos and not neg_acc, "正=%s 错被拒=%s%s" % (
+        pos, not neg_acc, "（%s）" % why if why else "")
 
 
 def probe_passwords(sc, rep):
@@ -394,10 +411,12 @@ def probe_passwords(sc, rep):
         ok, d = probe_os_password(ip, user, DB_PW)
         all_ok &= ok
         rep.write("    - 密码OS[%s]: %s (%s)\n" % (ip, "PASS" if ok else "FAIL", d))
-        ok, d = probe_db_password(ip, user, sc["port"], user, DB_PW)
+        ok, d = probe_db_password(ip, user, sc["port"], user, DB_PW,
+                                  old_vsql=(sc["ver"] == "2215"))
         all_ok &= ok
         rep.write("    - 密码DB[%s]: %s (%s)\n" % (ip, "PASS" if ok else "FAIL", d))
-        ok, d = probe_db_password(ip, user, sc["port"], "vbadmin", VBADMIN_PW)
+        ok, d = probe_db_password(ip, user, sc["port"], "vbadmin", VBADMIN_PW,
+                                  old_vsql=(sc["ver"] == "2215"))
         all_ok &= ok
         rep.write("    - 密码vbadmin[%s]: %s (%s)\n" % (ip, "PASS" if ok else "FAIL", d))
     return all_ok
