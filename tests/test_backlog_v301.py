@@ -263,6 +263,267 @@ def test_d1_verify_2215_inplace_with_comment():
     ) is True
 
 
+# ---------- R2-D2: 2215 补充参数未写入备 DN（集群单点执行） ----------
+
+_SUPP_TPL = (
+    'SUPP_CONF="${PGDATA}/postgresql.conf"\n'
+    'supp_append() {\n'
+    '    grep -q "^${1}=" "${SUPP_CONF}" 2>/dev/null || echo "${1}=${2}" >> "${SUPP_CONF}"\n'
+    '}\n'
+    'supp_append lower_case_table_names 1\n'
+    'supp_append password_effect_time 36500\n'
+    'supp_append enable_oranumber_type off\n'
+    'if vsql -p 5432 -d vastbase -c "show resource_limit" >/dev/null 2>&1; then\n'
+    '    supp_append resource_limit off\n'
+    'fi\n'
+)
+
+
+def test_d2_extract_supp_append_params():
+    """supp_append 调用行提取：含缩进的条件行；定义行/其他族不误命中"""
+    from stages.post_install import _extract_supp_append_params
+    assert _extract_supp_append_params(_SUPP_TPL) == [
+        ("lower_case_table_names", "1"),
+        ("password_effect_time", "36500"),
+        ("enable_oranumber_type", "off"),
+        ("resource_limit", "off"),
+    ]
+    # 3.x 模板（无 supp_append 约定）返回空
+    assert _extract_supp_append_params(
+        'vb_guc set -N all -I all -c "wal_level=hot_standby"\n') == []
+    # 同名重复取首个（与 _extract_guc_sentinels 同语义）
+    assert _extract_supp_append_params(
+        "supp_append a 1\nsupp_append a 2\n") == [("a", "1")]
+
+
+class _FakeStandbySSH:
+    """备节点 SSH 假体：有状态解释 post_install 的三种命令形态。
+
+    conf 用行列表模拟：test -f 探测 vastdata、grep -q 幂等追加（未命中才
+    落行，与产品同款守卫语义）、grep -E 复核取命中行（含空白容差）。
+    类属性配置场景（conf_lines/fail_connect），实例挂在 last 供断言。
+    """
+    conf_lines = []
+    fail_connect = False
+    last = None
+
+    def __init__(self, host, port=22, username="root", password="", timeout=30):
+        self.host = host
+        self.lines = list(type(self).conf_lines)
+        self.calls = []
+        type(self).last = self
+
+    def connect(self):
+        return not type(self).fail_connect
+
+    def disconnect(self):
+        pass
+
+    def execute_sudo(self, cmd):
+        import re as _re
+        self.calls.append(cmd)
+        cmd = cmd.strip()
+        if cmd.startswith("test -f "):
+            return ("", "", 0
+                    if "/data/vastbase/vastdata/postgresql.conf" in cmd else 1)
+        m = _re.match(r'grep -q "\^([A-Za-z_][A-Za-z0-9_]*)="', cmd)
+        if m and "2>/dev/null ||" in cmd:
+            name = m.group(1)
+            if not any(_re.match("^" + name + "=", l) for l in self.lines):
+                mm = _re.search(r'echo "[A-Za-z_][A-Za-z0-9_]*=([^"]*)"', cmd)
+                self.lines.append("{}={}".format(name, mm.group(1)))
+            return ("", "", 0)
+        m = _re.match(
+            r"grep -E '\^\[\[:space:\]\]\*([A-Za-z_][A-Za-z0-9_]*)"
+            r"\[\[:space:\]\]\*='", cmd)
+        if m:
+            pat = _re.compile(r"^\s*" + m.group(1) + r"\s*=")
+            hits = [l for l in self.lines if pat.match(l)]
+            return ("\n".join(hits) + "\n" if hits else "", "",
+                    0 if hits else 1)
+        raise AssertionError("FakeStandbySSH 未识别的命令: " + cmd)
+
+
+def _post_for_d2(primary_conf):
+    """3cm2dn 主节点视角的 PostInstall（.23 主/.24 备/.25 CM-only）"""
+    inst = _post_with_conf(primary_conf)
+    inst.config = {
+        "CLUSTER_IP": ["172.17.148.23", "172.17.148.24", "172.17.148.25"],
+        "MODE": "3cm2dn",
+        "GUC_CONF": "config/vb_guc_conf_2215_cluster.sh",
+    }
+    inst.dn_count = 2
+    inst.data_dir = "/data/vastbase"
+    inst.ssh.host = "172.17.148.23"
+    return inst
+
+
+def _patch_d2_env(monkeypatch, fake_cls):
+    monkeypatch.setattr("core.ssh_executor.SSHExecutor", fake_cls)
+    monkeypatch.setattr(
+        "utils.node_access.resolve_node_creds",
+        lambda config, base_ssh, ip: ("root", "pw", 22))
+
+
+_D2_SENTINELS = [
+    ("session_timeout", "'30min'"), ("wal_level", "hot_standby"),
+    ("password_effect_time", "36500"), ("lower_case_table_names", "1"),
+    ("enable_oranumber_type", "off"),
+]
+
+
+def test_d2_mirror_appends_missing_params_to_standby(monkeypatch):
+    """F12 病理→修复：备 DN 缺 supp 三参数，镜像补齐（含主节点有的
+    resource_limit）且哨兵复核通过"""
+    _FakeStandbySSH.conf_lines = [
+        "session_timeout = '30min'", "wal_level = hot_standby"]
+    _FakeStandbySSH.fail_connect = False
+    _patch_d2_env(monkeypatch, _FakeStandbySSH)
+    inst = _post_for_d2({
+        "session_timeout": "session_timeout = '30min'\n",
+        "wal_level": "wal_level = hot_standby\n",
+        "password_effect_time": "password_effect_time=36500\n",
+        "lower_case_table_names": "lower_case_table_names=1\n",
+        "enable_oranumber_type": "enable_oranumber_type=off\n",
+        "resource_limit": "resource_limit=off\n",
+    })
+    sentinels = _D2_SENTINELS + [("resource_limit", "off")]
+    assert inst._distribute_supp_params_to_standby(
+        _SUPP_TPL, sentinels) is True
+    appended = [l for l in _FakeStandbySSH.last.lines
+                if "=" in l and not l.startswith(("session_timeout",
+                                                  "wal_level"))]
+    assert sorted(appended) == [
+        "enable_oranumber_type=off", "lower_case_table_names=1",
+        "password_effect_time=36500", "resource_limit=off",
+    ]
+
+
+def test_d2_resource_limit_skipped_when_primary_lacks(monkeypatch):
+    """主节点无 resource_limit 行（PSU<10 运行时探测跳过）→ 备节点同步
+    跳过：低 PSU 写未知 GUC = 实例拒启（模板注释钦定的雷）"""
+    _FakeStandbySSH.conf_lines = [
+        "session_timeout = '30min'", "wal_level = hot_standby"]
+    _patch_d2_env(monkeypatch, _FakeStandbySSH)
+    inst = _post_for_d2({
+        "session_timeout": "session_timeout = '30min'\n",
+        "wal_level": "wal_level = hot_standby\n",
+        "password_effect_time": "password_effect_time=36500\n",
+        "lower_case_table_names": "lower_case_table_names=1\n",
+        "enable_oranumber_type": "enable_oranumber_type=off\n",
+    })
+    assert inst._distribute_supp_params_to_standby(
+        _SUPP_TPL, _D2_SENTINELS) is True
+    assert not any(l.startswith("resource_limit=")
+                   for l in _FakeStandbySSH.last.lines)
+
+
+def test_d2_mirror_grep_guard_no_duplicate(monkeypatch):
+    """幂等：备 DN 已有 password_effect_time=36500 时不得重复落行"""
+    _FakeStandbySSH.conf_lines = [
+        "session_timeout = '30min'", "wal_level = hot_standby",
+        "password_effect_time=36500", "lower_case_table_names=1",
+        "enable_oranumber_type=off"]
+    _patch_d2_env(monkeypatch, _FakeStandbySSH)
+    inst = _post_for_d2({
+        "session_timeout": "session_timeout = '30min'\n",
+        "wal_level": "wal_level = hot_standby\n",
+        "password_effect_time": "password_effect_time=36500\n",
+        "lower_case_table_names": "lower_case_table_names=1\n",
+        "enable_oranumber_type": "enable_oranumber_type=off\n",
+    })
+    assert inst._distribute_supp_params_to_standby(
+        _SUPP_TPL, _D2_SENTINELS) is True
+    assert sum(1 for l in _FakeStandbySSH.last.lines
+               if l.startswith("password_effect_time=")) == 1
+
+
+def test_d2_standby_missing_vb_guc_sentinel_fatal(monkeypatch):
+    """哨兵复核扩到备 DN：vb_guc 分发的 wal_level 未落备节点 → False
+    （原单点门禁对此失明，R2-D2 修复的另一半）"""
+    _FakeStandbySSH.conf_lines = ["session_timeout = '30min'"]
+    _patch_d2_env(monkeypatch, _FakeStandbySSH)
+    inst = _post_for_d2({
+        "session_timeout": "session_timeout = '30min'\n",
+        "wal_level": "wal_level = hot_standby\n",
+        "password_effect_time": "password_effect_time=36500\n",
+        "lower_case_table_names": "lower_case_table_names=1\n",
+        "enable_oranumber_type": "enable_oranumber_type=off\n",
+    })
+    assert inst._distribute_supp_params_to_standby(
+        _SUPP_TPL, _D2_SENTINELS) is False
+
+
+def test_d2_standby_value_mismatch_fatal(monkeypatch):
+    """备 DN 残留 lower_case_table_names=0（主备漂移形态）：grep 守卫不
+    覆盖旧值 → 复核 mismatch → False（标准化工具不认证非自己产出的 conf）"""
+    _FakeStandbySSH.conf_lines = [
+        "session_timeout = '30min'", "wal_level = hot_standby",
+        "password_effect_time=36500", "lower_case_table_names=0",
+        "enable_oranumber_type=off"]
+    _patch_d2_env(monkeypatch, _FakeStandbySSH)
+    inst = _post_for_d2({
+        "session_timeout": "session_timeout = '30min'\n",
+        "wal_level": "wal_level = hot_standby\n",
+        "password_effect_time": "password_effect_time=36500\n",
+        "lower_case_table_names": "lower_case_table_names=1\n",
+        "enable_oranumber_type": "enable_oranumber_type=off\n",
+    })
+    assert inst._distribute_supp_params_to_standby(
+        _SUPP_TPL, _D2_SENTINELS) is False
+
+
+def test_d2_standby_ssh_failure_fatal(monkeypatch):
+    """备节点 SSH 连不上 → False（致命而非静默跳过：连不上=无法保证
+    主备一致，与 pg_hba 分发的 warning-only 语义不同属正确性门禁）"""
+    _FakeStandbySSH.conf_lines = []
+    _FakeStandbySSH.fail_connect = True
+    _patch_d2_env(monkeypatch, _FakeStandbySSH)
+    inst = _post_for_d2({})
+    assert inst._distribute_supp_params_to_standby(
+        _SUPP_TPL, _D2_SENTINELS) is False
+
+
+def test_d2_3x_no_supp_still_gates_standby(monkeypatch):
+    """3.x 模板无 supp_append：仍做备节点哨兵复核（缺 wal_level → False）"""
+    _FakeStandbySSH.conf_lines = ["session_timeout = '30min'"]
+    _FakeStandbySSH.fail_connect = False
+    _patch_d2_env(monkeypatch, _FakeStandbySSH)
+    inst = _post_for_d2({
+        "session_timeout": "session_timeout = '30min'\n",
+        "wal_level": "wal_level = hot_standby\n",
+    })
+    script = 'vb_guc set -N all -I all -c "wal_level=hot_standby"\n'
+    assert inst._distribute_supp_params_to_standby(
+        script, [("session_timeout", "'30min'"),
+                 ("wal_level", "hot_standby")]) is False
+
+
+def test_d2_no_standby_noop(monkeypatch):
+    """1dn/1cm1dn 无备节点：短路 True 且不建任何 SSH（构造即炸的哨兵类）"""
+
+    class _Boom:
+        def __init__(self, *a, **k):
+            raise AssertionError("单机形态不应创建备节点 SSH")
+
+    _patch_d2_env(monkeypatch, _Boom)
+    inst = _post_for_d2({})
+    inst.config["CLUSTER_IP"] = ["172.17.148.23"]
+    inst.config["MODE"] = "1dn"
+    inst.dn_count = 1
+    assert inst._distribute_supp_params_to_standby(
+        _SUPP_TPL, _D2_SENTINELS) is True
+
+
+def test_d2_call_site_wired():
+    """configure_database_params 集群分支必须接线镜像+哨兵并集（防回归）"""
+    import inspect
+    from stages import post_install as pi
+    src = inspect.getsource(pi.PostInstall.configure_database_params)
+    assert "_distribute_supp_params_to_standby" in src
+    assert "_extract_supp_append_params" in src
+
+
 # ---------- B9: 装前全对全端口连通性预检 ----------
 
 def _make_mesh(cluster_ip, host, rc_map=None, cm_count=1):

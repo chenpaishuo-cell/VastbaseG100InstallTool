@@ -40,6 +40,31 @@ _GUC_SET_RE = re.compile(
 _GUC_APPEND_RE = re.compile(
     r'echo\s+"([A-Za-z_][A-Za-z0-9_]*)=([^"\n]+)"\s*>>'
 )
+# 2215 补充参数脚本内调用形态：supp_append name value（仅匹配"函数名+实参"
+# 的调用行；"supp_append() {" 定义行因紧跟 ( 不匹配）。R2-D2：这些参数在
+# 脚本里是节点本地追加（vb_guc -N all 管不到），集群形态由工具层镜像到备 DN。
+_SUPP_APPEND_CALL_RE = re.compile(
+    r'^[ \t]*supp_append[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]+([^\s#]+)[ \t]*$',
+    re.M,
+)
+
+
+def _extract_supp_append_params(script_content):
+    """提取渲染后脚本中 supp_append 调用行的 (name, value) 有序对。
+
+    2215 族补充参数（lower_case_table_names 等）的写入形态是函数调用而非
+    echo 直写（函数体内的 echo "${1}=${2}" 提不到实参），_GUC_SET_RE/
+    _GUC_APPEND_RE 对此失明。无该约定的模板（3.x 族）返回空列表。
+    同名重复取首个（与 _extract_guc_sentinels 同语义）。
+    """
+    pairs, seen = [], set()
+    for m in _SUPP_APPEND_CALL_RE.finditer(script_content or ""):
+        name, value = m.group(1), m.group(2)
+        if name in seen:
+            continue
+        pairs.append((name, value))
+        seen.add(name)
+    return pairs
 
 
 def _strip_guc_comment(raw):
@@ -144,8 +169,7 @@ class PostInstall:
         """
         base = self.data_dir.rstrip("/")
         vastdata_sub = base + "/vastdata"
-        candidates = [vastdata_sub, base]
-        for candidate in candidates:
+        for candidate in (vastdata_sub, base):
             # v2.0.11 改提权：vastdata 目录 dbuser 700，非 root 登录用户 test 不了
             # （此前探测失败回退默认路径，导致后续参数配置连锁异常）
             _, _, code = self.ssh.execute_sudo('test -f "{}/postgresql.conf"'.format(candidate))
@@ -160,6 +184,20 @@ class PostInstall:
             "PGDATA 探测：未找到 postgresql.conf，回退 {}".format(vastdata_sub)
         )
         return vastdata_sub
+
+    def _detect_pgdata_on(self, ssh_exec):
+        """在指定节点探测实际 PGDATA（与 _detect_pgdata 同判据；R2-D2 供备节点
+        镜像复用）。静默版：不产 warning 日志（备节点探测失败沿用主节点结构，
+        追加失败会由其后的哨兵复核兜底报错，不在此抢话）。
+        """
+        base = self.data_dir.rstrip("/")
+        vastdata_sub = base + "/vastdata"
+        for candidate in (vastdata_sub, base):
+            _, _, code = ssh_exec.execute_sudo(
+                'test -f "{}/postgresql.conf"'.format(candidate))
+            if code == 0:
+                return candidate
+        return self.pgdata
 
     def close(self):
         """释放 dbuser SSH 会话（幂等）"""
@@ -186,17 +224,16 @@ class PostInstall:
         self.logger.info("vbadmin 密码配置完成")
         return True
 
-    def _verify_guc_written(self, sentinels, guc_conf):
-        """v3.0.1 B1：动态哨兵复核 postgresql.conf（名+值双卡）。
+    @staticmethod
+    def _check_sentinels_on(ssh_exec, conf, sentinels):
+        """在指定节点/ conf 上核对哨兵，返回 (missing, mismatched)。
 
-        每个哨兵 grep 命中且末位值与模板一致才通过（PG 语义同名后行
-        覆盖前行，取最后一条为生效值）。失败文案区分两种病理（B6）：
-        名未命中=脚本未真正写入；值不一致=被覆盖或渲染异常。
+        R2-D2：从 _verify_guc_written 抽出的核对主体（逻辑原样），供主节点
+        门禁与备节点镜像复核共用——同一把尺子量所有 DN。
         """
-        conf = f"{self.pgdata}/postgresql.conf"
         missing, mismatched = [], []
         for name, value in sentinels:
-            stdout, _, _ = self.ssh.execute_sudo(
+            stdout, _, _ = ssh_exec.execute_sudo(
                 "grep -E '^[[:space:]]*{}[[:space:]]*=' {}".format(name, conf)
             )
             lines = [l for l in (stdout or "").strip().splitlines() if "=" in l]
@@ -208,6 +245,17 @@ class PostInstall:
                 mismatched.append(
                     "{}（期望 {}，实际 {}）".format(name, value, effective)
                 )
+        return missing, mismatched
+
+    def _verify_guc_written(self, sentinels, guc_conf):
+        """v3.0.1 B1：动态哨兵复核 postgresql.conf（名+值双卡）。
+
+        每个哨兵 grep 命中且末位值与模板一致才通过（PG 语义同名后行
+        覆盖前行，取最后一条为生效值）。失败文案区分两种病理（B6）：
+        名未命中=脚本未真正写入；值不一致=被覆盖或渲染异常。
+        """
+        conf = f"{self.pgdata}/postgresql.conf"
+        missing, mismatched = self._check_sentinels_on(self.ssh, conf, sentinels)
         if missing:
             self.logger.error(
                 "参数复核失败：{} 未写入 postgresql.conf——参数脚本可能"
@@ -315,6 +363,14 @@ class PostInstall:
                 "模板可能损坏，请检查".format(guc_conf, sentinels)
             )
             return False
+        # R2-D2：supp_append 补充参数并入哨兵集——原提取只认 vb_guc -c 与
+        # echo 直写形态，2215 的函数调用形态提不到，主节点门禁此前对
+        # password_effect_time 等三项失明（只有测试驱动探针在看）。
+        _seen = {n for n, _ in sentinels}
+        sentinels = sentinels + [
+            nv for nv in _extract_supp_append_params(script_content)
+            if nv[0] not in _seen
+        ]
         if not self._verify_guc_written(sentinels, guc_conf):
             return False
 
@@ -375,6 +431,13 @@ class PostInstall:
         # 此处在主节点参数配置完成后、重启前，SSH 到各备 DN 追加（幂等）。
         if self.dn_count > 1:
             self._distribute_pg_hba_to_standby()
+            # R2-D2（F12 实锤）：supp_append 直编参数是节点本地行为，须镜像
+            # 到各备 DN；同时哨兵复核扩到全部 DN（原门禁只看主节点）。失败=
+            # 致死（与主节点哨兵门禁同 severity）：主备参数不一致是 failover
+            # 后语义漂移的正确性隐患，静默通过只会产出 D2 式假成功。
+            if not self._distribute_supp_params_to_standby(
+                    script_content, sentinels):
+                return False
 
         # 重启数据库以应用参数。
         # v2.0.11 修正：不再按 dn_count 分支——1cm1dn 的 dn_count 虽为 1 但有
@@ -631,6 +694,122 @@ class PostInstall:
         if distributed > 0:
             self.logger.info(
                 "pg_hba 备节点分发完成: {}/{} 节点".format(distributed, len(dn_ips) - 1))
+
+    def _distribute_supp_params_to_standby(self, script_content, sentinels):
+        """R2-D2（2026-12-17 F12 两段一致复现）：2215 补充参数镜像到备 DN
+        + 全 DN 哨兵复核。
+
+        【根因】参数脚本只在主节点执行一遍：vb_guc/gs_guc -N all 经 OM
+        集群分发（session_timeout/wal_level 备节点实测有），但 supp_append
+        直编追加是节点本地行为——password_effect_time/lower_case_table_names/
+        enable_oranumber_type 只落主节点（R2-F12 备节点 .24 探针读 None）。
+        lower_case_table_names 主备不一致 = failover 后大小写折叠语义漂移
+        （正确性隐患，不阻断安装成功故此前一路假绿）。模板注释曾自称
+        "按节点本地追加，语义等价于文档 gs_ssh 批量编辑"——多节点下该
+        等价性为假，本方法在工具层补齐（与 _distribute_pg_hba_to_standby
+        同款节点遍历/凭据解析模式）。
+
+        【做两件事】每备节点一次 SSH 会话内完成：
+          1. supp_append 参数镜像：以主节点脚本跑完后的 conf 为准——主节点
+             grep 命中的参数才镜像（resource_limit PSU<10 被运行时探测跳过
+             时主节点无此行；同版本二进制备节点同理不写，硬镜像会在低 PSU
+             备节点写出未知 GUC 直接拒启，模板注释钦定的雷）；
+          2. 全模板哨兵在备节点复核（_verify_guc_written 只看主节点，对备
+             节点失明——本方法把门禁扩到全部 DN，3.x 族 vb_guc 分发也在
+             守护范围内）。
+
+        【失败语义】任何备节点 SSH 连不上/追加失败/复核不过 → False，
+        上游 configure_database_params 判致命（与主节点哨兵门禁同
+        severity：主备参数不一致静默通过只会产出 D2 式假成功）。
+        """
+        from core.ssh_executor import SSHExecutor as _SSH
+        from utils.node_access import resolve_node_creds
+
+        supp_params = _extract_supp_append_params(script_content)
+        cluster_ips = self.config.get('CLUSTER_IP', [])
+        if isinstance(cluster_ips, str):
+            cluster_ips = [cluster_ips]
+        dn_ips = cluster_ips[:max(self.dn_count, 1)]
+        primary_ip = dn_ips[0] if dn_ips else ""
+        standby_ips = [
+            ip for ip in dn_ips[1:] if ip not in (primary_ip, self.ssh.host)
+        ]
+        if not standby_ips:
+            # 1dn/1cm1dn 无备节点；standby 与主同 IP（NAT 形态）也无需镜像
+            return True
+        if not supp_params:
+            self.logger.info(
+                "模板无 supp_append 补充参数（3.x 族），备节点仅做哨兵复核"
+            )
+
+        # 以主节点跑完后的 conf 为准筛出要镜像的参数（脚本已执行、主节点
+        # 哨兵门禁已过——到这里主节点 conf 即 ground truth）
+        primary_conf = f"{self.pgdata}/postgresql.conf"
+        mirror = []
+        for name, value in supp_params:
+            stdout, _, code = self.ssh.execute_sudo(
+                "grep -E '^[[:space:]]*{}[[:space:]]*=' {}".format(
+                    name, primary_conf)
+            )
+            if code == 0 and "=" in (stdout or ""):
+                mirror.append((name, value))
+            else:
+                self.logger.info(
+                    "主节点 conf 无 {}（条件参数被运行时探测跳过），"
+                    "备节点同步跳过".format(name)
+                )
+
+        guc_conf = self.config.get('GUC_CONF', '')
+        ok = True
+        for standby_ip in standby_ips:
+            # v2.0.12：异步密码（每机不同 root 密码）按节点 IP 索引取凭据，
+            # 禁止直用主连接密码（密码不一致的集群上会静默连不上）
+            ssh_user, ssh_pw, port = resolve_node_creds(
+                self.config, self.ssh, standby_ip)
+            standby_ssh = _SSH(host=standby_ip, port=port, username=ssh_user,
+                               password=ssh_pw, timeout=30)
+            if not standby_ssh.connect():
+                self.logger.error(
+                    "补充参数镜像：备节点 {} SSH 连接失败".format(standby_ip))
+                ok = False
+                continue
+            try:
+                # 集群同一 XML 生成，PGDATA 结构正常一致；防御手动安装异构路径
+                spg = self._detect_pgdata_on(standby_ssh)
+                conf = f"{spg}/postgresql.conf"
+                for name, value in mirror:
+                    # 与脚本内 supp_append 同款 grep 幂等语义：已有同名行不覆盖
+                    cmd = (f'grep -q "^{name}=" {conf} 2>/dev/null || '
+                           f'echo "{name}={value}" >> {conf}')
+                    _, stderr, code = standby_ssh.execute_sudo(cmd)
+                    if code != 0:
+                        self.logger.error(
+                            "补充参数 {} 镜像到 {} 失败: {}".format(
+                                name, standby_ip, (stderr or '').strip()))
+                        ok = False
+                # 全 DN 哨兵复核：与主节点 _verify_guc_written 同一把尺子
+                missing, mismatched = self._check_sentinels_on(
+                    standby_ssh, conf, sentinels)
+                if missing:
+                    self.logger.error(
+                        "备节点 {} 参数复核失败：{} 未写入 postgresql.conf"
+                        "——镜像/集群分发未真正落盘；模板 {}".format(
+                            standby_ip, missing, guc_conf))
+                    ok = False
+                if mismatched:
+                    self.logger.error(
+                        "备节点 {} 参数复核失败：{}——写入值与模板期望不一致；"
+                        "模板 {}".format(standby_ip, mismatched, guc_conf))
+                    ok = False
+                if missing or mismatched:
+                    continue
+                self.logger.info(
+                    "备节点 {} 补充参数镜像+哨兵复核通过（{}）".format(
+                        standby_ip,
+                        ", ".join("{}={}".format(n, v) for n, v in sentinels)))
+            finally:
+                standby_ssh.disconnect()
+        return ok
 
     def configure_stats_directory(self) -> bool:
         """

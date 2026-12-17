@@ -13,13 +13,13 @@
   },
   "2215_2cm2dn": {
     "file": "config/vb_guc_conf_2215_2cm2dn.sh",
-    "sha256": "72ccee4f199f66ffaf0c444d2669247b124e62edca38e7109878171112102b75",
+    "sha256": "76be4af8f1ddc3aed1bae9c134b4ac36ef5ebeee63493f547a93439dc03f6a49",
     "source": "v3.0.1 T2：补充参数直编块（集群 v2.2.10/单机 v1.1.16 文档）",
     "synced_at": "2026-12-16"
   },
   "2215_cluster": {
     "file": "config/vb_guc_conf_2215_cluster.sh",
-    "sha256": "637c6f2223f42f27fa08696e8c60d9ce78c8fd11b15308eff61e3a3a9ff516e9",
+    "sha256": "c4bce6070d9c2061d616826c1b27930d5c68aa0a9b68bfbaeea7af41357f876d",
     "source": "v3.0.1 T2：补充参数直编块（集群 v2.2.10/单机 v1.1.16 文档）",
     "synced_at": "2026-12-16"
   },
