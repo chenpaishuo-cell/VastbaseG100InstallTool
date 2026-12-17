@@ -412,11 +412,11 @@ def probe_passwords(sc, rep):
         all_ok &= ok
         rep.write("    - 密码OS[%s]: %s (%s)\n" % (ip, "PASS" if ok else "FAIL", d))
         ok, d = probe_db_password(ip, user, sc["port"], user, DB_PW,
-                                  old_vsql=(sc["ver"] == "2215"))
+                                  old_vsql=(sc["family"] == "2215"))
         all_ok &= ok
         rep.write("    - 密码DB[%s]: %s (%s)\n" % (ip, "PASS" if ok else "FAIL", d))
         ok, d = probe_db_password(ip, user, sc["port"], "vbadmin", VBADMIN_PW,
-                                  old_vsql=(sc["ver"] == "2215"))
+                                  old_vsql=(sc["family"] == "2215"))
         all_ok &= ok
         rep.write("    - 密码vbadmin[%s]: %s (%s)\n" % (ip, "PASS" if ok else "FAIL", d))
     return all_ok
@@ -889,6 +889,15 @@ def main():
                 rep.write("- %s 驱动异常: %r\n" % (sc["name"], e))
                 rep.flush()
                 log("%s 驱动异常: %r" % (sc["name"], e))
+                if inter_clean:
+                    # T14b（R2 part2 实锤）：场景异常退出也必须清场——
+                    # 崩溃不清场会留下活集群+共享路径，后场景 clean 的
+                    # umount /stat_tmp、rm /backup 连坐打死前场景集群，
+                    # 后续场景再撞产品"预建用户安全检查"15s 快败连环坑
+                    try:
+                        clean_scenario(sc)
+                    except Exception as e2:
+                        log("%s 异常补救清场失败: %r" % (sc["name"], e2))
 
         rep.write("\n\n# 汇总\n\n| 场景 | 判定 |\n|---|---|\n")
         for sc in SCENARIOS:
