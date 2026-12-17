@@ -99,5 +99,10 @@ def test_static_pins_ui_meta_surface():
     assert 'id="gucBuiltinMeta"' in idx
     rel = open(os.path.join(PROJ_ROOT, "release.sh"), encoding="utf-8").read()
     assert "check_guc_meta.py" in rel                 # 发版闸门挂钩
+    # Win 包打包清场白名单必须保留 meta（2026-12-17 实锤：白名单漏 meta →
+    # exe 分发丢 guc_builtin_meta.json → WebUI 更新时间/漂移警示静默消失）
+    bw = open(os.path.join(PROJ_ROOT, "build-windows.ps1"), encoding="utf-8").read()
+    assert '$n -ne "guc_builtin_meta.json"' in bw, \
+        "build-windows.ps1 config 清场白名单缺 guc_builtin_meta.json（win 包会丢 meta）"
     # v3.0.1 追加：meta 必须在打包 json 白名单里（漏带=包内更新时间标注空转）
     assert "! -name 'guc_builtin_meta.json'" in rel
